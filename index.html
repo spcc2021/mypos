@@ -14010,6 +14010,327 @@ const FIREBASE_DB_URL = "https://mysupershoppos-default-rtdb.firebaseio.com";
     });
   }
 </script>
+<!-- === কাস্টমার ও বাকি: ১ম অংশ শুরু === -->
+<style>
+  #due-mgmt-modal {
+    display: none; position: fixed; top: 0; left: 0; width: 100%; height: 100%;
+    background: #f1f5f9; z-index: 99990; overflow-y: auto; padding-bottom: 40px;
+  }
+  .due-topbar {
+    background: #1e40af; color: white; padding: 12px 20px; display: flex;
+    justify-content: space-between; align-items: center; position: sticky; top: 0; z-index: 10;
+  }
+  .due-container { max-width: 1200px; margin: 16px auto; padding: 0 15px; }
+  .due-stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; margin-bottom: 16px; }
+  .due-stat-card { background: white; padding: 15px; border-radius: 10px; border-left: 5px solid #1e40af; box-shadow: 0 1px 4px rgba(0,0,0,0.08); }
+  .due-stat-card h4 { margin: 0 0 5px 0; font-size: 13px; color: #64748b; }
+  .due-stat-card p { margin: 0; font-size: 22px; font-weight: 800; color: #0f172a; }
+  .due-grid { display: grid; grid-template-columns: 340px 1fr; gap: 16px; }
+  @media (max-width: 850px) { .due-grid { grid-template-columns: 1fr; } }
+  .due-box { background: white; padding: 16px; border-radius: 10px; border: 1px solid #e2e8f0; }
+  .due-box h3 { margin: 0 0 12px 0; color: #1e40af; font-size: 16px; border-bottom: 2px solid #f1f5f9; padding-bottom: 8px; }
+  .due-field { margin-bottom: 10px; }
+  .due-field label { display: block; font-size: 12px; font-weight: 700; margin-bottom: 4px; color: #334155; }
+  .due-field input, .due-field select { width: 100%; padding: 8px 10px; border: 1px solid #cbd5e1; border-radius: 6px; font-size: 14px; }
+  .due-btn { padding: 8px 12px; border: none; border-radius: 6px; cursor: pointer; font-weight: 700; font-size: 13px; display: inline-flex; align-items: center; gap: 5px; }
+  .due-btn-blue { background: #1e40af; color: white; }
+  .due-btn-green { background: #15803d; color: white; }
+  .due-btn-red { background: #b91c1c; color: white; }
+  .due-btn-wa { background: #16a34a; color: white; }
+  .due-btn-gray { background: #475569; color: white; }
+  .due-table-wrap { overflow-x: auto; }
+  .due-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  .due-table th, .due-table td { padding: 9px 8px; border-bottom: 1px solid #e2e8f0; text-align: left; }
+  .due-table th { background: #f8fafc; color: #1e293b; }
+  .due-sub-modal { display: none; position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: rgba(15,23,42,0.65); z-index: 99995; justify-content: center; align-items: center; padding: 15px; }
+  .due-sub-card { background: white; width: 100%; max-width: 500px; border-radius: 10px; padding: 18px; max-height: 85vh; overflow-y: auto; }
+</style>
+<!-- === কাস্টমার ও বাকি: ১ম অংশ শেষ === -->
+<!-- === কাস্টমার ও বাকি: ২য় অংশ শুরু === -->
+<div id="due-mgmt-modal">
+  <div class="due-topbar">
+    <h2 style="margin:0; font-size:18px;">📒 কাস্টমার ও বাকি (Due) ম্যানেজমেন্ট</h2>
+    <button class="due-btn due-btn-red" onclick="closeDueManager()">✖ বন্ধ করুন (POS-এ ফিরুন)</button>
+  </div>
+
+  <div class="due-container">
+    <div class="due-stats">
+      <div class="due-stat-card" style="border-left-color:#b91c1c;">
+        <h4>মোট পাওনা (Total Due)</h4>
+        <p id="due-stat-total" style="color:#b91c1c;">৳ 0</p>
+      </div>
+      <div class="due-stat-card" style="border-left-color:#15803d;">
+        <h4>আজকের বাকি আদায়</h4>
+        <p id="due-stat-today-paid" style="color:#15803d;">৳ 0</p>
+      </div>
+      <div class="due-stat-card" style="border-left-color:#1e40af;">
+        <h4>বাকি কাস্টমার সংখ্যা</h4>
+        <p id="due-stat-count">0 জন</p>
+      </div>
+    </div>
+
+    <div class="due-grid">
+      <div class="due-box">
+        <h3>➕ নতুন বাকি / কাস্টমার এন্ট্রি</h3>
+        <div class="due-field">
+          <label>মোবাইল নম্বর * (লিখলে পুরোনো নাম আসবে)</label>
+          <input type="text" id="due-in-phone" placeholder="017XXXXXXXX" oninput="autoFillDueCustomer(this.value)">
+        </div>
+        <div class="due-field">
+          <label>কাস্টমারের নাম *</label>
+          <input type="text" id="due-in-name" placeholder="কাস্টমারের নাম লিখুন">
+        </div>
+        <div class="due-field">
+          <label>ঠিকানা / নোট (ঐচ্ছিক)</label>
+          <input type="text" id="due-in-note" placeholder="যেমন: বাজার রোড / পণ্যের বিবরণ">
+        </div>
+        <div class="due-field">
+          <label>বাকির পরিমাণ (টাকা) *</label>
+          <input type="number" id="due-in-amount" placeholder="0">
+        </div>
+        <button class="due-btn due-btn-blue" style="width:100%; justify-content:center; padding:10px;" onclick="saveNewDueEntry()">✔ বাকি সেভ করুন</button>
+      </div>
+
+      <div class="due-box">
+        <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:12px;">
+          <h3 style="margin:0; border:none; padding:0;">📋 কাস্টমার বাকির তালিকা</h3>
+          <div style="display:flex; gap:8px; flex-wrap:wrap;">
+            <input type="text" id="due-search-box" placeholder="নাম বা মোবাইল খুঁজুন..." style="width:200px; padding:6px 10px; border:1px solid #cbd5e1; border-radius:6px;" oninput="renderDueCustomers()">
+            <select id="due-filter-type" style="padding:6px 10px; border:1px solid #cbd5e1; border-radius:6px;" onchange="renderDueCustomers()">
+              <option value="due_only">শুধু বাকি আছে</option>
+              <option value="all">সকল কাস্টমার</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="due-table-wrap">
+          <table class="due-table">
+            <thead>
+              <tr>
+                <th>কাস্টমার ও মোবাইল</th>
+                <th>মোট বাকি</th>
+                <th>সর্বশেষ লেনদেন</th>
+                <th>অ্যাকশন</th>
+              </tr>
+            </thead>
+            <tbody id="due-customer-tbody"></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div id="due-action-modal" class="due-sub-modal">
+  <div class="due-sub-card" id="due-action-content"></div>
+</div>
+<!-- === কাস্টমার ও বাকি: ২য় অংশ শেষ === -->
+<!-- === কাস্টমার ও বাকি: ৩য় অংশ শুরু === -->
+<script>
+  const DUE_STORAGE_KEY = 'pos_due_customers_v2';
+
+  window.addEventListener('load', function() {
+    const navTabs = document.querySelector('.nav-tabs');
+    if (navTabs && !document.getElementById('btn-open-due-mgr')) {
+      const btn = document.createElement('button');
+      btn.id = 'btn-open-due-mgr';
+      btn.className = 'nav-btn';
+      btn.style.background = '#b45309';
+      btn.style.color = '#ffffff';
+      btn.innerHTML = '📒 কাস্টমার বাকি';
+      btn.onclick = openDueManager;
+      navTabs.appendChild(btn);
+    }
+  });
+
+  function getDueCustomers() {
+    try { return JSON.parse(localStorage.getItem(DUE_STORAGE_KEY)) || []; } catch (e) { return []; }
+  }
+
+  function saveDueCustomers(list) {
+    localStorage.setItem(DUE_STORAGE_KEY, JSON.stringify(list));
+    renderDueCustomers();
+  }
+
+  function openDueManager() {
+    document.getElementById('due-mgmt-modal').style.display = 'block';
+    renderDueCustomers();
+  }
+
+  function closeDueManager() {
+    document.getElementById('due-mgmt-modal').style.display = 'none';
+  }
+
+  function autoFillDueCustomer(phone) {
+    const clean = phone.trim();
+    if (clean.length < 4) return;
+    const found = getDueCustomers().find(c => c.phone === clean);
+    if (found) {
+      document.getElementById('due-in-name').value = found.name;
+      if (found.address) document.getElementById('due-in-note').value = found.address;
+    }
+  }
+
+  function saveNewDueEntry() {
+    const phone = document.getElementById('due-in-phone').value.trim();
+    const name = document.getElementById('due-in-name').value.trim();
+    const note = document.getElementById('due-in-note').value.trim();
+    const amount = parseFloat(document.getElementById('due-in-amount').value);
+
+    if (!phone || !name || isNaN(amount) || amount <= 0) {
+      alert('দয়া করে কাস্টমারের মোবাইল নম্বর, নাম এবং সঠিক টাকার পরিমাণ লিখুন।');
+      return;
+    }
+
+    const list = getDueCustomers();
+    const todayStr = new Date().toLocaleDateString('bn-BD');
+    const isoDate = new Date().toISOString().slice(0, 10);
+    let customer = list.find(c => c.phone === phone);
+
+    if (customer) {
+      customer.name = name;
+      if (note) customer.address = note;
+      customer.due = (customer.due || 0) + amount;
+      customer.lastDate = todayStr;
+      customer.history = customer.history || [];
+      customer.history.unshift({ type: 'due', amount: amount, note: note || 'নতুন বাকি যোগ', date: todayStr, isoDate: isoDate });
+    } else {
+      list.unshift({
+        id: 'CUST-' + Date.now(), name: name, phone: phone, address: note, due: amount, lastDate: todayStr,
+        history: [{ type: 'due', amount: amount, note: note || 'প্রাথমিক বাকি', date: todayStr, isoDate: isoDate }]
+      });
+    }
+
+    saveDueCustomers(list);
+    document.getElementById('due-in-phone').value = '';
+    document.getElementById('due-in-name').value = '';
+    document.getElementById('due-in-note').value = '';
+    document.getElementById('due-in-amount').value = '';
+    alert('✅ কাস্টমারের বাকি সফলভাবে সেভ হয়েছে!');
+  }
+
+  function renderDueCustomers() {
+    const list = getDueCustomers();
+    const search = (document.getElementById('due-search-box').value || '').toLowerCase();
+    const filter = document.getElementById('due-filter-type').value;
+    const todayIso = new Date().toISOString().slice(0, 10);
+
+    let totalDue = 0, todayPaid = 0, dueCount = 0;
+    list.forEach(c => {
+      if (c.due > 0) { totalDue += c.due; dueCount++; }
+      (c.history || []).forEach(h => { if (h.type === 'paid' && h.isoDate === todayIso) todayPaid += h.amount; });
+    });
+
+    document.getElementById('due-stat-total').innerText = '৳ ' + totalDue.toLocaleString('bn-BD');
+    document.getElementById('due-stat-today-paid').innerText = '৳ ' + todayPaid.toLocaleString('bn-BD');
+    document.getElementById('due-stat-count').innerText = dueCount + ' জন';
+
+    const filtered = list.filter(c => {
+      const matchSearch = c.name.toLowerCase().includes(search) || c.phone.includes(search);
+      return matchSearch && (filter === 'all' ? true : (c.due > 0));
+    });
+
+    const tbody = document.getElementById('due-customer-tbody');
+    if (filtered.length === 0) {
+      tbody.innerHTML = '<tr><td colspan="4" style="text-align:center; color:#64748b; padding:20px;">কোনো কাস্টমার পাওয়া যায়নি</td></tr>';
+      return;
+    }
+
+    tbody.innerHTML = filtered.map(c => `
+      <tr>
+        <td><strong>${c.name}</strong><br><span style="font-size:12px; color:#475569;">📞 ${c.phone}</span>${c.address ? `<br><span style="font-size:11px; color:#64748b;">📍 ${c.address}</span>` : ''}</td>
+        <td><strong style="color:${c.due > 0 ? '#b91c1c' : '#15803d'}; font-size:15px;">৳ ${c.due}</strong></td>
+        <td style="font-size:12px; color:#475569;">${c.lastDate || '-'}</td>
+        <td>
+          <div style="display:flex; gap:5px; flex-wrap:wrap;">
+            <button class="due-btn due-btn-green" onclick="openPayModal('${c.id}')">💰 জমা নিন</button>
+            <button class="due-btn due-btn-blue" onclick="openLedgerModal('${c.id}')">📜 খাতা</button>
+            <button class="due-btn due-btn-wa" onclick="sendWhatsAppDue('${c.id}')">📱 WhatsApp</button>
+          </div>
+        </td>
+      </tr>
+    `).join('');
+  }
+
+  function openPayModal(id) {
+    const c = getDueCustomers().find(x => x.id === id);
+    if (!c) return;
+    document.getElementById('due-action-content').innerHTML = `
+      <h3 style="margin:0 0 10px 0; color:#15803d;">💰 বাকি টাকা জমা নিন</h3>
+      <p style="margin:0 0 12px 0; font-size:14px;">কাস্টমার: <strong>${c.name}</strong> (${c.phone})<br>বর্তমান মোট বাকি: <strong style="color:#b91c1c;">৳ ${c.due}</strong></p>
+      <div class="due-field"><label>জমার পরিমাণ (টাকা) *</label><input type="number" id="pay-due-amt" value="${c.due}"></div>
+      <div class="due-field"><label>নোট (ঐচ্ছিক)</label><input type="text" id="pay-due-note" placeholder="যেমন: নগদ জমা / বিকাশ"></div>
+      <div style="display:flex; gap:8px; margin-top:14px;">
+        <button class="due-btn due-btn-green" style="flex:1; justify-content:center;" onclick="confirmDuePayment('${c.id}')">✔ জমা সেভ করুন</button>
+        <button class="due-btn due-btn-gray" onclick="closeSubModal()">বাতিল</button>
+      </div>`;
+    document.getElementById('due-action-modal').style.display = 'flex';
+  }
+
+  function confirmDuePayment(id) {
+    const amt = parseFloat(document.getElementById('pay-due-amt').value);
+    const note = document.getElementById('pay-due-note').value.trim();
+    if (isNaN(amt) || amt <= 0) { alert('সঠিক জমার পরিমাণ দিন।'); return; }
+
+    const list = getDueCustomers();
+    const c = list.find(x => x.id === id);
+    if (!c) return;
+
+    const todayStr = new Date().toLocaleDateString('bn-BD');
+    const isoDate = new Date().toISOString().slice(0, 10);
+    c.due = Math.max(0, (c.due || 0) - amt);
+    c.lastDate = todayStr;
+    c.history = c.history || [];
+    c.history.unshift({ type: 'paid', amount: amt, note: note || 'বাকি পরিশোধ', date: todayStr, isoDate: isoDate });
+
+    saveDueCustomers(list);
+    closeSubModal();
+    alert('✅ জমা সফলভাবে হিসাবভুক্ত হয়েছে! বর্তমান বাকি: ৳ ' + c.due);
+  }
+
+  function openLedgerModal(id) {
+    const c = getDueCustomers().find(x => x.id === id);
+    if (!c) return;
+    const rows = (c.history || []).map(h => `
+      <tr>
+        <td>${h.date}</td><td>${h.note}</td>
+        <td style="color:${h.type === 'due' ? '#b91c1c' : '#15803d'}; font-weight:bold;">${h.type === 'due' ? '+ বাকি ৳' + h.amount : '- জমা ৳' + h.amount}</td>
+      </tr>`).join('');
+
+    document.getElementById('due-action-content').innerHTML = `
+      <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
+        <h3 style="margin:0; color:#1e40af;">📜 লেনদেনের খাতা (Ledger)</h3>
+        <button class="due-btn due-btn-red" onclick="closeSubModal()">✖</button>
+      </div>
+      <p style="margin:0 0 10px 0; font-size:13px;"><strong>${c.name}</strong> (${c.phone}) | বর্তমান বাকি: <strong style="color:#b91c1c;">৳ ${c.due}</strong></p>
+      <table class="due-table"><thead><tr><th>তারিখ</th><th>বিবরণ</th><th>টাকা</th></tr></thead><tbody>${rows || '<tr><td colspan="3">কোনো ইতিহাস নেই</td></tr>'}</tbody></table>
+      <div style="margin-top:12px; display:flex; gap:8px; justify-content:flex-end;">
+        <button class="due-btn due-btn-red" onclick="deleteDueCustomer('${c.id}')">🗑 কাস্টমার মুছুন</button>
+        <button class="due-btn due-btn-gray" onclick="closeSubModal()">বন্ধ করুন</button>
+      </div>`;
+    document.getElementById('due-action-modal').style.display = 'flex';
+  }
+
+  function deleteDueCustomer(id) {
+    if (!confirm('আপনি কি নিশ্চিতভাবে এই কাস্টমারের সকল হিসাব মুছে ফেলতে চান?')) return;
+    saveDueCustomers(getDueCustomers().filter(x => x.id !== id));
+    closeSubModal();
+  }
+
+  function sendWhatsAppDue(id) {
+    const c = getDueCustomers().find(x => x.id === id);
+    if (!c) return;
+    let phone = c.phone.replace(/[^0-9]/g, '');
+    if (phone.startsWith('01')) phone = '88' + phone;
+    const msg = `আসসালামু আলাইকুম ${c.name},\nআমাদের দোকানে আপনার বর্তমান বকেয়া (Due) হিসাব: *৳ ${c.due} টাকা*।\nঅনুগ্রহ করে সুবিধামতো সময়ে বকেয়া পরিশোধ করার জন্য অনুরোধ করা হলো। ধন্যবাদ!`;
+    window.open(`https://wa.me{phone}?text=${encodeURIComponent(msg)}`, '_blank');
+  }
+
+  function closeSubModal() {
+    document.getElementById('due-action-modal').style.display = 'none';
+  }
+</script>
+<!-- === কাস্টমার ও বাকি: ৩য় অংশ শেষ === -->
 
 </body>
 </html>
