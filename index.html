@@ -16552,6 +16552,92 @@ setTimeout(function() {
     });
 }, 3500);
 </script>
+<script>
+// === পণ্য ও স্টক পেজ থেকে সরাসরি নতুন সাপ্লায়ার যোগ (মূল সাপ্লায়ার লিস্টেও সেভ হবে) ===
+setTimeout(function() {
+    var suppInput = document.getElementById('p-supplier');
+    if (!suppInput || document.getElementById('btn-quick-add-supplier-prod')) return;
+
+    var suppDiv = suppInput.parentElement;
+    if (!suppDiv) return;
+
+    // সাপ্লায়ার ইনপুট ঘরের নিচে "➕ নতুন সাপ্লায়ার যোগ" বাটন যুক্ত করা
+    var addSuppBtn = document.createElement('button');
+    addSuppBtn.id = 'btn-quick-add-supplier-prod';
+    addSuppBtn.type = 'button';
+    addSuppBtn.className = 'btn btn-primary btn-sm';
+    addSuppBtn.style.cssText = 'margin-top:5px; width:100%; background:#0f766e;';
+    addSuppBtn.innerText = '➕ নতুন সাপ্লায়ার যোগ';
+    addSuppBtn.title = 'নতুন সাপ্লায়ার যোগ করুন (মূল সাপ্লায়ার তালিকায়ও সেভ হবে)';
+
+    // মূল সাপ্লায়ার লিস্টে যোগ ও সিঙ্ক করার কেন্দ্রীয় ফাংশন
+    function registerSupplierToMainList(name, phone, addr) {
+        var cleanName = String(name || '').trim();
+        if (!cleanName || cleanName === 'সাধারণ সাপ্লায়ার') return false;
+
+        if (typeof savedSuppliers === 'undefined') {
+            window.savedSuppliers = JSON.parse(localStorage.getItem('pos_saved_suppliers')) || [];
+        }
+
+        var exists = savedSuppliers.some(function(s) {
+            return s.name && s.name.trim().toLowerCase() === cleanName.toLowerCase();
+        });
+
+        if (!exists) {
+            savedSuppliers.unshift({
+                id: Date.now(),
+                name: cleanName,
+                phone: String(phone || '').trim(),
+                addr: String(addr || '').trim()
+            });
+            localStorage.setItem('pos_saved_suppliers', JSON.stringify(savedSuppliers));
+
+            // মূল সাপ্লায়ার টেবিল, সাজেশন ও ফিল্টার ড্রপডাউন আপডেট করা
+            if (typeof renderSavedContacts === 'function') renderSavedContacts();
+            if (typeof syncContactsToBillingAndPurchase === 'function') syncContactsToBillingAndPurchase();
+            if (typeof updateSupplierFilterDropdown === 'function') updateSupplierFilterDropdown();
+            return true;
+        }
+        return false;
+    }
+
+    addSuppBtn.onclick = function() {
+        var prefill = suppInput.value.trim();
+        var sName = prompt('নতুন সাপ্লায়ার / কোম্পানির নাম লিখুন *:', prefill);
+        if (sName === null) return;
+        var cleanName = sName.trim();
+        if (!cleanName) {
+            alert('⚠️ সাপ্লায়ারের নাম খালি রাখা যাবে না!');
+            return;
+        }
+
+        var sPhone = prompt('সাপ্লায়ারের মোবাইল নম্বর দিন (ঐচ্ছিক):', '') || '';
+        var sAddr = prompt('সাপ্লায়ারের ঠিকানা / এলাকা দিন (ঐচ্ছিক):', '') || '';
+
+        var added = registerSupplierToMainList(cleanName, sPhone, sAddr);
+        suppInput.value = cleanName;
+
+        if (added) {
+            alert('✅ সাপ্লায়ার "' + cleanName + '" মূল সাপ্লায়ার তালিকায় সেভ হয়েছে এবং সিলেক্ট করা হয়েছে!');
+        } else {
+            alert('ℹ️ এই সাপ্লায়ারটি ইতিমধ্যেই মূল তালিকায় আছে, তাই সরাসরি সিলেক্ট করা হলো।');
+        }
+    };
+
+    suppDiv.appendChild(addSuppBtn);
+
+    // পণ্য সেভ করার সময় ইনপুট ঘরে নতুন কোনো সাপ্লায়ারের নাম লেখা থাকলে সেটিও অটোমেটিক মূল লিস্টে সেভ রাখা
+    var prodForm = document.getElementById('product-form');
+    if (prodForm) {
+        prodForm.addEventListener('submit', function() {
+            var typedSupp = suppInput.value.trim();
+            if (typedSupp) {
+                registerSupplierToMainList(typedSupp, '', '');
+            }
+        });
+    }
+}, 3800);
+</script>
 
 </body>
 </html>
