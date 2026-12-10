@@ -15637,6 +15637,124 @@ window.addEventListener('load', function() {
     });
 });
 </script>
+<script>
+// === Google Gemini AI বারকোড লুকআপ (বাংলা নাম, ইংরেজি নাম ও বিক্রয়মূল্য অটো-পূরণ) ===
+window.addEventListener('load', function() {
+    const codeInput = document.getElementById('p-code');
+    const bnInput = document.getElementById('p-name');
+    const enInput = document.getElementById('p-name-en');
+    const sellInput = document.getElementById('p-sell');
+    if (!codeInput || !bnInput || !enInput) return;
+
+    // বারকোড ঘরের পাশে "✨ AI দিয়ে খুঁজুন" ও "🔑 API Key" বাটন বসানো
+    const parentDiv = codeInput.parentElement;
+    if (!document.getElementById('btn-gemini-barcode')) {
+        const wrap = document.createElement('div');
+        wrap.style.cssText = 'display:flex; gap:4px;';
+        parentDiv.insertBefore(wrap, codeInput);
+        wrap.appendChild(codeInput);
+
+        const aiBtn = document.createElement('button');
+        aiBtn.id = 'btn-gemini-barcode';
+        aiBtn.type = 'button';
+        aiBtn.className = 'btn btn-primary btn-sm';
+        aiBtn.style.cssText = 'white-space:nowrap; background:#7c3aed; padding:0 8px;';
+        aiBtn.innerText = '✨ AI খুঁজুন';
+        aiBtn.title = 'Google Gemini AI দিয়ে পণ্যের নাম ও দাম আনুন';
+        aiBtn.onclick = () => lookupProductWithGeminiAI(true);
+        wrap.appendChild(aiBtn);
+
+        const keyBtn = document.createElement('button');
+        keyBtn.type = 'button';
+        keyBtn.className = 'btn btn-warning btn-sm';
+        keyBtn.style.cssText = 'padding:0 7px;';
+        keyBtn.innerText = '🔑';
+        keyBtn.title = 'Google Gemini API Key সেট করুন';
+        keyBtn.onclick = setGeminiApiKey;
+        wrap.appendChild(keyBtn);
+    }
+
+    function setGeminiApiKey() {
+        const currentKey = localStorage.getItem('pos_gemini_api_key') || '';
+        const newKey = prompt('আপনার Google Gemini API Key দিন (Google AI Studio থেকে প্রাপ্ত):', currentKey);
+        if (newKey !== null) {
+            localStorage.setItem('pos_gemini_api_key', newKey.trim());
+            alert('✅ Google Gemini API Key সেভ হয়েছে!');
+        }
+    }
+
+    async function lookupProductWithGeminiAI(isManual = false) {
+        const rawCode = codeInput.value.trim();
+        if (!rawCode) {
+            if (isManual) alert('⚠️ আগে পণ্যের বারকোড স্ক্যান করুন বা লিখুন!');
+            return;
+        }
+
+        // দোকানে আগে থেকেই সেভ থাকলে এডিট মোডে লোড করবে
+        const existingIdx = products.findIndex(p => p.code === rawCode);
+        if (existingIdx > -1) {
+            if (typeof editProduct === 'function') editProduct(existingIdx);
+            return;
+        }
+
+        let apiKey = localStorage.getItem('pos_gemini_api_key') || '';
+        if (!apiKey) {
+            if (isManual) setGeminiApiKey();
+            apiKey = localStorage.getItem('pos_gemini_api_key') || '';
+            if (!apiKey) return;
+        }
+
+        const aiBtn = document.getElementById('btn-gemini-barcode');
+        if (aiBtn) { aiBtn.innerText = '⏳ AI...'; aiBtn.disabled = true; }
+
+        try {
+            const promptText = `Identify the retail product sold in Bangladesh with barcode "${rawCode}". 
+Return ONLY a valid JSON object with no markdown or extra text in this exact format:
+{"name_bn": "পণ্যের বাংলা নাম ও ওজন", "name_en": "Product English Name & Weight", "mrp_bdt": 0}
+If exact barcode is unknown, guess the brand if prefix is 894 (Bangladesh) or leave values empty.`;
+
+            const res = await fetch(`https://googleapis.com{encodeURIComponent(apiKey)}`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    contents: [{ parts: [{ text: promptText }] }]
+                })
+            });
+
+            const data = await res.json();
+            const replyText = data?.candidates?.[0]?.content?.parts?.[0]?.text || '';
+            const cleanJson = replyText.replace(/```json|```/g, '').trim();
+            const parsed = JSON.parse(cleanJson);
+
+            if (parsed.name_bn) bnInput.value = parsed.name_bn;
+            if (parsed.name_en) enInput.value = parsed.name_en;
+            if (parsed.mrp_bdt && Number(parsed.mrp_bdt) > 0 && sellInput) {
+                sellInput.value = Number(parsed.mrp_bdt);
+            }
+
+            if (parsed.name_bn || parsed.name_en) {
+                if (typeof playPosTone === 'function') playPosTone('beep');
+                document.getElementById('p-buy')?.focus();
+            } else if (isManual) {
+                alert('ℹ️ AI এই বারকোডের নির্দিষ্ট তথ্য খুঁজে পায়নি। অনুগ্রহ করে নাম ও দাম লিখে সেভ করুন।');
+                enInput.focus();
+            }
+        } catch (err) {
+            if (isManual) alert('⚠️ AI সংযোগে সমস্যা হয়েছে! আপনার API Key এবং ইন্টারনেট চেক করুন।');
+        } finally {
+            if (aiBtn) { aiBtn.innerText = '✨ AI খুঁজুন'; aiBtn.disabled = false; }
+        }
+    }
+
+    // বারকোড স্ক্যানার দিয়ে স্ক্যান করে Enter চাপলে অটোমেটিক AI কাজ করবে
+    codeInput.addEventListener('keydown', function(e) {
+        if (e.key === 'Enter') {
+            e.preventDefault();
+            lookupProductWithGeminiAI(false);
+        }
+    });
+});
+</script>
 
 </body>
 </html>
