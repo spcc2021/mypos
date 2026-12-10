@@ -15487,6 +15487,112 @@ window.callMyMemoryTranslate = async function(text, fromLang, toLang) {
 })();
 
 </script>
+<script>
+// === পণ্য ও স্টক ট্যাবে সাপ্লায়ারের নাম যোগ, এডিট ও তালিকা প্রদর্শন ===
+(function initProductSupplierField() {
+    // ১. পণ্য এন্ট্রি ফর্মে সাপ্লায়ারের ইনপুট ঘর যুক্ত করা
+    const catSelect = document.getElementById('p-category');
+    if (catSelect && !document.getElementById('p-supplier')) {
+        const catDiv = catSelect.parentElement;
+        const suppDiv = document.createElement('div');
+        suppDiv.innerHTML = `
+            <label style="font-size:12px; font-weight:bold; color:#0f766e;">সাপ্লায়ার / কোম্পানি (ঐচ্ছিক)</label>
+            <input type="text" id="p-supplier" list="supplier-suggestions" placeholder="সাপ্লায়ারের নাম লিখুন বা বাছুন">
+        `;
+        catDiv.parentElement.insertBefore(suppDiv, catDiv.nextSibling);
+    }
+
+    // ২. পণ্যের তালিকা টেবিলের হেডারে "সাপ্লায়ার" কলাম যুক্ত করা
+    const prodTbody = document.getElementById('products-tbody');
+    const headRow = prodTbody?.closest('table')?.querySelector('thead tr');
+    if (headRow && !headRow.innerHTML.includes('সাপ্লায়ার')) {
+        const th = document.createElement('th');
+        th.innerText = 'সাপ্লায়ার';
+        // পণ্যের নামের (index 1) ঠিক পরে সাপ্লায়ার কলাম বসানো
+        headRow.insertBefore(th, headRow.cells[2]);
+    }
+})();
+
+// ৩. নতুন পণ্য সেভ বা আপডেট করার সময় সাপ্লায়ারের নাম সংরক্ষণ করা
+const prevSaveProdForSupplier = saveProduct;
+saveProduct = function(e) {
+    const suppVal = document.getElementById('p-supplier')?.value.trim() || '';
+    const codeVal = document.getElementById('p-code')?.value.trim() || '';
+
+    prevSaveProdForSupplier(e);
+
+    const savedProd = products.find(p => p.code === codeVal);
+    if (savedProd) {
+        savedProd.supplier = suppVal;
+        localStorage.setItem('pos_products', JSON.stringify(products));
+        renderProductsTable();
+    }
+};
+
+// ৪. পণ্য এডিট বাটনে চাপ দিলে সাপ্লায়ারের নাম ইনপুট ঘরে লোড করা
+const prevEditProdForSupplier = editProduct;
+editProduct = function(idx) {
+    prevEditProdForSupplier(idx);
+    const suppInput = document.getElementById('p-supplier');
+    if (suppInput) {
+        suppInput.value = products[idx]?.supplier || '';
+    }
+};
+
+// ৫. পারচেস (Purchase) করলে অটোমেটিক পণ্যের সাপ্লায়ারের নাম আপডেট হওয়া
+const prevSavePurForProdSupp = savePurchase;
+savePurchase = function() {
+    const purSupp = document.getElementById('pur-supplier')?.value.trim() || '';
+    const boughtCodes = purCart.map(i => i.code);
+
+    prevSavePurForProdSupp();
+
+    if (purSupp && purSupp !== 'সাধারণ সাপ্লায়ার') {
+        let updated = false;
+        boughtCodes.forEach(code => {
+            const p = products.find(item => item.code === code);
+            if (p) {
+                p.supplier = purSupp;
+                updated = true;
+            }
+        });
+        if (updated) {
+            localStorage.setItem('pos_products', JSON.stringify(products));
+            renderProductsTable();
+        }
+    }
+};
+
+// ৬. পণ্যের তালিকা টেবিলে সাপ্লায়ারের নাম দেখানো (এবং সাপ্লায়ারের নাম দিয়ে সার্চ করা)
+const prevRenderProdForSupplierCol = renderProductsTable;
+renderProductsTable = function() {
+    prevRenderProdForSupplierCol();
+    const tbody = document.getElementById('products-tbody');
+    if (!tbody) return;
+
+    const query = (document.getElementById('stock-search')?.value || '').toLowerCase();
+    const filtered = products.filter(p =>
+        p.code.toLowerCase().includes(query) ||
+        p.name.toLowerCase().includes(query) ||
+        (p.nameEn && p.nameEn.toLowerCase().includes(query))
+    );
+
+    Array.from(tbody.rows).forEach((row, i) => {
+        const p = filtered[i];
+        if (!p) return;
+        // টেবিল হেডারে ১০টি কলাম থাকলে সারিতেও সাপ্লায়ার সেল বসানো
+        if (row.cells.length === 9) {
+            const cell = row.insertCell(2);
+            cell.innerHTML = p.supplier
+                ? `<span style="background:#f0fdfa; color:#0f766e; border:1px solid #99f6e4; padding:2px 6px; border-radius:4px; font-size:12px; font-weight:600;">🚚 ${p.supplier}</span>`
+                : '<span style="color:#94a3b8; font-size:12px;">-</span>';
+        }
+    });
+};
+
+// পেজ লোড হলে টেবিল আপডেট করা
+if (typeof renderProductsTable === 'function') renderProductsTable();
+</script>
 
 </body>
 </html>
