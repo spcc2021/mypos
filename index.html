@@ -16090,6 +16090,70 @@ setTimeout(function() {
     }
 }, 1800);
 </script>
+<script>
+setTimeout(function() {
+    var aiBtn = document.getElementById('btn-gemini-barcode');
+    if (aiBtn) {
+        var oldWrap = aiBtn.parentElement;
+        var codeInp = document.getElementById('p-code');
+        if (oldWrap && codeInp && oldWrap.parentElement) {
+            oldWrap.parentElement.insertBefore(codeInp, oldWrap);
+            oldWrap.remove();
+        }
+    }
+    localStorage.removeItem('pos_gemini_api_key');
+
+    var pCode = document.getElementById('p-code');
+    if (!pCode) return;
+
+    var freshCode = pCode.cloneNode(true);
+    pCode.parentNode.replaceChild(freshCode, pCode);
+
+    var wrap = document.createElement('div');
+    wrap.style.cssText = 'display:flex; gap:5px;';
+    freshCode.parentElement.insertBefore(wrap, freshCode);
+    wrap.appendChild(freshCode);
+
+    var gBtn = document.createElement('button');
+    gBtn.type = 'button';
+    gBtn.className = 'btn btn-primary btn-sm';
+    gBtn.style.cssText = 'white-space:nowrap; background:#0284c7; padding:0 10px;';
+    gBtn.innerText = '🔍 Google';
+    gBtn.title = 'Google-এ এই বারকোডের আসল নাম ও দাম দেখুন';
+
+    function searchBarcodeOnGoogle() {
+        var val = freshCode.value.trim();
+        if (!val) {
+            alert('⚠️ আগে পণ্যের বারকোড স্ক্যান করুন বা লিখুন!');
+            freshCode.focus();
+            return;
+        }
+        var q = encodeURIComponent(val + ' product price Bangladesh');
+        var searchUrl = 'https://' + 'www.google.' + 'com/search?q=' + q;
+        window.open(searchUrl, '_blank', 'noopener,noreferrer');
+        var enBox = document.getElementById('p-name-en');
+        if (enBox) enBox.focus();
+    }
+
+    gBtn.onclick = searchBarcodeOnGoogle;
+    wrap.appendChild(gBtn);
+
+    freshCode.addEventListener('keydown', function(e) {
+        if (e.key === 'Enter') {
+            e.preventDefault();
+            var val = this.value.trim();
+            if (!val) return;
+            var idx = products.findIndex(function(p) { return p.code === val; });
+            if (idx > -1 && typeof editProduct === 'function') {
+                editProduct(idx);
+            } else {
+                var enBox = document.getElementById('p-name-en');
+                if (enBox) enBox.focus();
+            }
+        }
+    });
+}, 2000);
+</script>
 
 </body>
 </html>
