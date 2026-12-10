@@ -14440,6 +14440,294 @@ if (typeof renderProductsTable === 'function') renderProductsTable();
     // পেজ লোড হওয়ার সাথে সাথে কুপন তালিকা লোড করা
     syncBillingCouponScrollList();
 })();
+// === নতুন ফিচার: সফটওয়্যারের সকল WhatsApp ও SMS অংশে ইমো (imo) বাটন যুক্ত করা ===
+(function initUniversalImoButtons() {
+    // ১. ইমো মেসেজ কপি ও শেয়ার করার কেন্দ্রীয় হেল্পার ফাংশন
+    window.shareMessageViaImo = function(rawPhone, messageText, custName) {
+        const bnToEn = { '০':'0','১':'1','২':'2','৩':'3','৪':'4','৫':'5','৬':'6','৭':'7','৮':'8','৯':'9' };
+        const cleanPhone = String(rawPhone || '').replace(/[০-৯]/g, d => bnToEn[d]).replace(/[^0-9+]/g, '').trim();
+
+        if (!cleanPhone) {
+            alert('⚠️ এই কাস্টমারের মোবাইল নম্বর দেওয়া নেই!');
+            return;
+        }
+
+        // মেসেজটি স্বয়ংক্রিয়ভাবে ক্লিপবোর্ডে কপি করা
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+            navigator.clipboard.writeText(messageText).catch(() => {});
+        } else {
+            const tempTa = document.createElement('textarea');
+            tempTa.value = messageText;
+            document.body.appendChild(tempTa);
+            tempTa.select();
+            document.execCommand('copy');
+            document.body.removeChild(tempTa);
+        }
+
+        // কাস্টমারকে নিশ্চিতকরণ বার্তা দেখানো ও ইমো অ্যাপ ওপেন করার চেষ্টা করা
+        const displayName = custName || 'কাস্টমার';
+        alert(
+            `📱 imo (ইমো) মেসেজ কপি হয়েছে!\n` +
+            `----------------------------------\n` +
+            `• কাস্টমার: ${displayName}\n` +
+            `• ইমো নম্বর: ${cleanPhone}\n\n` +
+            `এখন আপনার ইমো (imo) অ্যাপে গিয়ে "${cleanPhone}" নম্বরটি খুঁজে চ্যাট বক্সে Paste (Ctrl + V) করে Send চাপুন।`
+        );
+
+        // মোবাইল বা পিসিতে ইমো অ্যাপ ইনস্টল থাকলে খোলার চেষ্টা করা
+        try {
+            window.location.href = `imo://chat?phone=${cleanPhone}`;
+        } catch (e) {}
+    };
+
+    // ২. বিক্রির ইতিহাস (ইনভয়েস তালিকা) টেবিলে imo বাটন যুক্ত করা
+    if (typeof renderReports === 'function') {
+        const prevReportsForImo = renderReports;
+        renderReports = function() {
+            prevReportsForImo();
+            const tbody = document.getElementById('sales-history-tbody');
+            if (!tbody) return;
+
+            Array.from(tbody.rows).forEach((row, idx) => {
+                const s = sales[idx];
+                const actionCell = row.cells[row.cells.length - 1];
+                if (!s || !s.custPhone || !actionCell || actionCell.querySelector('.imo-sale-btn')) return;
+
+                const btn = document.createElement('button');
+                btn.type = 'button';
+                btn.className = 'btn btn-sm imo-sale-btn';
+                btn.style.cssText = 'background:#0284c7; color:#fff; margin-left:4px;';
+                btn.innerText = '📱 imo';
+                btn.title = 'imo-তে বিলের বিবরণ পাঠান';
+                btn.onclick = function() {
+                    const dueAmt = Number(s.due) || 0;
+                    const paidAmt = (s.paid !== undefined) ? Number(s.paid) : Number(s.grandTotal);
+                    let itemLines = '';
+                    if (s.items && s.items.length > 0) {
+                        itemLines = '\nপণ্যসমূহ:\n' + s.items.map(i => `- ${i.name} (${i.qty} x ${i.sell}) = ${Math.round(i.qty * i.sell)} Tk`).join('\n');
+                    }
+                    const msg = `*${shopSettings.name}*\nইনভয়েস: ${s.invNo}\nতারিখ: ${s.date}\nক্রেতা: ${s.custName}${itemLines}\n------------------\nমোট বিল: ${Math.round(s.grandTotal)} Tk\nজমা: ${Math.round(paidAmt)} Tk\nবাকি: ${Math.round(dueAmt)} Tk\nধন্যবাদ, আবার আসবেন!`;
+                    shareMessageViaImo(s.custPhone, msg, s.custName);
+                };
+                actionCell.appendChild(btn);
+            });
+        };
+    }
+
+    // ৩. বাকি কাস্টমারদের সারসংক্ষেপ (Customer Due Summary) টেবিলে imo বাটন যুক্ত করা
+    if (typeof renderCustomerDueSummaryTable === 'function') {
+        const prevDueSummaryForImo = renderCustomerDueSummaryTable;
+        renderCustomerDueSummaryTable = function() {
+            prevDueSummaryForImo();
+            const tbody = document.getElementById('cds-tbody');
+            const list = window._cdsCustomerCache || [];
+            if (!tbody) return;
+
+            Array.from(tbody.rows).forEach((row, idx) => {
+                const cust = list[idx];
+                const actionCell = row.cells[row.cells.length - 1];
+                if (!cust || !cust.phone || !actionCell || actionCell.querySelector('.imo-due-btn')) return;
+
+                const btn = document.createElement('button');
+                btn.type = 'button';
+                btn.className = 'btn btn-sm imo-due-btn';
+                btn.style.cssText = 'background:#0284c7; color:#fff; margin-left:4px;';
+                btn.innerText = '📱 imo';
+                btn.title = 'imo-তে বকেয়া তাগাদা পাঠান';
+                btn.onclick = function() {
+                    const msg = (typeof buildDueReminderText === 'function')
+                        ? buildDueReminderText(cust)
+                        : `আসসালামু আলাইকুম ${cust.name}, ${shopSettings.name} এ আপনার মোট ${cust.totalDue.toFixed(0)} ৳ বকেয়া রয়েছে।`;
+                    shareMessageViaImo(cust.phone, msg, cust.name);
+                };
+                actionCell.appendChild(btn);
+            });
+        };
+    }
+
+    // ৪. কাস্টমার ও সাপ্লায়ার ট্যাবের অফার ও কুপন প্রচার টেবিলে imo বাটন যুক্ত করা
+    if (typeof renderMainPromoCustomerTable === 'function') {
+        const prevPromoTableForImo = renderMainPromoCustomerTable;
+        renderMainPromoCustomerTable = function() {
+            prevPromoTableForImo();
+            const tbody = document.getElementById('main-promo-cust-tbody');
+            const list = window._mainPromoCustCache || [];
+            if (!tbody) return;
+
+            Array.from(tbody.rows).forEach((row, idx) => {
+                const c = list[idx];
+                const actionCell = row.cells[row.cells.length - 1];
+                if (!c || !c.phone || !actionCell || actionCell.querySelector('.imo-promo-btn')) return;
+
+                const btn = document.createElement('button');
+                btn.type = 'button';
+                btn.className = 'btn btn-sm imo-promo-btn';
+                btn.style.cssText = 'background:#0284c7; color:#fff; margin-left:4px;';
+                btn.innerText = '📱 imo';
+                btn.title = 'imo-তে অফার মেসেজ পাঠান';
+                btn.onclick = function() {
+                    if (window.sentPromoCustPhones) {
+                        window.sentPromoCustPhones.add(c.phone);
+                        renderMainPromoCustomerTable();
+                    }
+                    const msg = (typeof getPreparedPromoText === 'function')
+                        ? getPreparedPromoText(c.name)
+                        : `আসসালামু আলাইকুম ${c.name}, আমাদের দোকানে বিশেষ মূল্যছাড় চলছে!`;
+                    shareMessageViaImo(c.phone, msg, c.name);
+                };
+                actionCell.appendChild(btn);
+            });
+        };
+    }
+
+    // ৫. বেকিং ও কেক অংশে (কেক মেমো, বেকিং অফার, এবং জন্মদিন/বিবাহবার্ষিকী রিমাইন্ডারে) imo বাটন যুক্ত করা
+    if (typeof renderBakingDashboard === 'function') {
+        const prevBakeForImo = renderBakingDashboard;
+        renderBakingDashboard = function() {
+            prevBakeForImo();
+
+            // ৫ক. বেকিং অর্ডার ও বিক্রির তালিকায় imo বাটন
+            const bkTbody = document.getElementById('bk-records-tbody');
+            if (bkTbody && Array.isArray(window.bakingRecords)) {
+                const currentFilter = document.getElementById('bk-filter-status')?.value || 'all';
+                const fromDate = document.getElementById('bk-from-date')?.value || '';
+                const toDate = document.getElementById('bk-to-date')?.value || '';
+
+                const filteredList = window.bakingRecords.filter(r => {
+                    if (currentFilter === 'pending' && r.status !== 'pending' && r.status !== 'ready') return false;
+                    if (currentFilter === 'delivered' && r.status !== 'delivered') return false;
+                    if (currentFilter === 'due' && (Number(r.due) || 0) <= 0) return false;
+                    const rIso = r.isoDate || '';
+                    if (fromDate && rIso && rIso < fromDate) return false;
+                    if (toDate && rIso && rIso > toDate) return false;
+                    return true;
+                });
+
+                Array.from(bkTbody.rows).forEach((row, i) => {
+                    const rec = filteredList[i];
+                    const actionCell = row.cells[row.cells.length - 1];
+                    if (!rec || !rec.custPhone || !actionCell || actionCell.querySelector('.imo-bk-memo-btn')) return;
+
+                    const btn = document.createElement('button');
+                    btn.type = 'button';
+                    btn.className = 'btn btn-sm imo-bk-memo-btn';
+                    btn.style.cssText = 'background:#0284c7; color:#fff; margin-left:4px;';
+                    btn.innerText = '📱 imo';
+                    btn.title = 'কেকের মেমো imo-তে পাঠান';
+                    btn.onclick = function() {
+                        const typeLabel = rec.type === 'order' ? 'কাস্টম কেক অর্ডার' : 'কেক বিক্রয় মেমো';
+                        const delivLine = (rec.type === 'order' && rec.delivTime && rec.delivTime !== '-') ? `\n🕒 ডেলিভারি সময়: ${rec.delivTime}` : '';
+                        const textLine = rec.cakeText ? `\n✍️ কেকের লেখা: "${rec.cakeText}"` : '';
+                        const msg = `*${shopSettings.name}*\n🎂 *${typeLabel}*\nরিসিট নং: ${rec.invNo}\nতারিখ: ${rec.date}\nক্রেতা: ${rec.custName} (${rec.custPhone})${delivLine}\n------------------\n• কেক: ${rec.flavor} (${rec.weight})${textLine}\n• মোট মূল্য: ${Math.round(rec.price)} Tk\n• নগদ / অগ্রিম জমা: ${Math.round(rec.paid)} Tk\n• অবশিষ্ট বাকি: ${Math.round(rec.due)} Tk\n------------------\nধন্যবাদ, আবার আসবেন!`;
+                        shareMessageViaImo(rec.custPhone, msg, rec.custName);
+                    };
+                    actionCell.appendChild(btn);
+                });
+            }
+
+            // ৫খ. সেভ করা বেকিং কাস্টমার অফার তালিকায় imo বাটন
+            const bkCustTbody = document.getElementById('bk-saved-cust-tbody');
+            if (bkCustTbody && Array.isArray(window.bakingCustomers)) {
+                Array.from(bkCustTbody.rows).forEach((row, idx) => {
+                    const c = window.bakingCustomers[idx];
+                    const actionCell = row.cells[row.cells.length - 1];
+                    if (!c || !c.phone || !actionCell || actionCell.querySelector('.imo-bk-offer-btn')) return;
+
+                    const btn = document.createElement('button');
+                    btn.type = 'button';
+                    btn.className = 'btn btn-sm imo-bk-offer-btn';
+                    btn.style.cssText = 'background:#0284c7; color:#fff; margin-left:4px;';
+                    btn.innerText = '📱 imo';
+                    btn.title = 'imo-তে কেক অফার পাঠান';
+                    btn.onclick = function() {
+                        const promoBox = document.getElementById('bk-promo-message');
+                        let offerText = promoBox ? promoBox.value.trim() : '';
+                        if (!offerText && typeof insertSampleCakeOffer === 'function') {
+                            insertSampleCakeOffer();
+                            offerText = promoBox.value.trim();
+                        }
+                        shareMessageViaImo(c.phone, `আসসালামু আলাইকুম ${c.name},\n${offerText}`, c.name);
+                    };
+                    actionCell.appendChild(btn);
+                });
+            }
+
+            // ৫গ. জন্মদিন ও বিবাহবার্ষিকী রিমাইন্ডার তালিকায় imo বাটন
+            const occTbody = document.getElementById('bk-occasion-tbody');
+            const occList = window._upcomingOccasionsCache || [];
+            if (occTbody) {
+                Array.from(occTbody.rows).forEach((row, idx) => {
+                    const item = occList[idx];
+                    const actionCell = row.cells[row.cells.length - 1];
+                    if (!item || !item.phone || !actionCell || actionCell.querySelector('.imo-occ-btn')) return;
+
+                    const btn = document.createElement('button');
+                    btn.type = 'button';
+                    btn.className = 'btn btn-sm imo-occ-btn';
+                    btn.style.cssText = 'background:#0284c7; color:#fff; margin-left:4px;';
+                    btn.innerText = '📱 imo';
+                    btn.title = 'imo-তে শুভেচ্ছা ও অফার পাঠান';
+                    btn.onclick = function() {
+                        const msg = (typeof buildOccasionCakeOfferMessage === 'function')
+                            ? buildOccasionCakeOfferMessage(item)
+                            : `শুভ ${item.type === 'birthday' ? 'জন্মদিন' : 'বিবাহবার্ষিকী'}, ${item.name}!`;
+                        shareMessageViaImo(item.phone, msg, item.name);
+                    };
+                    actionCell.appendChild(btn);
+                });
+            }
+        };
+    }
+
+    // ৬. "কেক রেডি!" পপ-আপ বক্সেও imo বাটন যুক্ত করা
+    const crWaBtn = document.getElementById('cr-wa-btn');
+    if (crWaBtn && !document.getElementById('cr-imo-btn')) {
+        const crImoBtn = document.createElement('button');
+        crImoBtn.id = 'cr-imo-btn';
+        crImoBtn.type = 'button';
+        crImoBtn.style.cssText = 'flex:1; background:#0284c7; color:#fff; border:none; padding:10px; border-radius:6px; cursor:pointer; font-weight:bold; font-size:13px;';
+        crImoBtn.innerText = '📱 imo মেসেজ কপি';
+        crImoBtn.onclick = function() {
+            const infoText = document.getElementById('cr-cust-info')?.innerText || '';
+            const phoneMatch = infoText.match(/\(([^)]+)\)/);
+            const phone = phoneMatch ? phoneMatch[1] : '';
+            const msg = document.getElementById('cr-msg-text')?.value || '';
+            document.getElementById('cake-ready-modal').style.display = 'none';
+            shareMessageViaImo(phone, msg, infoText.split('(')[0].trim());
+        };
+        crWaBtn.parentElement.appendChild(crImoBtn);
+    }
+
+    // ৭. কাস্টমার ক্রয় ইতিহাস পপ-আপ মোডালেও imo বাটন যুক্ত করা
+    const histWaBtn = document.getElementById('btn-wa-cust-history');
+    if (histWaBtn && !document.getElementById('btn-imo-cust-history')) {
+        const histImoBtn = document.createElement('button');
+        histImoBtn.id = 'btn-imo-cust-history';
+        histImoBtn.type = 'button';
+        histImoBtn.className = 'btn btn-sm';
+        histImoBtn.style.cssText = 'background:#0284c7; color:#fff; padding:6px 12px;';
+        histImoBtn.innerText = '📱 imo';
+        histImoBtn.title = 'কাস্টমারের লেনদেন বিবরণী imo-তে পাঠান';
+        histImoBtn.onclick = function() {
+            const cust = window.activeHistoryCustomer;
+            if (!cust || !cust.phone) return alert('⚠️ এই কাস্টমারের মোবাইল নম্বর সেভ করা নেই!');
+            const totalBought = document.getElementById('ch-total-bought')?.innerText || '0 ৳';
+            const totalPaid = document.getElementById('ch-total-paid')?.innerText || '0 ৳';
+            const totalDue = document.getElementById('ch-total-due')?.innerText || '0 ৳';
+            const totalPts = document.getElementById('ch-total-pts')?.innerText || '0 pts';
+            const msg = `*${shopSettings.name}*\n📊 *কাস্টমার লেনদেন বিবরণী*\nক্রেতা: ${cust.name} (${cust.phone})\n------------------\n• মোট কেনাকাটা: ${totalBought}\n• মোট পরিশোধ: ${totalPaid}\n• বর্তমান বাকি: ${totalDue}\n• জমানো পয়েন্ট: ${totalPts}\nধন্যবাদ!`;
+            document.getElementById('cust-history-modal').style.display = 'none';
+            shareMessageViaImo(cust.phone, msg, cust.name);
+        };
+        histWaBtn.parentElement.insertBefore(histImoBtn, histWaBtn.nextSibling);
+    }
+
+    // সব টেবিল তাৎক্ষণিক আপডেট করে বাটনগুলো দেখানো
+    if (typeof renderReports === 'function') renderReports();
+    if (typeof renderCustomerDueSummaryTable === 'function') renderCustomerDueSummaryTable();
+    if (typeof renderMainPromoCustomerTable === 'function') renderMainPromoCustomerTable();
+    if (typeof renderBakingDashboard === 'function') renderBakingDashboard();
+})();
 
 </script>
 
