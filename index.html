@@ -14728,6 +14728,190 @@ if (typeof renderProductsTable === 'function') renderProductsTable();
     if (typeof renderMainPromoCustomerTable === 'function') renderMainPromoCustomerTable();
     if (typeof renderBakingDashboard === 'function') renderBakingDashboard();
 })();
+// === নতুন ফিচার: বারকোড স্ক্যান করলেই অনলাইন থেকে পণ্যের ইংরেজি ও বাংলা নাম অটোমেটিক চলে আসা ===
+(function initAutoBarcodeLookupAndBilingualTranslator() {
+    const codeInput = document.getElementById('p-code');
+    const bnInput = document.getElementById('p-name');
+    const enInput = document.getElementById('p-name-en');
+    if (!codeInput || !bnInput || !enInput) return;
+
+    // ১. বারকোড ঘরের পাশে "🔍 অটো নাম আনুন" বাটন যুক্ত করা
+    if (!document.getElementById('btn-auto-fetch-barcode')) {
+        const parentDiv = codeInput.parentElement;
+        const wrap = document.createElement('div');
+        wrap.style.cssText = 'display:flex; gap:5px;';
+        parentDiv.insertBefore(wrap, codeInput);
+        wrap.appendChild(codeInput);
+
+        const fetchBtn = document.createElement('button');
+        fetchBtn.id = 'btn-auto-fetch-barcode';
+        fetchBtn.type = 'button';
+        fetchBtn.className = 'btn btn-primary btn-sm';
+        fetchBtn.style.cssText = 'white-space:nowrap; background:#0284c7; padding:0 10px;';
+        fetchBtn.innerText = '🔍 নাম আনুন';
+        fetchBtn.title = 'বারকোড স্ক্যান করে অনলাইন থেকে বাংলা ও ইংরেজি নাম আনুন';
+        fetchBtn.onclick = () => fetchProductDetailsByBarcode(true);
+        wrap.appendChild(fetchBtn);
+    }
+
+    // ২. ফ্রি অনলাইন অনুবাদ ফাংশন (ইংরেজি <-> বাংলা)
+    window.translateTextOnline = async function(text, sourceLang, targetLang) {
+        if (!text || !text.trim()) return '';
+        try {
+            const url = `https://translated.net{encodeURIComponent(text.trim())}&langpair=${sourceLang}|${targetLang}`;
+            const res = await fetch(url);
+            const data = await res.json();
+            if (data && data.responseData && data.responseData.translatedText) {
+                const translated = data.responseData.translatedText.trim();
+                // API এরর মেসেজ এড়ানো
+                if (!translated.toUpperCase().includes('MYMEMORY WARNING')) {
+                    return translated;
+                }
+            }
+        } catch (e) {}
+        return '';
+    };
+
+    // ৩. বারকোড স্ক্যান করলে অনলাইন ডাটাবেস থেকে পণ্যের নাম খুঁজে বের করা
+    window.fetchProductDetailsByBarcode = async function(isManualClick = false) {
+        const rawCode = codeInput.value.trim();
+        if (!rawCode) {
+            if (isManualClick) alert('⚠️ অনুগ্রহ করে আগে পণ্যের বারকোড স্ক্যান করুন বা লিখুন!');
+            return;
+        }
+
+        const normCode = (typeof normalizeBarcodeDigits === 'function') ? normalizeBarcodeDigits(rawCode) : rawCode;
+        codeInput.value = normCode;
+
+        // আগে থেকেই দোকানে এই বারকোডের পণ্য সেভ থাকলে সেটি এডিট মোডে লোড করা
+        const existingIdx = products.findIndex(p =>
+            ((typeof normalizeBarcodeDigits === 'function') ? normalizeBarcodeDigits(p.code) : p.code) === normCode
+        );
+        if (existingIdx > -1) {
+            if (typeof editProduct === 'function') editProduct(existingIdx);
+            if (typeof playPosTone === 'function') playPosTone('beep');
+            alert(`ℹ️ এই বারকোডের পণ্যটি ইতিমধ্যেই স্টকে আছে (${products[existingIdx].name})। আপনি চাইলে তথ্য আপডেট করতে পারেন।`);
+            return;
+        }
+
+        const btn = document.getElementById('btn-auto-fetch-barcode');
+        if (btn) {
+            btn.innerText = '⏳ খুঁজছে...';
+            btn.disabled = true;
+        }
+        bnInput.placeholder = 'অনলাইন থেকে নাম খোঁজা হচ্ছে...';
+        enInput.placeholder = 'Searching product name...';
+
+        let foundEnglishName = '';
+
+        // সোর্স ১: Open Food Facts (মুদি, বিস্কুট, জুস, চিপস, তেল, দুধ, চকলেট ইত্যাদি)
+        try {
+            const res1 = await fetch(`https://openfoodfacts.org{encodeURIComponent(normCode)}.json`);
+            const data1 = await res1.json();
+            if (data1 && data1.status === 1 && data1.product) {
+                const p = data1.product;
+                const brand = p.brands ? p.brands.split(',')[0].trim() : '';
+                const pName = p.product_name_en || p.product_name || p.generic_name || '';
+                const qty = p.quantity ? ` (${p.quantity})` : '';
+                if (pName) {
+                    foundEnglishName = (brand && !pName.toLowerCase().includes(brand.toLowerCase()))
+                        ? `${brand} ${pName}${qty}`
+                        : `${pName}${qty}`;
+                }
+            }
+        } catch (e) {}
+
+        // সোর্স ২: Open Beauty / Products Facts (সাবান, শ্যাম্পু, কসমেটিকস ও অন্যান্য পণ্য)
+        if (!foundEnglishName) {
+            try {
+                const res2 = await fetch(`https://openbeautyfacts.org{encodeURIComponent(normCode)}.json`);
+                const data2 = await res2.json();
+                if (data2 && data2.status === 1 && data2.product) {
+                    const p = data2.product;
+                    const brand = p.brands ? p.brands.split(',')[0].trim() : '';
+                    const pName = p.product_name_en || p.product_name || '';
+                    const qty = p.quantity ? ` (${p.quantity})` : '';
+                    if (pName) {
+                        foundEnglishName = (brand && !pName.toLowerCase().includes(brand.toLowerCase()))
+                            ? `${brand} ${pName}${qty}`
+                            : `${pName}${qty}`;
+                    }
+                }
+            } catch (e) {}
+        }
+
+        if (foundEnglishName) {
+            enInput.value = foundEnglishName;
+            enInput.dataset.manualEdited = '1';
+
+            // ইংরেজি নামটি স্বয়ংক্রিয়ভাবে বাংলায় অনুবাদ করা
+            const bnTranslated = await translateTextOnline(foundEnglishName, 'en', 'bn');
+            bnInput.value = bnTranslated || foundEnglishName;
+
+            if (typeof playPosTone === 'function') playPosTone('beep');
+            // সরাসরি ক্রয়মূল্যের ঘরে কার্সর নিয়ে যাওয়া যাতে দ্রুত দাম বসাতে পারেন
+            const buyInp = document.getElementById('p-buy');
+            if (buyInp) buyInp.focus();
+        } else {
+            if (typeof playPosTone === 'function') playPosTone('error');
+            if (isManualClick) {
+                alert('ℹ️ এই লোকাল বারকোডটি গ্লোবাল ডাটাবেসে পাওয়া যায়নি। শুধু বাংলা অথবা ইংরেজি যেকোনো একটি নাম লিখুন—অন্যটি অটোমেটিক অনুবাদ হয়ে যাবে!');
+            }
+            bnInput.focus();
+        }
+
+        if (btn) {
+            btn.innerText = '🔍 নাম আনুন';
+            btn.disabled = false;
+        }
+        bnInput.placeholder = 'পণ্যের নাম লিখুন';
+        enInput.placeholder = 'e.g. Miniket Rice 5Kg';
+    };
+
+    // ৪. বারকোড স্ক্যানার দিয়ে স্ক্যান করলে (Enter চাপলে) ফর্ম সাবমিট না হয়ে আগে অনলাইন থেকে নাম আনবে
+    codeInput.addEventListener('keydown', function(e) {
+        if (e.key === 'Enter') {
+            e.preventDefault();
+            fetchProductDetailsByBarcode(false);
+        }
+    });
+
+    // ৫. বাংলা নাম লিখলে অনলাইন ও অফলাইন মিলিয়ে নিখুঁত ইংরেজি অনুবাদ, এবং ইংরেজি লিখলে নিখুঁত বাংলা অনুবাদ
+    let bnTimer = null;
+    bnInput.addEventListener('input', function() {
+        clearTimeout(bnTimer);
+        const val = this.value.trim();
+        if (!val) {
+            enInput.value = '';
+            return;
+        }
+        bnTimer = setTimeout(async () => {
+            const onlineEn = await translateTextOnline(val, 'bn', 'en');
+            if (onlineEn && bnInput.value.trim() === val) {
+                enInput.value = onlineEn;
+            }
+        }, 650);
+    });
+
+    let enTimer = null;
+    enInput.addEventListener('input', function() {
+        clearTimeout(enTimer);
+        const val = this.value.trim();
+        if (!val) return;
+        // যদি ইউজার ইংরেজি ঘরে টাইপ করে এবং বাংলা ঘর ফাঁকা থাকে, তবে অটো বাংলা করে দেবে
+        if (!bnInput.value.trim() || bnInput.dataset.autoFilled === '1') {
+            enTimer = setTimeout(async () => {
+                const onlineBn = await translateTextOnline(val, 'en', 'bn');
+                if (onlineBn && enInput.value.trim() === val) {
+                    bnInput.value = onlineBn;
+                    bnInput.dataset.autoFilled = '1';
+                }
+            }, 650);
+        }
+    });
+
+    bnInput.addEventListener('keydown', () => { bnInput.dataset.autoFilled = ''; });
+})();
 
 </script>
 
