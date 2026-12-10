@@ -15184,6 +15184,39 @@ saveProduct = function(e) {
     const helperBar = document.getElementById('bd-barcode-helper-bar');
     if (helperBar) helperBar.style.display = 'none';
 };
+// === গ্লোবাল ও বাংলাদেশভিত্তিক বারকোড অনলাইন লুকআপ অপশন সম্পূর্ণ বন্ধ করা ===
+(function removeGlobalAndBDBarcodeLookup() {
+    // ১. অনলাইন নাম আনার বাটন ও হেল্পার বার মুছে ফেলা
+    const fetchBtn = document.getElementById('btn-auto-fetch-barcode');
+    if (fetchBtn) fetchBtn.remove();
+
+    const helperBar = document.getElementById('bd-barcode-helper-bar');
+    if (helperBar) helperBar.remove();
+
+    // ২. বারকোড স্ক্যান ফাংশনকে সাধারণ অবস্থায় ফিরিয়ে নেওয়া (শুধু দোকানের স্টকে আছে কি না চেক করবে)
+    window.fetchProductDetailsByBarcode = function() {
+        const codeInput = document.getElementById('p-code');
+        const bnInput = document.getElementById('p-name');
+        if (!codeInput) return;
+
+        const rawCode = codeInput.value.trim();
+        if (!rawCode) return;
+
+        const normCode = (typeof normalizeBarcodeDigits === 'function') ? normalizeBarcodeDigits(rawCode) : rawCode;
+        codeInput.value = normCode;
+
+        // আগে থেকেই দোকানে সেভ থাকলে এডিট মোডে লোড করবে, নাহলে সরাসরি পণ্যের নামের ঘরে কার্সর নেবে
+        const existingIdx = products.findIndex(p =>
+            ((typeof normalizeBarcodeDigits === 'function') ? normalizeBarcodeDigits(p.code) : p.code) === normCode
+        );
+        if (existingIdx > -1) {
+            if (typeof editProduct === 'function') editProduct(existingIdx);
+            if (typeof playPosTone === 'function') playPosTone('beep');
+        } else if (bnInput) {
+            bnInput.focus();
+        }
+    };
+})();
 
 </script>
 
