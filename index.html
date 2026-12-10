@@ -16326,6 +16326,99 @@ setTimeout(function() {
     });
 }, 2800);
 </script>
+<script>
+// === Google AI Mode + পাশে এক-ক্লিক "📋 বসান" বাটন ===
+setTimeout(function() {
+    var pCode = document.getElementById('p-code');
+    var bnInput = document.getElementById('p-name');
+    var enInput = document.getElementById('p-name-en');
+    if (!pCode || !bnInput || !enInput) return;
+
+    var wrap = pCode.parentElement;
+    wrap.querySelectorAll('button').forEach(function(b) { b.remove(); });
+
+    var freshCode = pCode.cloneNode(true);
+    wrap.replaceChild(freshCode, pCode);
+
+    // ১. ✨ Google AI বাটন
+    var gBtn = document.createElement('button');
+    gBtn.type = 'button';
+    gBtn.className = 'btn btn-primary btn-sm';
+    gBtn.style.cssText = 'white-space:nowrap; background:#1e40af; padding:0 8px;';
+    gBtn.innerText = '✨ Google AI';
+    gBtn.title = 'Google AI Mode-এ বারকোড খুঁজুন';
+    wrap.appendChild(gBtn);
+
+    // ২. 📋 কপি করা নাম বসানোর সবুজ বাটন
+    var pasteBtn = document.createElement('button');
+    pasteBtn.type = 'button';
+    pasteBtn.className = 'btn btn-success btn-sm';
+    pasteBtn.style.cssText = 'white-space:nowrap; padding:0 8px;';
+    pasteBtn.innerText = '📋 বসান';
+    pasteBtn.title = 'Google AI থেকে কপি করা নাম এক ক্লিকে বসান';
+    wrap.appendChild(pasteBtn);
+
+    function openGoogleAIModePopup() {
+        var rawVal = freshCode.value.trim();
+        if (!rawVal) {
+            alert('⚠️ আগে পণ্যের বারকোড স্ক্যান করুন বা লিখুন!');
+            freshCode.focus();
+            return;
+        }
+        var bnToEn = { '০':'0','১':'1','২':'2','৩':'3','৪':'4','৫':'5','৬':'6','৭':'7','৮':'8','৯':'9' };
+        var cleanCode = rawVal.replace(/[০-৯]/g, function(d) { return bnToEn[d]; });
+        freshCode.value = cleanCode;
+
+        var aiModeUrl = 'https://' + 'www.google.' + 'com/search?udm=50&q=' + encodeURIComponent(cleanCode);
+        var w = 920, h = 650;
+        var left = Math.max(20, (screen.width - w) / 2);
+        var top = Math.max(20, (screen.height - h) / 2);
+        window.open(aiModeUrl, 'google_ai_barcode_win', 'width=' + w + ',height=' + h + ',top=' + top + ',left=' + left + ',scrollbars=yes,resizable=yes');
+    }
+
+    // এক ক্লিকে ক্লিপবোর্ড থেকে ইংরেজি ও বাংলা নাম বসানো
+    pasteBtn.onclick = async function() {
+        try {
+            var clipText = await navigator.clipboard.readText();
+            var cleanName = String(clipText || '').split(' - ')[0].split(' | ')[0].replace(/\s+/g, ' ').trim();
+            if (!cleanName) {
+                alert('⚠️ আগে Google AI পেজ থেকে ইংরেজি নামটি সিলেক্ট করে Ctrl + C চাপুন!');
+                return;
+            }
+            enInput.value = cleanName;
+            enInput.dispatchEvent(new Event('input'));
+            if (typeof playPosTone === 'function') playPosTone('beep');
+            var buyBox = document.getElementById('p-buy');
+            if (buyBox) buyBox.focus();
+        } catch (err) {
+            var manual = prompt('কপি করা ইংরেজি নামটি এখানে পেস্ট (Ctrl + V) করে OK চাপুন:');
+            if (manual && manual.trim()) {
+                enInput.value = manual.trim();
+                enInput.dispatchEvent(new Event('input'));
+            }
+        }
+    };
+
+    gBtn.onclick = openGoogleAIModePopup;
+
+    freshCode.addEventListener('keydown', function(e) {
+        if (e.key === 'Enter') {
+            e.preventDefault();
+            var bnToEn = { '০':'0','১':'1','২':'2','৩':'3','৪':'4','৫':'5','৬':'6','৭':'7','৮':'8','৯':'9' };
+            var val = this.value.trim().replace(/[০-৯]/g, function(d) { return bnToEn[d]; });
+            this.value = val;
+            if (!val) return;
+
+            var idx = products.findIndex(function(p) { return p.code === val; });
+            if (idx > -1 && typeof editProduct === 'function') {
+                editProduct(idx);
+            } else {
+                openGoogleAIModePopup();
+            }
+        }
+    });
+}, 3000);
+</script>
 
 </body>
 </html>
