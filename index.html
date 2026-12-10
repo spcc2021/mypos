@@ -15217,6 +15217,137 @@ saveProduct = function(e) {
         }
     };
 })();
+// === সমাধান: ইংরেজিতে লিখলে সাথে সাথে বাংলা নামের ঘরে বাংলা অনুবাদ আসা (অনলাইন + অফলাইন) ===
+window.enToBnProductDict = {
+    // চাল, ডাল, আটা ও শস্য
+    'miniket rice': 'মিনিকেট চাল', 'nazirshail rice': 'নাজিরশাইল চাল', 'polao rice': 'পোলাও চাল',
+    'basmati rice': 'বাসমতি চাল', 'rice': 'চাল', 'mosur dal': 'মসুর ডাল', 'moong dal': 'মুগ ডাল',
+    'dal': 'ডাল', 'atta': 'আটা', 'flour': 'ময়দা', 'maida': 'ময়দা', 'suji': 'সুজি', 'semolina': 'সুজি',
+    'puffed rice': 'মুড়ি', 'flattened rice': 'চিড়া', 'vermicelli': 'সেমাই', 'semai': 'সেমাই',
+
+    // তেল, চিনি, লবণ ও মসলা
+    'soyabean oil': 'সয়াবিন তেল', 'soybean oil': 'সয়াবিন তেল', 'mustard oil': 'সরিষার তেল',
+    'oil': 'তেল', 'sugar': 'চিনি', 'brown sugar': 'লাল চিনি', 'salt': 'লবণ',
+    'turmeric powder': 'হলুদের গুঁড়া', 'turmeric': 'হলুদ', 'chili powder': 'মরিচের গুঁড়া', 'chili': 'মরিচ',
+    'coriander powder': 'ধনিয়া গুঁড়া', 'cumin': 'জিরা', 'onion': 'পেঁয়াজ', 'garlic': 'রসুন',
+    'ginger': 'আদা', 'cardamom': 'এলাচ', 'cinnamon': 'দারুচিনি', 'spices': 'মসলা',
+
+    // দুধ, চা, বেকারি ও স্ন্যাকস
+    'milk powder': 'গুঁড়া দুধ', 'liquid milk': 'তরল দুধ', 'milk': 'দুধ', 'yogurt': 'দই', 'curd': 'দই',
+    'tea leaves': 'চা পাতা', 'tea': 'চা', 'coffee': 'কফি', 'biscuit': 'বিস্কুট', 'biscuits': 'বিস্কুট',
+    'cake': 'কেক', 'bread': 'পাউরুটি', 'chocolate': 'চকলেট', 'chips': 'চিপস',
+    'noodles': 'নুডলস', 'juice': 'জুস', 'drink': 'ড্রিংক', 'water': 'পানি', 'mineral water': 'মিনারেল ওয়াটার',
+    'honey': 'মধু', 'ghee': 'ঘি', 'butter': 'মাখন', 'sauce': 'সস', 'jelly': 'জেলি', 'pickle': 'আচার',
+    'ice cream': 'আইসক্রিম', 'chanachur': 'চানাচুর', 'sweets': 'মিষ্টি', 'egg': 'ডিম',
+
+    // কসমেটিকস ও পরিষ্কারক
+    'beauty soap': 'বিউটি সাবান', 'soap': 'সাবান', 'shampoo': 'শ্যাম্পু', 'toothpaste': 'টুথপেস্ট',
+    'toothbrush': 'টুথব্রাশ', 'detergent': 'ডিটারজেন্ট', 'handwash': 'হ্যান্ডওয়াশ', 'facewash': 'ফেসওয়াশ',
+    'lotion': 'লোশন', 'cream': 'ক্রিম', 'powder': 'পাউডার', 'tissue': 'টিস্যু', 'diaper': 'ডায়াপার',
+
+    // জনপ্রিয় ব্র্যান্ড
+    'rupchanda': 'রূপচাঁদা', 'fresh': 'ফ্রেশ', 'teer': 'তীর', 'pran': 'প্রাণ', 'radhuni': 'রাঁধুনী',
+    'aarong': 'আড়ং', 'dano': 'ডানো', 'marks': 'মার্কস', 'lux': 'লাক্স', 'lifebuoy': 'লাইফবয়',
+    'dettol': 'ডেটল', 'sunsilk': 'সানসিল্ক', 'closeup': 'ক্লোজআপ', 'pepsodent': 'পেপসোডেন্ট',
+    'wheel': 'হুইল', 'rin': 'রিন', 'square': 'স্কয়ার', 'aci': 'এসিআই', 'olympic': 'অলিম্পিক',
+    'bashundhara': 'বসুন্ধরা', 'igloo': 'ইগলু', 'polar': 'পোলার', 'kwality': 'কোয়ালিটি',
+
+    // ওজন ও পরিমাণ
+    'kg': 'কেজি', 'gm': 'গ্রাম', 'g': 'গ্রাম', 'liter': 'লিটার', 'litre': 'লিটার',
+    'ml': 'মিলি', 'pcs': 'পিস', 'pack': 'প্যাকেট', 'box': 'বক্স'
+};
+
+// অফলাইনে ইংরেজি থেকে বাংলা রূপান্তর ফাংশন
+window.autoTranslateEnToBnOffline = function(enText) {
+    if (!enText) return '';
+    const enToBnDigits = { '0':'০','1':'১','2':'২','3':'৩','4':'৪','5':'৫','6':'৬','7':'৭','8':'৮','9':'৯' };
+    let text = String(enText).trim();
+
+    // ডিকশনারির বড় শব্দগুলো আগে বাংলায় রূপান্তর করা
+    const sortedKeys = Object.keys(window.enToBnProductDict).sort((a, b) => b.length - a.length);
+    sortedKeys.forEach(enWord => {
+        const regex = new RegExp('\\b' + enWord.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '\\b', 'gi');
+        text = text.replace(regex, window.enToBnProductDict[enWord]);
+    });
+
+    // সংখ্যাগুলো বাংলায় রূপান্তর
+    text = text.replace(/[0-9]/g, d => enToBnDigits[d]);
+    return text.replace(/\s+/g, ' ').trim();
+};
+
+// সঠিক অনলাইন অনুবাদ ফাংশন (MyMemory API)
+window.translateTextOnlineFixed = async function(text, sourceLang, targetLang) {
+    if (!text || !text.trim()) return '';
+    try {
+        const url = `https://translated.net{encodeURIComponent(text.trim())}&langpair=${sourceLang}|${targetLang}`;
+        const res = await fetch(url);
+        const data = await res.json();
+        if (data && data.responseData && data.responseData.translatedText) {
+            const translated = data.responseData.translatedText.trim();
+            if (!translated.toUpperCase().includes('MYMEMORY WARNING') && translated.toLowerCase() !== text.trim().toLowerCase()) {
+                return translated;
+            }
+        }
+    } catch (e) {}
+    return '';
+};
+
+// ইংরেজি ঘরে লিখলে বাংলা ঘরে এবং বাংলা ঘরে লিখলে ইংরেজি ঘরে তাৎক্ষণিক অনুবাদ চালু করা
+(function setupBidirectionalAutoTranslate() {
+    const oldBn = document.getElementById('p-name');
+    const oldEn = document.getElementById('p-name-en');
+    if (!oldBn || !oldEn) return;
+
+    // পুরোনো লিসেনার পরিষ্কার করে নতুন লিসেনার বসানো
+    const bnInput = oldBn.cloneNode(true);
+    const enInput = oldEn.cloneNode(true);
+    oldBn.parentNode.replaceChild(bnInput, oldBn);
+    oldEn.parentNode.replaceChild(enInput, oldEn);
+
+    let bnTimer = null;
+    let enTimer = null;
+
+    // ১. বাংলায় লিখলে ইংরেজি ঘরে অনুবাদ
+    bnInput.addEventListener('input', function() {
+        clearTimeout(bnTimer);
+        const val = this.value.trim();
+        if (!val) {
+            enInput.value = '';
+            return;
+        }
+        // সাথে সাথে অফলাইন অনুবাদ বসানো
+        if (typeof autoTranslateProductNameBnToEn === 'function') {
+            enInput.value = autoTranslateProductNameBnToEn(val);
+        }
+        // ০.৫ সেকেন্ড পর অনলাইন থেকে আরও নিখুঁত অনুবাদ বসানো
+        bnTimer = setTimeout(async () => {
+            const onlineEn = await translateTextOnlineFixed(val, 'bn', 'en');
+            if (onlineEn && bnInput.value.trim() === val) {
+                enInput.value = onlineEn;
+            }
+        }, 500);
+    });
+
+    // ২. ইংরেজিতে লিখলে বাংলা ঘরে অনুবাদ
+    enInput.addEventListener('input', function() {
+        clearTimeout(enTimer);
+        const val = this.value.trim();
+        if (!val) {
+            bnInput.value = '';
+            return;
+        }
+        // সাথে সাথে অফলাইন ডিকশনারি থেকে বাংলা বসানো
+        bnInput.value = autoTranslateEnToBnOffline(val);
+
+        // ০.৫ সেকেন্ড পর অনলাইন থেকে পূর্ণাঙ্গ বাংলা অনুবাদ বসানো
+        enTimer = setTimeout(async () => {
+            const onlineBn = await translateTextOnlineFixed(val, 'en', 'bn');
+            if (onlineBn && enInput.value.trim() === val) {
+                bnInput.value = onlineBn;
+            }
+        }, 500);
+    });
+})();
 
 </script>
 
