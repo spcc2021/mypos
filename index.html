@@ -14324,6 +14324,122 @@ saveProduct = function(e) {
 
 // পেজ লোড হওয়ার সাথে সাথে ব্যাচ তালিকা আপডেট করা
 if (typeof renderProductsTable === 'function') renderProductsTable();
+// === নতুন ফিচার: বিল করার সময় প্রোমো কুপন স্ক্রল ড্রপডাউন (সেভ করা সকল কুপন লিস্ট) ===
+(function initBillingCouponScrollDropdown() {
+    const couponInput = document.getElementById('pos-coupon-input');
+    const applyBtn = document.getElementById('btn-apply-coupon');
+    if (!couponInput || !applyBtn || document.getElementById('pos-coupon-scroll-select')) return;
+
+    const bar = couponInput.parentElement;
+
+    // ১. ইনপুট ঘরে ক্লিক বা টাইপ করলেও স্ক্রল সাজেশন দেখানোর জন্য datalist যুক্ত করা
+    let dl = document.getElementById('pos-saved-coupons-datalist');
+    if (!dl) {
+        dl = document.createElement('datalist');
+        dl.id = 'pos-saved-coupons-datalist';
+        document.body.appendChild(dl);
+        couponInput.setAttribute('list', 'pos-saved-coupons-datalist');
+    }
+
+    // ২. সরাসরি ক্লিক ও স্ক্রল করে বেছে নেওয়ার জন্য ড্রপডাউন বাটন তৈরি
+    const sel = document.createElement('select');
+    sel.id = 'pos-coupon-scroll-select';
+    sel.title = 'সেভ করা প্রোমো কুপন তালিকা থেকে স্ক্রল করে বেছে নিন';
+    sel.style.cssText = 'max-width:165px; padding:5px 6px; font-size:12px; font-weight:bold; color:#6d28d9; background:#ffffff; border:1px solid #8b5cf6; border-radius:5px; cursor:pointer;';
+
+    // ড্রপডাউন থেকে কোনো কুপন সিলেক্ট করলেই ইনপুট বক্সে বসে যাবে এবং সাথে সাথে Apply হবে
+    sel.onchange = function() {
+        if (!this.value) return;
+        couponInput.value = this.value;
+        if (typeof applyPromoCouponToCart === 'function') {
+            applyPromoCouponToCart();
+        }
+    };
+
+    // ইনপুট বক্সের ঠিক আগে স্ক্রল ড্রপডাউনটি বসানো
+    bar.insertBefore(sel, couponInput);
+
+    // ৩. সেভ করা সকল সক্রিয় প্রোমো কুপন স্ক্রল লিস্ট ও সাজেশনে লোড করার ফাংশন
+    window.syncBillingCouponScrollList = function() {
+        const coupons = window.posPromoCoupons || JSON.parse(localStorage.getItem('pos_promo_coupons')) || [];
+        const todayIso = new Date().toISOString().split('T')[0];
+
+        // মেয়াদ শেষ না হওয়া সক্রিয় কুপনগুলো ফিল্টার করা
+        const validCoupons = coupons.filter(c => !c.expiry || c.expiry >= todayIso);
+
+        sel.innerHTML = `<option value="">📜 কুপন বাছুন (${validCoupons.length})</option>`;
+        dl.innerHTML = '';
+
+        validCoupons.forEach(c => {
+            const discText = c.type === 'percent' ? `${c.value}% ছাড়` : `${c.value}৳ ছাড়`;
+            const minText = Number(c.minBill) > 0 ? ` | Min ${c.minBill}৳` : '';
+
+            // ড্রপডাউন স্ক্রল অপশন
+            const opt = document.createElement('option');
+            opt.value = c.code;
+            opt.innerText = `${c.code} (${discText}${minText})`;
+            sel.appendChild(opt);
+
+            // ইনপুট সাজেশন অপশন
+            const dOpt = document.createElement('option');
+            dOpt.value = c.code;
+            dOpt.label = `${discText}${minText}`;
+            dl.appendChild(dOpt);
+        });
+    };
+
+    // নতুন কুপন যোগ বা মুছলে বিলিং স্ক্রিনের স্ক্রল লিস্টও সাথে সাথে আপডেট রাখা
+    if (typeof renderPromoCouponsTable === 'function') {
+        const prevRenderCoupons = renderPromoCouponsTable;
+        renderPromoCouponsTable = function() {
+            prevRenderCoupons();
+            syncBillingCouponScrollList();
+        };
+    }
+
+    // কুপন বাতিল বা বিল সম্পন্ন হলে ড্রপডাউন রিসেট ও সচল রাখা
+    if (typeof removeAppliedPromoCoupon === 'function') {
+        const prevRemCoupon = removeAppliedPromoCoupon;
+        removeAppliedPromoCoupon = function() {
+            prevRemCoupon();
+            sel.value = '';
+            sel.disabled = false;
+        };
+    }
+
+    if (typeof completeSale === 'function') {
+        const prevCompForSelect = completeSale;
+        completeSale = function(shouldPrint) {
+            prevCompForSelect(shouldPrint);
+            sel.value = '';
+            sel.disabled = false;
+        };
+    }
+
+    if (typeof clearCart === 'function') {
+        const prevClearForSelect = clearCart;
+        clearCart = function() {
+            prevClearForSelect();
+            sel.value = '';
+            sel.disabled = false;
+        };
+    }
+
+    // কুপন Apply হয়ে গেলে ড্রপডাউন সাময়িক লক রাখা (বাতিল চাপলে আবার খুলবে)
+    if (typeof applyPromoCouponToCart === 'function') {
+        const prevApplyForSelect = applyPromoCouponToCart;
+        applyPromoCouponToCart = function() {
+            prevApplyForSelect();
+            if (window.activeAppliedCoupon) {
+                sel.value = window.activeAppliedCoupon.code;
+                sel.disabled = true;
+            }
+        };
+    }
+
+    // পেজ লোড হওয়ার সাথে সাথে কুপন তালিকা লোড করা
+    syncBillingCouponScrollList();
+})();
 
 </script>
 
