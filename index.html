@@ -15593,6 +15593,50 @@ renderProductsTable = function() {
 // পেজ লোড হলে টেবিল আপডেট করা
 if (typeof renderProductsTable === 'function') renderProductsTable();
 </script>
+<script>
+// === শুধুমাত্র প্রোডাক্টের ইংরেজি নামের ঘরে লিখলে বাংলা নামের ঘরে বাংলা আসবে ===
+window.addEventListener('load', function() {
+    const oldBn = document.getElementById('p-name');
+    const oldEn = document.getElementById('p-name-en');
+    if (!oldBn || !oldEn) return;
+
+    // আগের সব অটো-অনুবাদ বন্ধ করা
+    const bnInput = oldBn.cloneNode(true);
+    const enInput = oldEn.cloneNode(true);
+    oldBn.parentNode.replaceChild(bnInput, oldBn);
+    oldEn.parentNode.replaceChild(enInput, oldEn);
+
+    let enTimer = null;
+
+    // শুধুমাত্র প্রোডাক্টের ইংরেজি নামের ঘরে লিখলে বাংলায় অনুবাদ হবে
+    enInput.addEventListener('input', function() {
+        clearTimeout(enTimer);
+        const val = this.value.trim();
+        if (!val) {
+            bnInput.value = '';
+            return;
+        }
+
+        if (typeof convertEnglishToBanglaFull === 'function') {
+            bnInput.value = convertEnglishToBanglaFull(val);
+        }
+
+        enTimer = setTimeout(async () => {
+            try {
+                const apiUrl = 'https://translated.net' + encodeURIComponent(val) + '&langpair=en|bn';
+                const res = await fetch(apiUrl);
+                const json = await res.json();
+                if (json && json.responseData && json.responseData.translatedText) {
+                    const tr = json.responseData.translatedText.trim();
+                    if (!tr.toUpperCase().includes('MYMEMORY WARNING') && tr.toLowerCase() !== val.toLowerCase() && enInput.value.trim() === val) {
+                        bnInput.value = tr;
+                    }
+                }
+            } catch (e) {}
+        }, 500);
+    });
+});
+</script>
 
 </body>
 </html>
