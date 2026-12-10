@@ -15348,6 +15348,143 @@ window.translateTextOnlineFixed = async function(text, sourceLang, targetLang) {
         }, 500);
     });
 })();
+// === চূড়ান্ত সমাধান: ইংরেজি ঘরে যেকোনো শব্দ লিখলে বাংলার ঘরে ১০০% বাংলায় রূপান্তর (অনলাইন + অফলাইন ফোনেটিক) ===
+
+// ১. ডিকশনারির বাইরের যেকোনো ইংরেজি বানানকে বাংলা অক্ষরে রূপান্তর করার অফলাইন ইঞ্জিন
+window.transliterateEnglishToBangla = function(enText) {
+    if (!enText) return '';
+    const digits = { '0':'০','1':'১','2':'২','3':'৩','4':'৪','5':'৫','6':'৬','7':'৭','8':'৮','9':'৯' };
+
+    return String(enText).split(/\s+/).map(word => {
+        // ইতিমধ্যে বাংলা অক্ষর থাকলে হাত দেবে না
+        if (/[\u0980-\u09FF]/.test(word)) return word;
+        // শুধু সংখ্যা হলে বাংলা ডিজিট বসাবে
+        if (/^[0-9.,/-]+$/.test(word)) return word.replace(/[0-9]/g, d => digits[d]);
+
+        let w = word.toLowerCase();
+        // যুক্তবর্ণ ও দ্বি-অক্ষর ধ্বনি রূপান্তর
+        w = w.replace(/sh/g, 'শ')
+             .replace(/chh/g, 'ছ')
+             .replace(/ch/g, 'চ')
+             .replace(/kh/g, 'খ')
+             .replace(/gh/g, 'ঘ')
+             .replace(/th/g, 'থ')
+             .replace(/dh/g, 'ধ')
+             .replace(/ph/g, 'ফ')
+             .replace(/bh/g, 'ভ')
+             .replace(/ng/g, 'ং')
+             .replace(/oo/g, 'ু')
+             .replace(/ee/g, 'ী')
+             .replace(/ai/g, 'াই')
+             .replace(/ou/g, 'ৌ');
+
+        const startVowels = { 'a':'আ', 'e':'এ', 'i':'ই', 'o':'ও', 'u':'উ' };
+        const midVowels   = { 'a':'া', 'e':'ে', 'i':'ি', 'o':'ো', 'u':'ু' };
+        const consonants  = {
+            'b':'ব', 'c':'ক', 'd':'ড', 'f':'ফ', 'g':'গ', 'h':'হ', 'j':'জ',
+            'k':'ক', 'l':'ল', 'm':'ম', 'n':'ন', 'p':'প', 'q':'ক', 'r':'র',
+            's':'স', 't':'ট', 'v':'ভ', 'w':'ও', 'x':'ক্স', 'y':'য়', 'z':'জ'
+        };
+
+        let out = '';
+        for (let i = 0; i < w.length; i++) {
+            const ch = w[i];
+            if (/[\u0980-\u09FF]/.test(ch)) {
+                out += ch;
+            } else if (startVowels[ch]) {
+                out += (i === 0) ? startVowels[ch] : midVowels[ch];
+            } else if (consonants[ch]) {
+                out += consonants[ch];
+            } else if (digits[ch]) {
+                out += digits[ch];
+            } else {
+                out += ch;
+            }
+        }
+        return out;
+    }).join(' ').trim();
+};
+
+// ২. ডিকশনারি + ফোনেটিক মিলিয়ে অফলাইন ইংরেজি-থেকে-বাংলা ফাংশন
+window.convertEnglishToBanglaFull = function(enText) {
+    if (!enText) return '';
+    let result = (typeof autoTranslateEnToBnOffline === 'function')
+        ? autoTranslateEnToBnOffline(enText)
+        : enText;
+
+    // এরপরও কোনো ইংরেজি অক্ষর (a-z) থেকে গেলে সেটিকে বাংলা অক্ষরে রূপান্তর করা
+    if (/[a-zA-Z]/.test(result)) {
+        result = window.transliterateEnglishToBangla(result);
+    }
+    return result;
+};
+
+// ৩. সঠিক MyMemory অনলাইন অনুবাদ API
+window.callMyMemoryTranslate = async function(text, fromLang, toLang) {
+    if (!text || !text.trim()) return '';
+    try {
+        const apiUrl = 'https://translated.net' + encodeURIComponent(text.trim()) + '&langpair=' + fromLang + '|' + toLang;
+        const response = await fetch(apiUrl);
+        const json = await response.json();
+        if (json && json.responseData && json.responseData.translatedText) {
+            const tr = json.responseData.translatedText.trim();
+            if (!tr.toUpperCase().includes('MYMEMORY WARNING') && tr.toLowerCase() !== text.trim().toLowerCase()) {
+                return tr;
+            }
+        }
+    } catch (e) {}
+    return '';
+};
+
+// ৪. ইনপুট বক্সে নতুন ইভেন্ট যুক্ত করা
+(function bindFinalBilingualInputs() {
+    const oldBn = document.getElementById('p-name');
+    const oldEn = document.getElementById('p-name-en');
+    if (!oldBn || !oldEn) return;
+
+    const bnInput = oldBn.cloneNode(true);
+    const enInput = oldEn.cloneNode(true);
+    oldBn.parentNode.replaceChild(bnInput, oldBn);
+    oldEn.parentNode.replaceChild(enInput, oldEn);
+
+    let bnTimer = null;
+    let enTimer = null;
+
+    // বাংলায় লিখলে ইংরেজিতে আসবে
+    bnInput.addEventListener('input', function() {
+        clearTimeout(bnTimer);
+        const val = this.value.trim();
+        if (!val) { enInput.value = ''; return; }
+
+        if (typeof autoTranslateProductNameBnToEn === 'function') {
+            enInput.value = autoTranslateProductNameBnToEn(val);
+        }
+        bnTimer = setTimeout(async () => {
+            const onlineEn = await callMyMemoryTranslate(val, 'bn', 'en');
+            if (onlineEn && bnInput.value.trim() === val) {
+                enInput.value = onlineEn;
+            }
+        }, 500);
+    });
+
+    // ইংরেজিতে লিখলে বাংলায় আসবে
+    enInput.addEventListener('input', function() {
+        clearTimeout(enTimer);
+        const val = this.value.trim();
+        if (!val) { bnInput.value = ''; return; }
+
+        // সাথে সাথেই অফলাইন ডিকশনারি + ফোনেটিক দিয়ে বাংলা অক্ষরে বসাবে
+        bnInput.value = convertEnglishToBanglaFull(val);
+
+        // ০.৫ সেকেন্ড পর অনলাইন অনুবাদ পেলে আরও নিখুঁত বাংলা বসাবে
+        enTimer = setTimeout(async () => {
+            const onlineBn = await callMyMemoryTranslate(val, 'en', 'bn');
+            if (onlineBn && enInput.value.trim() === val) {
+                bnInput.value = onlineBn;
+            }
+        }, 500);
+    });
+})();
 
 </script>
 
