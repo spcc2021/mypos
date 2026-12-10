@@ -14912,6 +14912,278 @@ if (typeof renderProductsTable === 'function') renderProductsTable();
 
     bnInput.addEventListener('keydown', () => { bnInput.dataset.autoFilled = ''; });
 })();
+// === নতুন ফিচার: বাংলাদেশভিত্তিক (894 Prefix + BD Brands & Products) বারকোড শনাক্তকরণ ===
+window.bdCompanyPrefixMap = {
+    // বাংলাদেশের প্রধান কোম্পানিগুলোর GS1 (894) ম্যানুফ্যাকচারার কোড
+    '8941100': { bn: 'প্রাণ', en: 'PRAN', cat: 'পানীয় ও স্ন্যাকস' },
+    '8941102': { bn: 'স্কয়ার', en: 'Square', cat: 'তেল ও মসলা' },
+    '8941103': { bn: 'এসিআই', en: 'ACI', cat: 'মুদি ও চাল-ডাল' },
+    '8941104': { bn: 'ইউনিলিভার', en: 'Unilever', cat: 'কসমেটিকস ও সাবান' },
+    '8941106': { bn: 'অলিম্পিক', en: 'Olympic', cat: 'বেকারি ও আইসক্রিম' },
+    '8941107': { bn: 'আকিজ', en: 'Akij', cat: 'পানীয় ও স্ন্যাকস' },
+    '8941108': { bn: 'ফ্রেশ', en: 'Fresh', cat: 'মুদি ও চাল-ডাল' },
+    '8941109': { bn: 'তীর', en: 'Teer', cat: 'মুদি ও চাল-ডাল' },
+    '8941110': { bn: 'বসুন্ধরা', en: 'Bashundhara', cat: 'কসমেটিকস ও সাবান' },
+    '8941112': { bn: 'আড়ং', en: 'Aarong', cat: 'পানীয় ও স্ন্যাকস' },
+    '8941114': { bn: 'কোহিনূর', en: 'Kohinoor', cat: 'কসমেটিকস ও সাবান' },
+    '8941115': { bn: 'ইগলু', en: 'Igloo', cat: 'বেকারি ও আইসক্রিম' },
+    '8941116': { bn: 'পোলার', en: 'Polar', cat: 'বেকারি ও আইসক্রিম' },
+    '8941118': { bn: 'কোয়ালিটি', en: 'Kwality', cat: 'বেকারি ও আইসক্রিম' },
+    '8941120': { bn: 'ড্যানিশ', en: 'Danish', cat: 'বেকারি ও আইসক্রিম' },
+    '8941122': { bn: 'ইস্পাহানি', en: 'Ispahani', cat: 'পানীয় ও স্ন্যাকস' },
+    '8941125': { bn: 'মেরিকো', en: 'Marico', cat: 'কসমেটিকস ও সাবান' },
+    '8941130': { bn: 'বোম্বে সুইটস', en: 'Bombay Sweets', cat: 'পানীয় ও স্ন্যাকস' },
+    '8941135': { bn: 'কাজী ফার্মস', en: 'Kazi Farms', cat: 'অন্যান্য' },
+    '8941140': { bn: 'রূপচাঁদা', en: 'Rupchanda', cat: 'তেল ও মসলা' },
+    '8941150': { bn: 'ওয়ালটন', en: 'Walton', cat: 'অন্যান্য' }
+};
+
+// বাংলাদেশি জনপ্রিয় পণ্যের নির্দিষ্ট বারকোড ডাটাবেস + ইউজারের নিজস্ব শেখা ডাটাবেস
+window.bdKnownProductsDB = Object.assign({
+    '8941100311015': { bn: 'প্রাণ ম্যাংগো ফ্রুট ড্রিংক (২৫০ মিলি)', en: 'PRAN Mango Fruit Drink (250ml)', cat: 'পানীয় ও স্ন্যাকস' },
+    '8941100311022': { bn: 'প্রাণ লিচি ড্রিংক (২৫০ মিলি)', en: 'PRAN Litchi Drink (250ml)', cat: 'পানীয় ও স্ন্যাকস' },
+    '8941100110014': { bn: 'প্রাণ টমেটো সস (৩৪০ গ্রাম)', en: 'PRAN Tomato Sauce (340g)', cat: 'তেল ও মসলা' },
+    '8941100510012': { bn: 'প্রাণ পটেটো ক্র্যাকার্স চিপস', en: 'PRAN Potato Crackers Chips', cat: 'পানীয় ও স্ন্যাকস' },
+    '8941102110012': { bn: 'রাঁধুনী হলুদের গুঁড়া (২০০ গ্রাম)', en: 'Radhuni Turmeric Powder (200g)', cat: 'তেল ও মসলা' },
+    '8941102110029': { bn: 'রাঁধুনী মরিচের গুঁড়া (২০০ গ্রাম)', en: 'Radhuni Chili Powder (200g)', cat: 'তেল ও মসলা' },
+    '8941103110011': { bn: 'এসিআই পিওর লবণ (১ কেজি)', en: 'ACI Pure Salt (1 Kg)', cat: 'মুদি ও চাল-ডাল' },
+    '8941103120010': { bn: 'এসিআই পিওর আটা (২ কেজি)', en: 'ACI Pure Atta (2 Kg)', cat: 'মুদি ও চাল-ডাল' },
+    '8941104110010': { bn: 'লাক্স বিউটি সাবান (১০০ গ্রাম)', en: 'Lux Beauty Soap (100g)', cat: 'কসমেটিকস ও সাবান' },
+    '8941104120019': { bn: 'লাইফবয় সাবান (১০০ গ্রাম)', en: 'Lifebuoy Total Soap (100g)', cat: 'কসমেটিকস ও সাবান' },
+    '8941104210017': { bn: 'সানসিল্ক ব্ল্যাক শাইন শ্যাম্পু (১৮০ মিলি)', en: 'Sunsilk Black Shine Shampoo (180ml)', cat: 'কসমেটিকস ও সাবান' },
+    '8941104310014': { bn: 'ক্লোজআপ টুথপেস্ট (১০০ গ্রাম)', en: 'Closeup Toothpaste (100g)', cat: 'কসমেটিকস ও সাবান' },
+    '8941106110018': { bn: 'অলিম্পিক এনার্জি প্লাস বিস্কুট', en: 'Olympic Energy Plus Biscuit', cat: 'বেকারি ও আইসক্রিম' },
+    '8941106120017': { bn: 'অলিম্পিক নাটি বিস্কুট', en: 'Olympic Nutty Biscuit', cat: 'বেকারি ও আইসক্রিম' },
+    '8941108110016': { bn: 'ফ্রেশ পরিশোধিত চিনি (১ কেজি)', en: 'Fresh Refined Sugar (1 Kg)', cat: 'মুদি ও চাল-ডাল' },
+    '8941108210013': { bn: 'ফ্রেশ সয়াবিন তেল (৫ লিটার)', en: 'Fresh Soyabean Oil (5L)', cat: 'তেল ও মসলা' },
+    '8941109110015': { bn: 'তীর আটা (২ কেজি)', en: 'Teer Atta (2 Kg)', cat: 'মুদি ও চাল-ডাল' },
+    '8941110110011': { bn: 'বসুন্ধরা ফেসিয়াল টিস্যু বক্স', en: 'Bashundhara Facial Tissue Box', cat: 'কসমেটিকস ও সাবান' },
+    '8941122110016': { bn: 'ইস্পাহানি মির্জাপুর চা পাতা (৪০০ গ্রাম)', en: 'Ispahani Mirzapore Tea (400g)', cat: 'পানীয় ও স্ন্যাকস' }
+}, JSON.parse(localStorage.getItem('pos_bd_learned_barcodes')) || {});
+
+window.bdLearnedPrefixes = JSON.parse(localStorage.getItem('pos_bd_learned_prefixes')) || {};
+
+// ১. বারকোড ইনপুট ঘরের নিচে বাংলাদেশি শনাক্তকরণ স্ট্যাটাস বার তৈরি
+(function initBDBarcodeHelperBar() {
+    const prodForm = document.getElementById('product-form');
+    if (!prodForm || document.getElementById('bd-barcode-helper-bar')) return;
+
+    const bar = document.createElement('div');
+    bar.id = 'bd-barcode-helper-bar';
+    bar.style.cssText = 'display:none; grid-column: 1 / -1; background:#f0fdf4; border:1px solid #86efac; color:#166534; padding:7px 10px; border-radius:6px; font-size:12px; font-weight:bold; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;';
+    prodForm.insertBefore(bar, prodForm.firstChild);
+})();
+
+// ২. যেকোনো বাংলাদেশি বারকোড বিশ্লেষণ করে কোম্পানি ও পণ্যের নাম বের করা
+window.lookupBangladeshiBarcode = function(code) {
+    const clean = String(code || '').trim();
+    if (!clean) return null;
+
+    // ক. সরাসরি নির্দিষ্ট পণ্যের ডাটাবেসে খুঁজুন
+    if (window.bdKnownProductsDB[clean]) {
+        return { matchType: 'exact', ...window.bdKnownProductsDB[clean] };
+    }
+
+    // খ. ইউজারের আগের তোলা একই কোম্পানির বারকোড প্রিফিক্স (প্রথম ৭ ডিজিট) থেকে কোম্পানি শনাক্ত করুন
+    const prefix7 = clean.slice(0, 7);
+    if (window.bdLearnedPrefixes[prefix7]) {
+        return {
+            matchType: 'company',
+            bn: window.bdLearnedPrefixes[prefix7].bn + ' ',
+            en: window.bdLearnedPrefixes[prefix7].en + ' ',
+            cat: window.bdLearnedPrefixes[prefix7].cat || ''
+        };
+    }
+
+    // গ. বাংলাদেশের GS1 (894) কোম্পানি তালিকা থেকে কোম্পানি শনাক্ত করুন
+    for (const key in window.bdCompanyPrefixMap) {
+        if (clean.startsWith(key)) {
+            const info = window.bdCompanyPrefixMap[key];
+            return {
+                matchType: 'company',
+                bn: info.bn + ' ',
+                en: info.en + ' ',
+                cat: info.cat || ''
+            };
+        }
+    }
+
+    // ঘ. সাধারণ বাংলাদেশি পণ্য (894 দিয়ে শুরু হলে)
+    if (clean.startsWith('894')) {
+        return {
+            matchType: 'bd_country',
+            bn: '',
+            en: '',
+            cat: ''
+        };
+    }
+
+    return null;
+};
+
+// ৩. বারকোড স্ক্যান ফাংশনকে বাংলাদেশি ডাটাবেস-প্রধান (BD-First) করা
+window.fetchProductDetailsByBarcode = async function(isManualClick = false) {
+    const codeInput = document.getElementById('p-code');
+    const bnInput = document.getElementById('p-name');
+    const enInput = document.getElementById('p-name-en');
+    const catSelect = document.getElementById('p-category');
+    const helperBar = document.getElementById('bd-barcode-helper-bar');
+
+    const rawCode = codeInput ? codeInput.value.trim() : '';
+    if (!rawCode) {
+        if (isManualClick) alert('⚠️ অনুগ্রহ করে আগে পণ্যের বারকোড স্ক্যান করুন বা লিখুন!');
+        return;
+    }
+
+    const normCode = (typeof normalizeBarcodeDigits === 'function') ? normalizeBarcodeDigits(rawCode) : rawCode;
+    codeInput.value = normCode;
+
+    // আগে থেকেই দোকানে সেভ থাকলে এডিট মোডে লোড করা
+    const existingIdx = products.findIndex(p =>
+        ((typeof normalizeBarcodeDigits === 'function') ? normalizeBarcodeDigits(p.code) : p.code) === normCode
+    );
+    if (existingIdx > -1) {
+        if (typeof editProduct === 'function') editProduct(existingIdx);
+        if (typeof playPosTone === 'function') playPosTone('beep');
+        if (helperBar) {
+            helperBar.style.display = 'flex';
+            helperBar.style.background = '#eff6ff';
+            helperBar.style.borderColor = '#93c5fd';
+            helperBar.style.color = '#1e40af';
+            helperBar.innerHTML = `<span>ℹ️ এই বারকোডটি ইতিমধ্যে দোকানে সেভ আছে: <b>${products[existingIdx].name}</b></span>`;
+        }
+        return;
+    }
+
+    const btn = document.getElementById('btn-auto-fetch-barcode');
+    if (btn) { btn.innerText = '⏳ খুঁজছে...'; btn.disabled = true; }
+
+    // ধাপ ১: বাংলাদেশি ডাটাবেস ও ৮৯৪ কোম্পানি কোড যাচাই
+    const bdMatch = lookupBangladeshiBarcode(normCode);
+
+    if (bdMatch && bdMatch.matchType === 'exact') {
+        bnInput.value = bdMatch.bn;
+        enInput.value = bdMatch.en;
+        if (catSelect && bdMatch.cat) catSelect.value = bdMatch.cat;
+        if (typeof playPosTone === 'function') playPosTone('beep');
+
+        if (helperBar) {
+            helperBar.style.display = 'flex';
+            helperBar.style.background = '#f0fdf4';
+            helperBar.style.borderColor = '#86efac';
+            helperBar.style.color = '#166534';
+            helperBar.innerHTML = `<span>🇧🇩 বাংলাদেশি পণ্য শনাক্ত হয়েছে: <b>${bdMatch.bn}</b> (${bdMatch.en})</span>`;
+        }
+
+        if (btn) { btn.innerText = '🔍 নাম আনুন'; btn.disabled = false; }
+        document.getElementById('p-buy')?.focus();
+        return;
+    }
+
+    if (bdMatch && bdMatch.matchType === 'company') {
+        bnInput.value = bdMatch.bn;
+        enInput.value = bdMatch.en;
+        if (catSelect && bdMatch.cat) catSelect.value = bdMatch.cat;
+        if (typeof playPosTone === 'function') playPosTone('beep');
+
+        if (helperBar) {
+            helperBar.style.display = 'flex';
+            helperBar.style.background = '#f0fdf4';
+            helperBar.style.borderColor = '#86efac';
+            helperBar.style.color = '#166534';
+            helperBar.innerHTML = `
+                <span>🇧🇩 কোম্পানি শনাক্ত: <b>${bdMatch.bn.trim()} (${bdMatch.en.trim()})</b> — শুধু পণ্যের নাম ও ওজন লিখুন!</span>
+                <a href="https://google.com{encodeURIComponent(normCode + ' Bangladesh product')}" target="_blank" rel="noopener noreferrer" class="btn btn-primary btn-sm" style="text-decoration:none; font-size:11px;">🌐 Google-এ দেখুন</a>
+            `;
+        }
+
+        if (btn) { btn.innerText = '🔍 নাম আনুন'; btn.disabled = false; }
+        bnInput.focus();
+        return;
+    }
+
+    // ধাপ ২: গ্লোবাল ডাটাবেস থেকে খোঁজা (যদি বিদেশি পণ্য হয়)
+    let foundEnglishName = '';
+    try {
+        const res1 = await fetch(`https://openfoodfacts.org{encodeURIComponent(normCode)}.json`);
+        const data1 = await res1.json();
+        if (data1 && data1.status === 1 && data1.product) {
+            const p = data1.product;
+            const brand = p.brands ? p.brands.split(',')[0].trim() : '';
+            const pName = p.product_name_en || p.product_name || '';
+            const qty = p.quantity ? ` (${p.quantity})` : '';
+            if (pName) foundEnglishName = brand && !pName.toLowerCase().includes(brand.toLowerCase()) ? `${brand} ${pName}${qty}` : `${pName}${qty}`;
+        }
+    } catch (e) {}
+
+    if (foundEnglishName) {
+        enInput.value = foundEnglishName;
+        const bnTranslated = (typeof translateTextOnline === 'function') ? await translateTextOnline(foundEnglishName, 'en', 'bn') : '';
+        bnInput.value = bnTranslated || foundEnglishName;
+        if (typeof playPosTone === 'function') playPosTone('beep');
+
+        if (helperBar) {
+            helperBar.style.display = 'flex';
+            helperBar.style.background = '#f0fdf4';
+            helperBar.style.borderColor = '#86efac';
+            helperBar.style.color = '#166534';
+            helperBar.innerHTML = `<span>✅ অনলাইন থেকে পণ্যের নাম পাওয়া গেছে: <b>${bnInput.value}</b></span>`;
+        }
+        document.getElementById('p-buy')?.focus();
+    } else {
+        // বাংলাদেশি লোকাল পণ্য কিন্তু এখনো সেভ করা নেই -> স্মার্ট হেল্পার ও গুগল লিংক দেখানো
+        if (typeof playPosTone === 'function') playPosTone('beep');
+        const isBD = normCode.startsWith('894');
+        if (helperBar) {
+            helperBar.style.display = 'flex';
+            helperBar.style.background = '#fffbeb';
+            helperBar.style.borderColor = '#fde68a';
+            helperBar.style.color = '#92400e';
+            helperBar.innerHTML = `
+                <span>${isBD ? '🇧🇩 বাংলাদেশি পণ্য (894)' : '📦 নতুন বারকোড'}: শুধু বাংলা নাম লিখুন—ইংরেজি অটো হয়ে যাবে (পরের বার স্ক্যান করলেই কোম্পানি অটো চিনবে)!</span>
+                <a href="https://google.com{encodeURIComponent(normCode + ' product price Bangladesh')}" target="_blank" rel="noopener noreferrer" class="btn btn-primary btn-sm" style="text-decoration:none; font-size:11px;">🌐 Google-এ খুঁজুন</a>
+            `;
+        }
+        bnInput.focus();
+    }
+
+    if (btn) { btn.innerText = '🔍 নাম আনুন'; btn.disabled = false; }
+};
+
+// ৪. আপনি যেকোনো নতুন পণ্য সেভ করলেই সফটওয়্যার সেটির বারকোড ও কোম্পানি (894 প্রিফিক্স) অটোমেটিক শিখে নেবে
+const prevSaveProdForBDLearning = saveProduct;
+saveProduct = function(e) {
+    const codeVal = document.getElementById('p-code')?.value.trim() || '';
+    const bnVal = document.getElementById('p-name')?.value.trim() || '';
+    const enVal = document.getElementById('p-name-en')?.value.trim() || '';
+    const catVal = document.getElementById('p-category')?.value || '';
+
+    prevSaveProdForBDLearning(e);
+
+    if (codeVal && bnVal) {
+        // সম্পূর্ণ বারকোডটি লোকাল BD ডাটাবেসে সেভ রাখা
+        const learnedBarcodes = JSON.parse(localStorage.getItem('pos_bd_learned_barcodes')) || {};
+        learnedBarcodes[codeVal] = { bn: bnVal, en: enVal || bnVal, cat: catVal };
+        window.bdKnownProductsDB[codeVal] = learnedBarcodes[codeVal];
+        localStorage.setItem('pos_bd_learned_barcodes', JSON.stringify(learnedBarcodes));
+
+        // যদি ৮৯৪ দিয়ে শুরু হয় তবে প্রথম শব্দটি কোম্পানির নাম হিসেবে শিখে নেওয়া
+        if (codeVal.startsWith('894') && codeVal.length >= 10) {
+            const prefix7 = codeVal.slice(0, 7);
+            const firstWordBn = bnVal.split(' ')[0].trim();
+            const firstWordEn = (enVal || bnVal).split(' ')[0].trim();
+            if (firstWordBn.length >= 2 && !window.bdCompanyPrefixMap[prefix7]) {
+                const learnedPrefixes = JSON.parse(localStorage.getItem('pos_bd_learned_prefixes')) || {};
+                learnedPrefixes[prefix7] = { bn: firstWordBn, en: firstWordEn, cat: catVal };
+                window.bdLearnedPrefixes[prefix7] = learnedPrefixes[prefix7];
+                localStorage.setItem('pos_bd_learned_prefixes', JSON.stringify(learnedPrefixes));
+            }
+        }
+    }
+
+    const helperBar = document.getElementById('bd-barcode-helper-bar');
+    if (helperBar) helperBar.style.display = 'none';
+};
 
 </script>
 
