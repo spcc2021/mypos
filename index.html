@@ -16154,6 +16154,109 @@ setTimeout(function() {
     });
 }, 2000);
 </script>
+<script>
+// === কোনো API ছাড়াই ইন-অ্যাপ গুগল সার্চ ও এক-ক্লিক অটো-ইনপুট ===
+setTimeout(function() {
+    var pCode = document.getElementById('p-code');
+    var bnInput = document.getElementById('p-name');
+    var enInput = document.getElementById('p-name-en');
+    if (!pCode || !bnInput || !enInput) return;
+
+    var wrap = pCode.parentElement;
+    wrap.querySelectorAll('button').forEach(function(b) { b.remove(); });
+
+    var freshCode = pCode.cloneNode(true);
+    wrap.replaceChild(freshCode, pCode);
+
+    // 🔍 Google বাটন যুক্ত করা
+    var gBtn = document.createElement('button');
+    gBtn.type = 'button';
+    gBtn.className = 'btn btn-primary btn-sm';
+    gBtn.style.cssText = 'white-space:nowrap; background:#0284c7; padding:0 10px;';
+    gBtn.innerText = '🔍 Google';
+    wrap.appendChild(gBtn);
+
+    // পপ-আপ মোডাল তৈরি (যাতে আলাদা ট্যাবে যেতে না হয়)
+    var modal = document.getElementById('easy-google-modal');
+    if (!modal) {
+        modal = document.createElement('div');
+        modal.id = 'easy-google-modal';
+        modal.style.cssText = 'display:none; position:fixed; inset:0; background:rgba(0,0,0,0.65); z-index:99999; align-items:center; justify-content:center; padding:12px;';
+        modal.innerHTML =
+            '<div style="background:#fff; border-radius:10px; max-width:850px; width:100%; height:82vh; display:flex; flex-direction:column; overflow:hidden; box-shadow:0 10px 30px rgba(0,0,0,0.35);">' +
+                '<div style="background:#1e40af; color:#fff; padding:10px 14px; display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap;">' +
+                    '<span style="font-size:13px; font-weight:bold;">🔍 নিচ থেকে নামটি কপি (Ctrl+C) করে ডানপাশের সবুজ বাটনে ক্লিক করুন:</span>' +
+                    '<div style="display:flex; gap:6px; align-items:center;">' +
+                        '<button type="button" id="btn-oneclick-paste-name" class="btn btn-success btn-sm" style="font-size:13px; padding:6px 12px;">✅ কপি করা নাম বসান</button>' +
+                        '<button type="button" id="btn-close-easy-google" class="btn btn-danger btn-sm" style="padding:6px 10px;">✕ বন্ধ</button>' +
+                    '</div>' +
+                '</div>' +
+                '<iframe id="easy-google-iframe" style="flex:1; width:100%; border:none;"></iframe>' +
+            '</div>';
+        document.body.appendChild(modal);
+
+        document.getElementById('btn-close-easy-google').onclick = function() {
+            modal.style.display = 'none';
+            document.getElementById('easy-google-iframe').src = 'about:blank';
+        };
+
+        document.getElementById('btn-oneclick-paste-name').onclick = async function() {
+            try {
+                var clipText = await navigator.clipboard.readText();
+                var cleanName = String(clipText || '').split(' - ')[0].split(' | ')[0].replace(/\s+/g, ' ').trim();
+                if (!cleanName) {
+                    alert('⚠️ আগে নিচের Google পেজ থেকে পণ্যের নামটি সিলেক্ট করে Ctrl + C চাপুন!');
+                    return;
+                }
+                enInput.value = cleanName;
+                enInput.dispatchEvent(new Event('input'));
+                if (typeof playPosTone === 'function') playPosTone('beep');
+                modal.style.display = 'none';
+                document.getElementById('easy-google-iframe').src = 'about:blank';
+                var buyBox = document.getElementById('p-buy');
+                if (buyBox) buyBox.focus();
+            } catch (err) {
+                var manual = prompt('কপি করা পণ্যের নামটি এখানে পেস্ট (Ctrl + V) করে OK চাপুন:');
+                if (manual && manual.trim()) {
+                    enInput.value = manual.trim();
+                    enInput.dispatchEvent(new Event('input'));
+                    modal.style.display = 'none';
+                }
+            }
+        };
+    }
+
+    function openInAppGoogleSearch() {
+        var code = freshCode.value.trim();
+        if (!code) {
+            alert('⚠️ আগে পণ্যের বারকোড স্ক্যান করুন বা লিখুন!');
+            freshCode.focus();
+            return;
+        }
+        var q = encodeURIComponent(code + ' product price Bangladesh');
+        var iframe = document.getElementById('easy-google-iframe');
+        iframe.src = 'https://' + 'www.google.' + 'com/search?igu=1&q=' + q;
+        modal.style.display = 'flex';
+    }
+
+    gBtn.onclick = openInAppGoogleSearch;
+
+    freshCode.addEventListener('keydown', function(e) {
+        if (e.key === 'Enter') {
+            e.preventDefault();
+            var val = this.value.trim();
+            if (!val) return;
+            var idx = products.findIndex(function(p) { return p.code === val; });
+            if (idx > -1 && typeof editProduct === 'function') {
+                editProduct(idx);
+            } else {
+                var enBox = document.getElementById('p-name-en');
+                if (enBox) enBox.focus();
+            }
+        }
+    });
+}, 2600);
+</script>
 
 </body>
 </html>
