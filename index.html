@@ -14009,6 +14009,322 @@ const FIREBASE_DB_URL = "https://mysupershoppos-default-rtdb.firebaseio.com";
       navigator.serviceWorker.register('./sw.js');
     });
   }
+        // === নতুন ফিচার: ব্যাচ (Batch) অনুযায়ী আলাদা এক্সপায়ারি ডেট ও FEFO (আগে মেয়াদ শেষ, আগে বিক্রি) সিস্টেম ===
+(function initBatchExpirySystem() {
+    // ১. পারচেস (ক্রয়) ও সাপ্লায়ার অর্ডার ফর্মে বাধ্যতামূলক এক্সপায়ারি ডেট ঘর যুক্ত করা
+    const purQtyInput = document.getElementById('pur-qty');
+    if (purQtyInput && !document.getElementById('pur-expiry-date')) {
+        const qtyDiv = purQtyInput.parentElement;
+        const gridBox = qtyDiv.parentElement;
+        gridBox.style.gridTemplateColumns = '2fr 1fr 0.8fr 1.2fr auto';
+
+        const expDiv = document.createElement('div');
+        expDiv.innerHTML = `
+            <label style="font-size:12px; font-weight:bold; color:#b91c1c;">মেয়াদ (Expiry) *</label>
+            <input type="date" id="pur-expiry-date" required style="border-color:#f87171;">
+        `;
+        gridBox.insertBefore(expDiv, qtyDiv.nextSibling);
+    }
+
+    // সাপ্লায়ার অর্ডার (PO) ফর্মেও মেয়াদ ঘর যুক্ত করা
+    const poQtyInput = document.getElementById('po-item-qty');
+    if (poQtyInput && !document.getElementById('po-expiry-date')) {
+        const poQtyDiv = poQtyInput.parentElement;
+        const poGrid = poQtyDiv.parentElement;
+        poGrid.style.gridTemplateColumns = '2fr 1fr 0.8fr 1.2fr auto';
+
+        const poExpDiv = document.createElement('div');
+        poExpDiv.innerHTML = `
+            <label style="font-size:12px; font-weight:bold; color:#b91c1c;">মেয়াদ (Expiry) *</label>
+            <input type="date" id="po-expiry-date" required style="border-color:#f87171;">
+        `;
+        poGrid.insertBefore(poExpDiv, poQtyDiv.nextSibling);
+    }
+
+    // ২. পুরোনো পণ্যগুলোর বর্তমান স্টককে প্রাথমিক ব্যাচে রূপান্তর (যদি ব্যাচ না থাকে)
+    let migrated = false;
+    products.forEach(p => {
+        if (!Array.isArray(p.batches)) {
+            p.batches = [];
+            if ((Number(p.stock) || 0) > 0) {
+                p.batches.push({
+                    batchId: 'B-' + p.code + '-INIT',
+                    expiry: p.expiry || '2099-12-31',
+                    hasRealExpiry: Boolean(p.expiry),
+                    qty: Number(p.stock) || 0
+                });
+            }
+            migrated = true;
+        }
+    });
+    if (migrated) {
+        localStorage.setItem('pos_products', JSON.stringify(products));
+    }
+})();
+
+// পণ্যের মোট স্টক ও সবচেয়ে কাছের মেয়াদ আপডেট করার হেল্পার ফাংশন
+window.syncProductStockFromBatches = function(prod) {
+    if (!prod || !Array.isArray(prod.batches)) return;
+    // ০ বা তার কম স্টকের ব্যাচ পরিষ্কার করা
+    prod.batches = prod.batches.filter(b => (Number(b.qty) || 0) > 0);
+    // সবচেয়ে আগে যে ব্যাচের মেয়াদ শেষ হবে সেটি সবার উপরে রাখা (FEFO)
+    prod.batches.sort((a, b) => (a.expiry || '2099-12-31').localeCompare(b.expiry || '2099-12-31'));
+
+    const totalStock = prod.batches.reduce((sum, b) => sum + (Number(b.qty) || 0), 0);
+    prod.stock = totalStock;
+
+    const nearestBatch = prod.batches.find(b => b.hasRealExpiry && b.expiry !== '2099-12-31');
+    prod.expiry = nearestBatch ? nearestBatch.expiry : '';
+};
+
+// ৩. পারচেস কার্টে পণ্য যোগ করার সময় এক্সপায়ারি ডেট বাধ্যতামূলক করা
+addToPurchaseCart = function() {
+    const code = document.getElementById('pur-prod-select').value;
+    const buyPrice = parseFloat(document.getElementById('pur-buy-price').value);
+    const qty = parseInt(document.getElementById('pur-qty').value);
+    const expiry = document.getElementById('pur-expiry-date')?.value || '';
+
+    if (!code || isNaN(buyPrice) || buyPrice < 0 || isNaN(qty) || qty <= 0) {
+        alert('⚠️ সঠিক পণ্য, ক্রয়দর এবং পরিমাণ দিন!');
+        return;
+    }
+    if (!expiry) {
+        alert('⚠️ বাধ্যতামূলক: এই লটের মেয়াদ শেষের তারিখ (Expiry Date) নির্বাচন করুন!');
+        document.getElementById('pur-expiry-date')?.focus();
+        return;
+    }
+
+    const prod = products.find(p => p.code === code);
+    // একই পণ্য হলেও এক্সপায়ারি ডেট আলাদা হলে আলাদা সারিতে যোগ হবে
+    const existing = purCart.find(c => c.code === code && c.expiry === expiry);
+    if (existing) {
+        existing.qty += qty;
+        existing.buyPrice = buyPrice;
+    } else {
+        purCart.push({ code: prod.code, name: prod.name, buyPrice, qty, expiry });
+    }
+    document.getElementById('pur-expiry-date').value = '';
+    renderPurchaseCart();
+};
+
+// পারচেস কার্ট টেবিলে এক্সপায়ারি ডেট দেখানো
+const prevRenderPurCartForBatch = renderPurchaseCart;
+renderPurchaseCart = function() {
+    const tbody = document.getElementById('pur-cart-tbody');
+    if (!tbody) return;
+    tbody.innerHTML = '';
+    let total = 0;
+    purCart.forEach((item, idx) => {
+        const sub = item.buyPrice * item.qty;
+        total += sub;
+        tbody.innerHTML += `
+            <tr>
+                <td><b>${item.name}</b><br><small style="color:#b91c1c; font-weight:bold;">মেয়াদ: ${item.expiry || '-'}</small></td>
+                <td>${item.buyPrice.toFixed(2)}</td>
+                <td>${item.qty}</td>
+                <td><b>${sub.toFixed(2)}</b></td>
+                <td><button class="btn btn-danger btn-sm" onclick="purCart.splice(${idx},1); renderPurchaseCart();">×</button></td>
+            </tr>
+        `;
+    });
+    document.getElementById('pur-grand-total').innerText = total.toFixed(2) + ' ৳';
+    document.getElementById('pur-paid').value = total;
+    calcPurchaseDue();
+};
+
+// ৪. পারচেস সেভ করলে প্রতিটি এক্সপায়ারি ডেট অনুযায়ী আলাদা ব্যাচে স্টক জমা করা
+savePurchase = function() {
+    if (purCart.length === 0) {
+        alert('ক্রয়ের তালিকায় কোনো পণ্য নেই!');
+        return;
+    }
+    const supplier = document.getElementById('pur-supplier').value.trim() || 'সাধারণ সাপ্লায়ার';
+    const voucher = document.getElementById('pur-voucher').value.trim() || ('PUR-' + (purchases.length + 1));
+
+    let total = 0;
+    purCart.forEach(item => {
+        total += item.buyPrice * item.qty;
+        const prod = products.find(p => p.code === item.code);
+        if (prod) {
+            if (!Array.isArray(prod.batches)) prod.batches = [];
+            const expKey = item.expiry || '2099-12-31';
+            const sameBatch = prod.batches.find(b => b.expiry === expKey);
+            if (sameBatch) {
+                sameBatch.qty = (Number(sameBatch.qty) || 0) + Number(item.qty);
+            } else {
+                prod.batches.push({
+                    batchId: 'B-' + Date.now() + '-' + Math.floor(Math.random() * 100),
+                    expiry: expKey,
+                    hasRealExpiry: Boolean(item.expiry),
+                    qty: Number(item.qty)
+                });
+            }
+            prod.buy = item.buyPrice;
+            syncProductStockFromBatches(prod);
+        }
+    });
+
+    const paid = parseFloat(document.getElementById('pur-paid').value) || 0;
+    const due = Math.max(0, total - paid);
+
+    purchases.unshift({
+        isoDate: new Date().toISOString().split('T')[0],
+        date: new Date().toLocaleDateString('bn-BD'),
+        supplier,
+        voucher,
+        total,
+        paid,
+        due,
+        items: JSON.parse(JSON.stringify(purCart))
+    });
+
+    localStorage.setItem('pos_products', JSON.stringify(products));
+    localStorage.setItem('pos_purchases', JSON.stringify(purchases));
+
+    purCart = [];
+    document.getElementById('pur-supplier').value = '';
+    document.getElementById('pur-voucher').value = '';
+    renderPurchaseCart();
+    renderPurchaseDropdown();
+    renderPurchaseHistory();
+    if (typeof renderProductsTable === 'function') renderProductsTable();
+    if (typeof renderPosProducts === 'function') renderPosProducts();
+    alert('✅ পারচেস সেভ হয়েছে এবং প্রতিটি এক্সপায়ারি ডেট অনুযায়ী আলাদা ব্যাচে স্টক আপডেট হয়েছে!');
+};
+
+// সাপ্লায়ার অর্ডার (PO) অংশেও এক্সপায়ারি ডেট বাধ্যতামূলক করা
+if (typeof addItemToPO === 'function') {
+    addItemToPO = function() {
+        const code = document.getElementById('po-item-select').value;
+        const price = parseFloat(document.getElementById('po-item-price').value);
+        const qty = parseInt(document.getElementById('po-item-qty').value);
+        const expiry = document.getElementById('po-expiry-date')?.value || '';
+
+        if (!code || isNaN(price) || price < 0 || isNaN(qty) || qty <= 0) {
+            return alert('⚠️ সঠিক পণ্য, দর এবং পরিমাণ দিন!');
+        }
+        if (!expiry) {
+            alert('⚠️ বাধ্যতামূলক: অর্ডারের পণ্যের মেয়াদ শেষের তারিখ (Expiry Date) দিন!');
+            document.getElementById('po-expiry-date')?.focus();
+            return;
+        }
+
+        const prod = products.find(p => p.code === code);
+        const exist = window.poCart.find(i => i.code === code && i.expiry === expiry);
+        if (exist) {
+            exist.qty += qty;
+            exist.buyPrice = price;
+        } else {
+            window.poCart.push({ code: prod.code, name: prod.name, buyPrice: price, qty: qty, expiry: expiry });
+        }
+        document.getElementById('po-expiry-date').value = '';
+        renderPOCartTable();
+    };
+}
+
+// ৫. পণ্য ও স্টক তালিকায় প্রতিটি পণ্যের ভেতরে আলাদা আলাদা এক্সপায়ারি ডেটের ব্যাচ দেখানো
+const prevRenderProductsForBatches = renderProductsTable;
+renderProductsTable = function() {
+    prevRenderProductsForBatches();
+    const tbody = document.getElementById('products-tbody');
+    if (!tbody) return;
+
+    const query = (document.getElementById('stock-search')?.value || '').toLowerCase();
+    const filtered = products.filter(p =>
+        p.code.toLowerCase().includes(query) ||
+        p.name.toLowerCase().includes(query) ||
+        (p.nameEn && p.nameEn.toLowerCase().includes(query))
+    );
+    const today = new Date().toISOString().split('T')[0];
+
+    Array.from(tbody.rows).forEach((row, i) => {
+        const p = filtered[i];
+        if (!p || !row.cells[5]) return;
+
+        if (Array.isArray(p.batches) && p.batches.length > 0) {
+            const batchBadges = p.batches.map(b => {
+                if (!b.hasRealExpiry || b.expiry === '2099-12-31') {
+                    return `<div style="font-size:11px; color:#475569;">• সাধারণ স্টক: <b>${b.qty} টি</b></div>`;
+                }
+                const diffDays = Math.ceil((new Date(b.expiry) - new Date(today)) / (1000 * 60 * 60 * 24));
+                if (diffDays < 0) {
+                    return `<div style="background:#fee2e2; color:#b91c1c; padding:2px 5px; border-radius:4px; font-size:11px; margin-bottom:2px; font-weight:bold;">⚠️ ${b.expiry} ➔ ${b.qty} টি (মেয়াদ শেষ)</div>`;
+                } else if (diffDays <= 30) {
+                    return `<div style="background:#fef3c7; color:#b45309; padding:2px 5px; border-radius:4px; font-size:11px; margin-bottom:2px; font-weight:bold;">⏳ ${b.expiry} ➔ ${b.qty} টি (${diffDays} দিন বাকি)</div>`;
+                } else {
+                    return `<div style="background:#f0fdf4; color:#15803d; padding:2px 5px; border-radius:4px; font-size:11px; margin-bottom:2px;">📅 ${b.expiry} ➔ <b>${b.qty} টি</b></div>`;
+                }
+            }).join('');
+            row.cells[5].innerHTML = batchBadges;
+        }
+    });
+};
+
+// ৬. বিক্রি করার সময় যার মেয়াদ আগে শেষ হবে (FEFO) সেই ব্যাচ থেকে স্বয়ংক্রিয়ভাবে স্টক কমানো
+const prevCompleteSaleForFEFO = completeSale;
+completeSale = function(shouldPrint) {
+    // বিল সেভ হওয়ার ঠিক আগে কার্টের আইটেমগুলোর কপি রাখা
+    const soldItemsSnapshot = JSON.parse(JSON.stringify(cart));
+    const beforeLen = sales.length;
+
+    prevCompleteSaleForFEFO(shouldPrint);
+
+    if (sales.length > beforeLen) {
+        soldItemsSnapshot.forEach(item => {
+            const prod = products.find(p => p.code === item.code);
+            if (prod && Array.isArray(prod.batches)) {
+                let qtyToDeduct = Number(item.qty) || 0;
+                // মেয়াদের ক্রমানুসারে সাজানো (আগের ডেট আগে)
+                prod.batches.sort((a, b) => (a.expiry || '2099-12-31').localeCompare(b.expiry || '2099-12-31'));
+
+                for (let i = 0; i < prod.batches.length && qtyToDeduct > 0; i++) {
+                    const batch = prod.batches[i];
+                    const take = Math.min(Number(batch.qty) || 0, qtyToDeduct);
+                    batch.qty = (Number(batch.qty) || 0) - take;
+                    qtyToDeduct -= take;
+                }
+                syncProductStockFromBatches(prod);
+            }
+        });
+        localStorage.setItem('pos_products', JSON.stringify(products));
+        if (typeof renderProductsTable === 'function') renderProductsTable();
+    }
+};
+
+// ৭. নতুন পণ্য সরাসরি "পণ্য ও স্টক" ট্যাব থেকে যোগ করলে সেটিরও ব্যাচ তৈরি রাখা
+const prevSaveProdForBatch = saveProduct;
+saveProduct = function(e) {
+    const codeVal = document.getElementById('p-code')?.value.trim();
+    const stockVal = parseInt(document.getElementById('p-stock')?.value) || 0;
+    const expVal = document.getElementById('p-expiry')?.value || '';
+
+    prevSaveProdForBatch(e);
+
+    const savedProd = products.find(p => p.code === codeVal);
+    if (savedProd) {
+        if (!Array.isArray(savedProd.batches) || savedProd.batches.length === 0) {
+            savedProd.batches = stockVal > 0 ? [{
+                batchId: 'B-' + Date.now(),
+                expiry: expVal || '2099-12-31',
+                hasRealExpiry: Boolean(expVal),
+                qty: stockVal
+            }] : [];
+        } else if (savedProd.batches.length === 1) {
+            savedProd.batches[0].qty = stockVal;
+            if (expVal) {
+                savedProd.batches[0].expiry = expVal;
+                savedProd.batches[0].hasRealExpiry = true;
+            }
+        }
+        syncProductStockFromBatches(savedProd);
+        localStorage.setItem('pos_products', JSON.stringify(products));
+        renderProductsTable();
+    }
+};
+
+// পেজ লোড হওয়ার সাথে সাথে ব্যাচ তালিকা আপডেট করা
+if (typeof renderProductsTable === 'function') renderProductsTable();
+
 </script>
 
 </body>
