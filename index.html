@@ -16419,6 +16419,139 @@ setTimeout(function() {
     });
 }, 3000);
 </script>
+<script>
+// === বারকোডের পাশের "বসান" বাটন মুছে শুধু "✨ Google AI" + ভাসমান কন্ট্রোল বক্স চালু ===
+setTimeout(function() {
+    var pCode = document.getElementById('p-code');
+    var bnInput = document.getElementById('p-name');
+    var enInput = document.getElementById('p-name-en');
+    if (!pCode || !bnInput || !enInput) return;
+
+    // বারকোড ঘরের পাশের আগের সব বাটন (যেমন: বসান, AI খুঁজুন, 🔑) সম্পূর্ণ মুছে ফেলা
+    var wrap = pCode.parentElement;
+    if (wrap) {
+        wrap.querySelectorAll('button').forEach(function(b) { b.remove(); });
+    }
+
+    var freshCode = pCode.cloneNode(true);
+    wrap.replaceChild(freshCode, pCode);
+
+    // শুধুমাত্র "✨ Google AI" বাটন রাখা
+    var gBtn = document.createElement('button');
+    gBtn.type = 'button';
+    gBtn.className = 'btn btn-primary btn-sm';
+    gBtn.style.cssText = 'white-space:nowrap; background:#1e40af; padding:0 10px;';
+    gBtn.innerText = '✨ Google AI';
+    gBtn.title = 'Google AI Mode-এ বারকোড খুঁজুন';
+    wrap.appendChild(gBtn);
+
+    // ভাসমান (Floating) কন্ট্রোল বক্স তৈরি
+    var floatBox = document.getElementById('ai-floating-paste-box');
+    if (!floatBox) {
+        floatBox = document.createElement('div');
+        floatBox.id = 'ai-floating-paste-box';
+        floatBox.style.cssText = 'display:none; position:fixed; top:70px; left:18px; width:310px; background:#0f172a; color:#fff; border:2px solid #38bdf8; border-radius:12px; padding:14px; z-index:999999; box-shadow:0 15px 35px rgba(0,0,0,0.45);';
+        floatBox.innerHTML =
+            '<div style="display:flex; justify-content:space-between; align-items:center; border-bottom:1px solid #334155; padding-bottom:8px; margin-bottom:10px;">' +
+                '<strong style="font-size:13px; color:#38bdf8;">✨ Google AI থেকে নাম বসান</strong>' +
+                '<button type="button" id="btn-close-float-ai" style="background:#dc2626; color:#fff; border:none; border-radius:4px; padding:2px 7px; cursor:pointer; font-weight:bold;">✕</button>' +
+            '</div>' +
+            '<div style="font-size:11px; color:#cbd5e1; margin-bottom:10px; line-height:1.4;">' +
+                '১. ডানপাশের Google AI পেজ থেকে নাম সিলেক্ট করে <b>Ctrl+C</b> চাপুন।<br>' +
+                '২. নিচের নির্ধারিত বাটনে ক্লিক করে বসিয়ে দিন:' +
+            '</div>' +
+            '<div style="display:flex; flex-direction:column; gap:8px;">' +
+                '<button type="button" id="btn-paste-bn-only" class="btn btn-success" style="width:100%; font-size:13px; justify-content:center;">🇧🇩 বাংলা নাম বসান (Paste Bangla)</button>' +
+                '<button type="button" id="btn-paste-en-only" class="btn btn-primary" style="width:100%; font-size:13px; background:#0284c7; justify-content:center;">🇬🇧 ইংরেজি নাম বসান (Paste English)</button>' +
+            '</div>';
+        document.body.appendChild(floatBox);
+
+        document.getElementById('btn-close-float-ai').onclick = function() {
+            floatBox.style.display = 'none';
+        };
+
+        // ১. শুধু বাংলা নাম বসানো
+        document.getElementById('btn-paste-bn-only').onclick = async function() {
+            try {
+                var txt = await navigator.clipboard.readText();
+                var clean = String(txt || '').replace(/\s+/g, ' ').trim();
+                if (!clean) return alert('⚠️ আগে Google AI থেকে বাংলা নামটি কপি (Ctrl+C) করুন!');
+                bnInput.value = clean;
+                if (typeof playPosTone === 'function') playPosTone('beep');
+                this.innerText = '✅ বাংলা নাম বসেছে!';
+                setTimeout(() => { this.innerText = '🇧🇩 বাংলা নাম বসান (Paste Bangla)'; }, 1500);
+            } catch (e) {
+                var m = prompt('কপি করা বাংলা নামটি এখানে পেস্ট (Ctrl+V) করুন:');
+                if (m && m.trim()) bnInput.value = m.trim();
+            }
+        };
+
+        // ২. শুধু ইংরেজি নাম বসানো
+        document.getElementById('btn-paste-en-only').onclick = async function() {
+            try {
+                var txt = await navigator.clipboard.readText();
+                var clean = String(txt || '').replace(/\s+/g, ' ').trim();
+                if (!clean) return alert('⚠️ আগে Google AI থেকে ইংরেজি নামটি কপি (Ctrl+C) করুন!');
+                enInput.value = clean;
+                if (typeof playPosTone === 'function') playPosTone('beep');
+                this.innerText = '✅ ইংরেজি নাম বসেছে!';
+                setTimeout(() => { this.innerText = '🇬🇧 ইংরেজি নাম বসান (Paste English)'; }, 1500);
+
+                if (bnInput.value.trim() && enInput.value.trim()) {
+                    floatBox.style.display = 'none';
+                    var buyBox = document.getElementById('p-buy');
+                    if (buyBox) buyBox.focus();
+                }
+            } catch (e) {
+                var m = prompt('কপি করা ইংরেজি নামটি এখানে পেস্ট (Ctrl+V) করুন:');
+                if (m && m.trim()) enInput.value = m.trim();
+            }
+        };
+    }
+
+    function openSplitGoogleAIMode() {
+        var rawVal = freshCode.value.trim();
+        if (!rawVal) {
+            alert('⚠️ আগে পণ্যের বারকোড স্ক্যান করুন বা লিখুন!');
+            freshCode.focus();
+            return;
+        }
+        var bnToEn = { '০':'0','১':'1','২':'2','৩':'3','৪':'4','৫':'5','৬':'6','৭':'7','৮':'8','৯':'9' };
+        var cleanCode = rawVal.replace(/[০-৯]/g, function(d) { return bnToEn[d]; });
+        freshCode.value = cleanCode;
+
+        // বামপাশে ভাসমান কন্ট্রোল বক্স চালু করা
+        floatBox.style.display = 'block';
+
+        // ডানপাশে Google AI Mode উইন্ডো ওপেন করা
+        var w = Math.min(820, Math.floor(screen.width * 0.62));
+        var h = Math.max(580, screen.height - 100);
+        var left = screen.width - w - 10;
+        var top = 30;
+        var aiModeUrl = 'https://' + 'www.google.' + 'com/search?udm=50&q=' + encodeURIComponent(cleanCode);
+        window.open(aiModeUrl, 'google_ai_barcode_win', 'width=' + w + ',height=' + h + ',top=' + top + ',left=' + left + ',scrollbars=yes,resizable=yes');
+    }
+
+    gBtn.onclick = openSplitGoogleAIMode;
+
+    freshCode.addEventListener('keydown', function(e) {
+        if (e.key === 'Enter') {
+            e.preventDefault();
+            var bnToEn = { '০':'0','১':'1','২':'2','৩':'3','৪':'4','৫':'5','৬':'6','৭':'7','৮':'8','৯':'9' };
+            var val = this.value.trim().replace(/[০-৯]/g, function(d) { return bnToEn[d]; });
+            this.value = val;
+            if (!val) return;
+
+            var idx = products.findIndex(function(p) { return p.code === val; });
+            if (idx > -1 && typeof editProduct === 'function') {
+                editProduct(idx);
+            } else {
+                openSplitGoogleAIMode();
+            }
+        }
+    });
+}, 3500);
+</script>
 
 </body>
 </html>
