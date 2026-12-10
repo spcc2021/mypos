@@ -16056,6 +16056,40 @@ setTimeout(function() {
     });
 }, 1500);
 </script>
+<script>
+setTimeout(function() {
+    var aiBtn = document.getElementById('btn-gemini-barcode');
+    if (aiBtn) {
+        var wrap = aiBtn.parentElement;
+        var codeInp = document.getElementById('p-code');
+        if (wrap && codeInp && wrap.parentElement) {
+            wrap.parentElement.insertBefore(codeInp, wrap);
+            wrap.remove();
+        }
+    }
+    localStorage.removeItem('pos_gemini_api_key');
+
+    var cleanCodeInp = document.getElementById('p-code');
+    if (cleanCodeInp) {
+        var freshInp = cleanCodeInp.cloneNode(true);
+        cleanCodeInp.parentNode.replaceChild(freshInp, cleanCodeInp);
+        freshInp.addEventListener('keydown', function(e) {
+            if (e.key === 'Enter') {
+                e.preventDefault();
+                var val = this.value.trim();
+                if (!val) return;
+                var idx = products.findIndex(function(p) { return p.code === val; });
+                if (idx > -1 && typeof editProduct === 'function') {
+                    editProduct(idx);
+                } else {
+                    var enBox = document.getElementById('p-name-en');
+                    if (enBox) enBox.focus();
+                }
+            }
+        });
+    }
+}, 1800);
+</script>
 
 </body>
 </html>
