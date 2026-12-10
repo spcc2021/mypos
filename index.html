@@ -15964,6 +15964,98 @@ setTimeout(function() {
     });
 }, 1200);
 </script>
+<script>
+// === আপডেটেড Gemini 3.5 Flash Lite মডেল ফিক্স ===
+setTimeout(function() {
+    const codeInput = document.getElementById('p-code');
+    const bnInput = document.getElementById('p-name');
+    const enInput = document.getElementById('p-name-en');
+    const sellInput = document.getElementById('p-sell');
+    const oldBtn = document.getElementById('btn-gemini-barcode');
+    if (!codeInput || !bnInput || !enInput) return;
+
+    const aiBtn = oldBtn ? oldBtn.cloneNode(true) : document.createElement('button');
+    if (oldBtn) oldBtn.parentNode.replaceChild(aiBtn, oldBtn);
+
+    const newCodeInput = codeInput.cloneNode(true);
+    codeInput.parentNode.replaceChild(newCodeInput, codeInput);
+
+    async function runGemini35Lookup(isManual = false) {
+        const rawCode = newCodeInput.value.trim();
+        if (!rawCode) {
+            if (isManual) alert('⚠️ আগে পণ্যের বারকোড স্ক্যান করুন বা লিখুন!');
+            return;
+        }
+
+        const existingIdx = products.findIndex(p => p.code === rawCode);
+        if (existingIdx > -1) {
+            if (typeof editProduct === 'function') editProduct(existingIdx);
+            return;
+        }
+
+        let apiKey = localStorage.getItem('pos_gemini_api_key') || '';
+        if (!apiKey) {
+            const k = prompt('আপনার Google Gemini API Key দিন:');
+            if (!k || !k.trim()) return;
+            apiKey = k.trim();
+            localStorage.setItem('pos_gemini_api_key', apiKey);
+        }
+
+        aiBtn.innerText = '⏳ AI...';
+        aiBtn.disabled = true;
+
+        try {
+            const promptText = `Identify the retail product sold in Bangladesh with barcode "${rawCode}". Return ONLY a valid JSON object with no markdown: {"name_bn": "পণ্যের বাংলা নাম ও ওজন", "name_en": "Product English Name & Weight", "mrp_bdt": 0}`;
+
+            const host = 'generativelanguage.' + 'googleapis.com';
+            const url = 'https://' + host + '/v1beta/models/gemini-3.5-flash-lite:generateContent?key=' + encodeURIComponent(apiKey);
+
+            const res = await fetch(url, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    contents: [{ parts: [{ text: promptText }] }]
+                })
+            });
+
+            const data = await res.json();
+            if (!res.ok) throw new Error(data?.error?.message || 'API Error');
+
+            const replyText = data?.candidates?.[0]?.content?.parts?.[0]?.text || '';
+            const jsonMatch = replyText.match(/\{[\s\S]*\}/);
+            if (!jsonMatch) throw new Error('তথ্য পাওয়া যায়নি');
+
+            const parsed = JSON.parse(jsonMatch[0]);
+            if (parsed.name_bn) bnInput.value = parsed.name_bn;
+            if (parsed.name_en) enInput.value = parsed.name_en;
+            if (parsed.mrp_bdt && Number(parsed.mrp_bdt) > 0 && sellInput) {
+                sellInput.value = Number(parsed.mrp_bdt);
+            }
+
+            if (parsed.name_bn || parsed.name_en) {
+                if (typeof playPosTone === 'function') playPosTone('beep');
+                document.getElementById('p-buy')?.focus();
+            } else if (isManual) {
+                alert('ℹ️ AI এই বারকোডের তথ্য খুঁজে পায়নি। ইংরেজি বা বাংলা নাম লিখুন।');
+                enInput.focus();
+            }
+        } catch (err) {
+            if (isManual) alert('⚠️ AI এরর: ' + err.message);
+        } finally {
+            aiBtn.innerText = '✨ AI খুঁজুন';
+            aiBtn.disabled = false;
+        }
+    }
+
+    aiBtn.onclick = () => runGemini35Lookup(true);
+    newCodeInput.addEventListener('keydown', function(e) {
+        if (e.key === 'Enter') {
+            e.preventDefault();
+            runGemini35Lookup(false);
+        }
+    });
+}, 1500);
+</script>
 
 </body>
 </html>
