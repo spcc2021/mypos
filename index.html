@@ -18011,6 +18011,62 @@ setTimeout(function() {
     }, 3000);
 })();
 </script>
+<script>
+// === উল্টাপাল্টা ওয়েবক্যাম OCR বন্ধ করে 2D বারকোড স্ক্যানারের জন্য QR ক্যাটালগ চালু ===
+setTimeout(function() {
+    // ১. ওয়েবক্যাম OCR বাটন ও পপ-আপ সম্পূর্ণ মুছে ফেলা
+    var ocrBtn = document.getElementById('btn-ocr-camera-scan');
+    if (ocrBtn) ocrBtn.remove();
+    var ocrModal = document.getElementById('ocr-scanner-modal');
+    if (ocrModal) ocrModal.remove();
+
+    // ২. পণ্য ও স্টক ট্যাবে 2D স্ক্যানারের জন্য "📱 QR ক্যাটালগ" বাটন যুক্ত করা
+    var stockSearch = document.getElementById('stock-search');
+    if (stockSearch && !document.getElementById('btn-print-qr-sheet')) {
+        var qrBtn = document.createElement('button');
+        qrBtn.id = 'btn-print-qr-sheet';
+        qrBtn.type = 'button';
+        qrBtn.className = 'btn btn-primary btn-sm';
+        qrBtn.style.cssText = 'white-space:nowrap; background:#0f766e;';
+        qrBtn.innerText = '📱 QR ক্যাটালগ (2D স্ক্যানার)';
+        qrBtn.onclick = function() {
+            if (!Array.isArray(products) || products.length === 0) return alert('কোনো পণ্য নেই!');
+            var qrApi = ['https://', 'api.qrserver.', 'com/v1/create-qr-code/?size=110x110&data='].join('');
+
+            var gridHtml = products.map(function(p) {
+                var name = (typeof getLocalizedProductName === 'function') ? getLocalizedProductName(p) : p.name;
+                return '<div style="border:1px solid #333; border-radius:6px; padding:8px; text-align:center; page-break-inside:avoid;">' +
+                    '<img src="' + qrApi + encodeURIComponent(p.code) + '" style="width:90px; height:90px; display:block; margin:0 auto 4px auto;">' +
+                    '<div style="font-size:12px; font-weight:bold;">' + name + '</div>' +
+                    '<div style="font-size:11px;">কোড: ' + p.code + ' | <b>' + p.sell + ' ৳</b></div>' +
+                '</div>';
+            }).join('');
+
+            var container = document.getElementById('a4-print-container');
+            if (!container) {
+                container = document.createElement('div');
+                container.id = 'a4-print-container';
+                document.body.appendChild(container);
+            }
+
+            container.innerHTML = '<div style="text-align:center; border-bottom:2px solid #000; padding-bottom:6px; margin-bottom:12px;">' +
+                '<h2 style="margin:0; font-size:18px;">' + shopSettings.name + ' — 2D স্ক্যানার QR ক্যাটালগ</h2>' +
+                '<div style="font-size:11px;">এই শিটটি কাউন্টারে রেখে আপনার 2D বারকোড স্ক্যানার দিয়ে সরাসরি স্ক্যান করুন</div>' +
+                '</div><div style="display:grid; grid-template-columns: repeat(4, 1fr); gap:10px;">' + gridHtml + '</div>';
+
+            document.body.classList.add('printing-a4-report');
+            setTimeout(function() {
+                window.print();
+                setTimeout(function() {
+                    document.body.classList.remove('printing-a4-report');
+                    container.innerHTML = '';
+                }, 500);
+            }, 600);
+        };
+        stockSearch.parentElement.insertBefore(qrBtn, stockSearch);
+    }
+}, 3200);
+</script>
 
 </body>
 </html>
