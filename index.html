@@ -17282,6 +17282,44 @@ setTimeout(function() {
     setTimeout(() => runFinalSync(false), 600);
 })();
 </script>
+<script>
+// === উপরের ক্লাউড অটো-ব্যাকআপের সময় এবং সেটিংস ট্যাবের ব্যাকআপের সময় এক করা ===
+(function syncHeaderAndSettingsBackupTime() {
+    function updateBothBackupTimes() {
+        const lastSyncMs = localStorage.getItem('pos_cloud_last_sync');
+        if (!lastSyncMs) return;
+
+        const d = new Date(Number(lastSyncMs));
+        if (isNaN(d.getTime())) return;
+
+        const todayIso = d.toISOString().split('T')[0];
+        const formattedBn = d.toLocaleString('bn-BD');
+
+        // সেটিংস ট্যাবের ডাটা আপডেট করা যাতে লাল ওয়ার্নিং বা রিমাইন্ডার না আসে
+        if (localStorage.getItem('pos_last_backup_iso') !== todayIso) {
+            Storage.prototype.setItem.call(localStorage, 'pos_last_backup_iso', todayIso);
+        }
+        Storage.prototype.setItem.call(localStorage, 'pos_last_backup_datetime', formattedBn + ' (ক্লাউড অটো-ব্যাকআপ)');
+
+        // সেটিংস ট্যাবের লেখা আপডেট করা
+        const statusEl = document.getElementById('last-backup-status-text');
+        if (statusEl) {
+            statusEl.innerHTML = `✅ সর্বশেষ অটো-ব্যাকআপ সম্পন্ন হয়েছে: <b>${formattedBn}</b>`;
+            statusEl.style.color = '#15803d';
+            statusEl.style.background = '#f0fdf4';
+            statusEl.style.borderColor = '#bbf7d0';
+        }
+
+        // নিচের ডান কোণার পুরোনো ব্যাকআপ রিমাইন্ডার বক্স থাকলে বন্ধ করে দেওয়া
+        const toast = document.getElementById('auto-backup-reminder-toast');
+        if (toast) toast.style.display = 'none';
+    }
+
+    // পেজ লোড হলে এবং প্রতি ২ সেকেন্ড পরপর উভয় জায়গার সময় এক রাখা
+    updateBothBackupTimes();
+    setInterval(updateBothBackupTimes, 2000);
+})();
+</script>
 
 </body>
 </html>
