@@ -16638,6 +16638,174 @@ setTimeout(function() {
     }
 }, 3800);
 </script>
+<script>
+// === ১০০% স্বয়ংক্রিয় জিরো-ক্লিক অটো-ব্যাকআপ ও অটো-রিস্টোর সিস্টেম ===
+(function initZeroTouchAutoBackupAndRestore() {
+    const DB_URL = (typeof FIREBASE_DB_URL !== 'undefined') ? FIREBASE_DB_URL : "https://firebaseio.com";
+    const IDB_NAME = "SuperShop_ZeroTouch_Vault";
+    const STORE_NAME = "auto_backups";
+
+    // ১. ব্রাউজারের গভীর মেমোরিতে (IndexedDB) দ্বিতীয় স্তরের সুরক্ষা ভল্ট তৈরি
+    function openVaultDB() {
+        return new Promise((resolve, reject) => {
+            const req = indexedDB.open(IDB_NAME, 1);
+            req.onupgradeneeded = (e) => {
+                const db = e.target.result;
+                if (!db.objectStoreNames.contains(STORE_NAME)) {
+                    db.createObjectStore(STORE_NAME);
+                }
+            };
+            req.onsuccess = () => resolve(req.result);
+            req.onerror = () => reject(req.error);
+        });
+    }
+
+    // সব POS ডাটা সংগ্রহ করা
+    function gatherAllPOSStorage() {
+        const snapshot = {};
+        for (let i = 0; i < localStorage.length; i++) {
+            const k = localStorage.key(i);
+            if (k && k.startsWith('pos_')) {
+                snapshot[k] = localStorage.getItem(k);
+            }
+        }
+        snapshot._savedAt = Date.now();
+        return snapshot;
+    }
+
+    // IndexedDB ভল্টে অটো সেভ করা
+    async function saveToIndexedDBVault(dataObj) {
+        try {
+            const db = await openVaultDB();
+            const tx = db.transaction(STORE_NAME, "readwrite");
+            tx.objectStore(STORE_NAME).put(dataObj, "latest_master_vault");
+        } catch (e) {}
+    }
+
+    // IndexedDB ভল্ট থেকে ডাটা পড়া
+    async function loadFromIndexedDBVault() {
+        try {
+            const db = await openVaultDB();
+            return await new Promise((resolve) => {
+                const tx = db.transaction(STORE_NAME, "readonly");
+                const req = tx.objectStore(STORE_NAME).get("latest_master_vault");
+                req.onsuccess = () => resolve(req.result || null);
+                req.onerror = () => resolve(null);
+            });
+        } catch (e) {
+            return null;
+        }
+    }
+
+    // ২. প্রতিটি সেলস, পারচেস বা পণ্যের পরিবর্তনের সাথে সাথে অটো ব্যাকআপ (Cloud + IndexedDB)
+    let autoBackupDebounce = null;
+    window.triggerSilentZeroTouchBackup = function() {
+        clearTimeout(autoBackupDebounce);
+        autoBackupDebounce = setTimeout(async () => {
+            const payload = gatherAllPOSStorage();
+            // ক. অফলাইন IndexedDB ভল্টে তাৎক্ষণিক সেভ
+            await saveToIndexedDBVault(payload);
+
+            // খ. অনলাইন ক্লাউডে অটো আপলোড
+            if (navigator.onLine && DB_URL) {
+                try {
+                    await fetch(`${DB_URL}/pos_backup_live.json`, {
+                        method: 'PUT',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify(payload)
+                    });
+                    localStorage.setItem('pos_cloud_last_sync', String(payload._savedAt));
+                    const btn = document.getElementById('cloud-sync-btn');
+                    if (btn) {
+                        btn.innerText = '☁️ অটো-ব্যাকআপ চালু';
+                        btn.style.background = '#15803d';
+                    }
+                } catch (e) {}
+            }
+        }, 600);
+    };
+
+    // localStorage-এ যেকোনো পরিবর্তন হলেই অটো ব্যাকআপ ট্রিগার করা
+    const baseSetItem = localStorage.setItem;
+    localStorage.setItem = function(key, value) {
+        baseSetItem.apply(this, arguments);
+        if (key && key.startsWith('pos_') && key !== 'pos_cloud_last_sync') {
+            triggerSilentZeroTouchBackup();
+        }
+    };
+
+    // ৩. সফটওয়্যার ওপেন হলেই নিজে নিজে চেক করে অটো রিস্টোর করা (কোনো প্রশ্ন বা ক্লিক ছাড়াই)
+    async function autoSelfHealAndRestore() {
+        const currentProducts = localStorage.getItem('pos_products');
+        const currentSales = localStorage.getItem('pos_sales');
+        const isLocalEmpty = (!currentProducts && !currentSales);
+
+        let restoredSomething = false;
+
+        // ধাপ ১: ইন্টারনেট থাকলে ক্লাউড থেকে সর্বশেষ ডাটা এনে অটো রিস্টোর করা
+        if (navigator.onLine && DB_URL) {
+            try {
+                const res = await fetch(`${DB_URL}/pos_backup_live.json`);
+                const cloudData = await res.json();
+                if (cloudData && typeof cloudData === 'object' && (cloudData.pos_products || cloudData.pos_sales)) {
+                    const localSyncTime = parseInt(localStorage.getItem('pos_cloud_last_sync') || '0', 10);
+                    const cloudSyncTime = parseInt(cloudData._savedAt || cloudData._lastUpdated || '0', 10);
+
+                    if (isLocalEmpty || cloudSyncTime > localSyncTime) {
+                        Object.keys(cloudData).forEach(k => {
+                            if (k.startsWith('pos_')) {
+                                baseSetItem.call(localStorage, k, cloudData[k]);
+                            }
+                        });
+                        baseSetItem.call(localStorage, 'pos_cloud_last_sync', String(cloudSyncTime || Date.now()));
+                        await saveToIndexedDBVault(cloudData);
+                        restoredSomething = true;
+                    }
+                }
+            } catch (e) {}
+        }
+
+        // ধাপ ২: ইন্টারনেট না থাকলে বা ক্লাউড ব্যর্থ হলে ব্রাউজারের IndexedDB ভল্ট থেকে অটো রিস্টোর করা
+        if (!restoredSomething && isLocalEmpty) {
+            const vaultData = await loadFromIndexedDBVault();
+            if (vaultData && (vaultData.pos_products || vaultData.pos_sales)) {
+                Object.keys(vaultData).forEach(k => {
+                    if (k.startsWith('pos_')) {
+                        baseSetItem.call(localStorage, k, vaultData[k]);
+                    }
+                });
+                restoredSomething = true;
+            }
+        }
+
+        // ডাটা রিস্টোর হলে পেজটি নীরবে রিলোড হয়ে সব হিসাব স্ক্রিনে বসিয়ে দেবে
+        if (restoredSomething && !sessionStorage.getItem('pos_auto_restored_once')) {
+            sessionStorage.setItem('pos_auto_restored_once', '1');
+            location.reload();
+        } else {
+            sessionStorage.removeItem('pos_auto_restored_once');
+            // বর্তমান ডাটা সুরক্ষিত রাখতে ব্যাকগ্রাউন্ডে একটি স্ন্যাপশট সেভ করা
+            if (!isLocalEmpty) {
+                triggerSilentZeroTouchBackup();
+            }
+        }
+    }
+
+    // ইন্টারনেট সংযোগ ফিরে আসলেই জমে থাকা অফলাইন ডাটা অটো ক্লাউডে পাঠিয়ে দেওয়া
+    window.addEventListener('online', () => {
+        triggerSilentZeroTouchBackup();
+    });
+
+    // পেজ বন্ধ বা রিফ্রেশ করার ঠিক মুহূর্তেও ব্যাকআপ সেভ নিশ্চিত করা
+    window.addEventListener('beforeunload', () => {
+        const payload = gatherAllPOSStorage();
+        saveToIndexedDBVault(payload);
+    });
+
+    // সফটওয়্যার চালু হওয়ার সাথে সাথে অটো-রিস্টোর চেক চালানো
+    autoSelfHealAndRestore();
+})();
+</script>
 
 </body>
 </html>
