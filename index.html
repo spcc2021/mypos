@@ -17768,6 +17768,249 @@ setTimeout(function() {
     }, 2200);
 })();
 </script>
+<script>
+// === আল্ট্রা-ফাস্ট ডুয়াল ওয়েবক্যাম স্ক্যানার (ইংরেজি + বাংলা সমান্তরাল ও প্রি-লোডেড ইঞ্জিন) ===
+(function initTurboDualLangWebcamPOS() {
+    if (!window.Tesseract && !document.getElementById('tesseract-ocr-lib')) {
+        const s = document.createElement('script');
+        s.id = 'tesseract-ocr-lib';
+        s.src = ['https://', 'cdn.jsdelivr.net', '/npm/tesseract.js@5/dist/tesseract.min.js'].join('');
+        document.head.appendChild(s);
+    }
+
+    let enWorker = null;
+    let bnWorker = null;
+    let isPreloading = false;
+
+    // সফটওয়্যার লোড হওয়ার সাথে সাথে ব্যাকগ্রাউন্ডে ইংরেজি ও বাংলা ইঞ্জিন রেডি রাখা (যাতে ভিড়ের সময় ০ সেকেন্ড অপেক্ষা করতে হয়)
+    async function preloadBothWorkers() {
+        if (isPreloading || (enWorker && bnWorker)) return;
+        if (typeof Tesseract === 'undefined') {
+            setTimeout(preloadBothWorkers, 800);
+            return;
+        }
+        isPreloading = true;
+        try {
+            const [wEn, wBn] = await Promise.all([
+                Tesseract.createWorker('eng'),
+                Tesseract.createWorker('ben')
+            ]);
+            await wEn.setParameters({
+                tessedit_char_whitelist: 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789 ',
+                tessedit_pageseg_mode: '6'
+            });
+            await wBn.setParameters({
+                tessedit_pageseg_mode: '6'
+            });
+            enWorker = wEn;
+            bnWorker = wBn;
+        } catch (e) {}
+        isPreloading = false;
+    }
+
+    setTimeout(preloadBothWorkers, 1500);
+
+    setTimeout(function() {
+        const searchBar = document.querySelector('#pos-tab .search-bar');
+        if (!searchBar) return;
+
+        // আগের বাটন ও মোডাল পরিষ্কার করা
+        const oldBtn = document.getElementById('btn-ocr-camera-scan');
+        if (oldBtn) oldBtn.remove();
+        const oldModal = document.getElementById('ocr-scanner-modal');
+        if (oldModal) oldModal.remove();
+
+        const camBtn = document.createElement('button');
+        camBtn.id = 'btn-ocr-camera-scan';
+        camBtn.type = 'button';
+        camBtn.className = 'btn btn-warning';
+        camBtn.style.cssText = 'white-space:nowrap; background:#7c3aed; color:#fff; font-weight:bold;';
+        camBtn.innerText = '⚡ ফাস্ট ক্যামেরা (BN+EN)';
+        searchBar.appendChild(camBtn);
+
+        const modal = document.createElement('div');
+        modal.id = 'ocr-scanner-modal';
+        modal.style.cssText = 'display:none; position:fixed; inset:0; background:rgba(0,0,0,0.75); z-index:999999; align-items:center; justify-content:center; padding:15px;';
+        modal.innerHTML = `
+            <div style="background:#fff; border-radius:12px; max-width:460px; width:100%; padding:15px; text-align:center; box-shadow:0 15px 35px rgba(0,0,0,0.45);">
+                <div style="display:flex; justify-content:space-between; align-items:center; border-bottom:1px solid #e2e8f0; padding-bottom:8px; margin-bottom:10px;">
+                    <h3 style="margin:0; font-size:16px; color:#1e40af;">⚡ ফাস্ট স্ক্যানার (বাংলা ও ইংরেজি)</h3>
+                    <div style="display:flex; gap:6px;">
+                        <button type="button" id="btn-flip-ocr-cam" class="btn btn-primary btn-sm" style="padding:4px 8px;">🔄 ফ্লিপ</button>
+                        <button type="button" id="btn-close-ocr-cam" style="background:#dc2626; color:#fff; border:none; border-radius:5px; padding:4px 10px; cursor:pointer; font-weight:bold;">✕ বন্ধ</button>
+                    </div>
+                </div>
+                <div style="position:relative; width:100%; height:220px; background:#000; border-radius:8px; overflow:hidden; margin-bottom:10px;">
+                    <video id="ocr-video-feed" autoplay playsinline style="width:100%; height:100%; object-fit:cover;"></video>
+                    <div style="position:absolute; inset:26% 10%; border:2px solid #22c55e; border-radius:6px; pointer-events:none; box-shadow:0 0 0 9999px rgba(0,0,0,0.45);"></div>
+                </div>
+                <div id="ocr-status-msg" style="font-size:14px; font-weight:bold; color:#0f172a; background:#f1f5f9; padding:8px; border-radius:6px; min-height:40px;">
+                    সবুজ বক্সে পণ্যের বাংলা বা ইংরেজি নাম ধরুন...
+                </div>
+                <div id="ocr-raw-debug" style="font-size:11px; color:#475569; margin-top:6px; background:#f8fafc; padding:5px; border-radius:5px; border:1px solid #e2e8f0;">
+                    লাইভ রিডিং...
+                </div>
+            </div>
+        `;
+        document.body.appendChild(modal);
+
+        let videoStream = null;
+        let isRunning = false;
+        let isMirrored = false;
+        let lastCode = '';
+        let lastTime = 0;
+
+        document.getElementById('btn-flip-ocr-cam').onclick = function() {
+            isMirrored = !isMirrored;
+            const v = document.getElementById('ocr-video-feed');
+            if (v) v.style.transform = isMirrored ? 'scaleX(-1)' : 'scaleX(1)';
+        };
+
+        function stopCamera() {
+            isRunning = false;
+            if (videoStream) {
+                videoStream.getTracks().forEach(t => t.stop());
+                videoStream = null;
+            }
+            modal.style.display = 'none';
+        }
+
+        document.getElementById('btn-close-ocr-cam').onclick = stopCamera;
+
+        // পণ্যের নামের ইনডেক্স আগে থেকে তৈরি রাখা যাতে ০.০০১ সেকেন্ডে ম্যাচ হয়
+        function findInstantProduct(combinedText) {
+            const clean = String(combinedText || '')
+                .toLowerCase()
+                .replace(/[^\u0980-\u09FFa-z0-9\s]/g, ' ')
+                .replace(/\s+/g, ' ')
+                .trim();
+
+            if (clean.length < 2) return null;
+            const words = clean.split(' ').filter(w => w.length >= 2);
+            if (words.length === 0) return null;
+
+            let bestProd = null;
+            let bestScore = 0;
+
+            for (let i = 0; i < products.length; i++) {
+                const p = products[i];
+                if ((Number(p.stock) || 0) <= 0) continue;
+                const prodFull = ((p.nameEn || '') + ' ' + (p.name || '')).toLowerCase();
+                let score = 0;
+
+                for (let j = 0; j < words.length; j++) {
+                    const w = words[j];
+                    if (w.length >= 3 && prodFull.includes(w)) {
+                        score += w.length * 2;
+                    } else if (w.length === 2 && /[\u0980-\u09FF]/.test(w) && prodFull.includes(w)) {
+                        // বাংলা ২ অক্ষরের মূল শব্দ (যেমন: চাল, ডাল, তেল, দুধ, চা)
+                        score += 4;
+                    }
+                }
+
+                if (score >= 4 && score > bestScore) {
+                    bestScore = score;
+                    bestProd = p;
+                }
+            }
+            return bestProd;
+        }
+
+        camBtn.onclick = async function() {
+            const video = document.getElementById('ocr-video-feed');
+            const statusEl = document.getElementById('ocr-status-msg');
+            const debugEl = document.getElementById('ocr-raw-debug');
+            modal.style.display = 'flex';
+            statusEl.style.background = '#f1f5f9';
+            statusEl.style.color = '#0f172a';
+            statusEl.innerText = '⚡ ক্যামেরা চালু হচ্ছে...';
+
+            try {
+                videoStream = await navigator.mediaDevices.getUserMedia({
+                    video: { width: 640, height: 480 }
+                });
+                video.srcObject = videoStream;
+                isRunning = true;
+
+                if (!enWorker || !bnWorker) {
+                    statusEl.innerText = '⏳ প্রথমবার বাংলা ও ইংরেজি ইঞ্জিন রেডি হচ্ছে (মাত্র ২-৩ সেকেন্ড)...';
+                    await preloadBothWorkers();
+                }
+
+                statusEl.innerText = '🔍 সবুজ বক্সে পণ্যের বাংলা বা ইংরেজি নাম ধরুন...';
+
+                const canvas = document.createElement('canvas');
+                const ctx = canvas.getContext('2d', { willReadFrequently: true });
+
+                async function ultraFastLoop() {
+                    if (!isRunning) return;
+                    if (video.readyState === 4 && enWorker && bnWorker) {
+                        const vw = video.videoWidth;
+                        const vh = video.videoHeight;
+                        const cropX = vw * 0.10;
+                        const cropY = vh * 0.26;
+                        const cropW = vw * 0.80;
+                        const cropH = vh * 0.48;
+
+                        // ৪০০ পিক্সেল অপ্টিমাইজড ফ্রেম (ইংরেজি ও বাংলা উভয়ের জন্য স্পষ্ট ও দ্রুত)
+                        const targetW = 400;
+                        const targetH = Math.round((cropH / cropW) * targetW);
+                        canvas.width = targetW;
+                        canvas.height = targetH;
+
+                        ctx.save();
+                        if (isMirrored) {
+                            ctx.translate(targetW, 0);
+                            ctx.scale(-1, 1);
+                        }
+                        ctx.filter = 'grayscale(100%) contrast(185%) brightness(108%)';
+                        ctx.drawImage(video, cropX, cropY, cropW, cropH, 0, 0, targetW, targetH);
+                        ctx.restore();
+
+                        try {
+                            // ইংরেজি এবং বাংলা ওয়ার্কার একসাথে (Parallel) চালানো
+                            const [resEn, resBn] = await Promise.all([
+                                enWorker.recognize(canvas),
+                                bnWorker.recognize(canvas)
+                            ]);
+
+                            const txtEn = (resEn?.data?.text || '').replace(/\s+/g, ' ').trim();
+                            const txtBn = (resBn?.data?.text || '').replace(/\s+/g, ' ').trim();
+                            const merged = (txtEn + ' ' + txtBn).trim();
+
+                            if (merged) {
+                                debugEl.innerText = '👁️ পড়ছে: "' + merged.slice(0, 55) + '"';
+                            }
+
+                            const matched = findInstantProduct(merged);
+                            if (matched) {
+                                const now = Date.now();
+                                // ২.২ সেকেন্ডের মধ্যে একই পণ্য ডাবল যোগ হওয়া আটকাবে, তবে অন্য পণ্য ধরামাত্রই যোগ হবে
+                                if (matched.code !== lastCode || (now - lastTime) > 2200) {
+                                    lastCode = matched.code;
+                                    lastTime = now;
+                                    addToCart(matched.code);
+                                    const dispName = (typeof getLocalizedProductName === 'function') ? getLocalizedProductName(matched) : matched.name;
+                                    statusEl.style.background = '#dcfce7';
+                                    statusEl.style.color = '#15803d';
+                                    statusEl.innerHTML = `✅ কার্টে যোগ হয়েছে: <b>${dispName}</b> (${matched.sell} ৳)`;
+                                }
+                            }
+                        } catch (e) {}
+                    }
+                    if (isRunning) setTimeout(ultraFastLoop, 50);
+                }
+
+                ultraFastLoop();
+            } catch (err) {
+                statusEl.style.background = '#fee2e2';
+                statusEl.style.color = '#b91c1c';
+                statusEl.innerText = '⚠️ ওয়েবক্যাম চালু করা যায়নি! ক্যামেরার অনুমতি (Allow) দিন।';
+            }
+        };
+    }, 3000);
+})();
+</script>
 
 </body>
 </html>
