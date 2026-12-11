@@ -18590,6 +18590,79 @@ setTimeout(function() {
     });
 }, 4500);
 </script>
+<script>
+// === শুধুমাত্র কার্যকরী Google AI মোড (অটো-লুকআপ ছাড়া) ===
+setTimeout(function() {
+    var oldCodeInput = document.getElementById('p-code');
+    if (!oldCodeInput) return;
+
+    var wrap = oldCodeInput.parentElement;
+    // বারকোড বক্স ও বাটনের মাঝে পরিচ্ছন্ন ফাঁকা জায়গা
+    wrap.style.cssText = 'display:flex; flex-wrap:wrap; align-items:center; gap:10px; width:100%;';
+
+    // অপ্রয়োজনীয় সব বাটন সরিয়ে ফেলা
+    wrap.querySelectorAll('button').forEach(function(b) { b.remove(); });
+    var codeInput = oldCodeInput.cloneNode(true);
+    codeInput.style.cssText = 'flex:1; min-width:160px; margin:0;';
+    wrap.replaceChild(codeInput, oldCodeInput);
+
+    // ✨ Google AI বাটন
+    var gBtn = document.createElement('button');
+    gBtn.type = 'button';
+    gBtn.className = 'btn btn-primary btn-sm';
+    gBtn.style.cssText = 'white-space:nowrap; background:#1e40af; padding:8px 14px; margin:0; font-weight:bold;';
+    gBtn.innerText = '✨ Google AI';
+    gBtn.title = 'Google AI থেকে পণ্যের নাম ও দাম খুঁজুন';
+    wrap.appendChild(gBtn);
+
+    function openGoogleAIOnly() {
+        var rawVal = codeInput.value.trim();
+        if (!rawVal) {
+            alert('⚠️ আগে পণ্যের বারকোড স্ক্যান করুন বা লিখুন!');
+            codeInput.focus();
+            return;
+        }
+
+        // বাংলা সংখ্যা থাকলে ইংরেজিতে রূপান্তর
+        var bnToEn = { '০':'0','১':'1','২':'2','৩':'3','৪':'4','৫':'5','৬':'6','৭':'7','৮':'8','৯':'9' };
+        var cleanCode = rawVal.replace(/[০-৯]/g, function(d) { return bnToEn[d]; });
+        codeInput.value = cleanCode;
+
+        // দোকানের স্টকে আগে থেকেই থাকলে এডিট মোডে লোড করবে
+        if (typeof products !== 'undefined') {
+            var existingIdx = products.findIndex(function(p) { return p.code === cleanCode; });
+            if (existingIdx > -1) {
+                if (typeof editProduct === 'function') editProduct(existingIdx);
+                if (typeof playPosTone === 'function') playPosTone('beep');
+                return;
+            }
+        }
+
+        // ভাসমান কপি-পেস্ট বক্স চালু করা
+        var floatBox = document.getElementById('ai-floating-paste-box');
+        if (floatBox) floatBox.style.display = 'block';
+
+        // সরাসরি Google AI সার্চ ওপেন করা (বাংলা ও ইংরেজি নাম + পাইকারি ও খুচরা দামসহ)
+        var query = 'Barcode ' + cleanCode + ' product name in English and Bengali, brand, wholesale price and retail MRP price in Bangladesh BDT';
+        var aiModeUrl = 'https://google.com' + encodeURIComponent(query);
+
+        var w = Math.min(820, Math.floor(screen.width * 0.62));
+        var h = Math.max(580, screen.height - 100);
+        var left = screen.width - w - 10;
+        var top = 30;
+        window.open(aiModeUrl, 'google_ai_barcode_win', 'width=' + w + ',height=' + h + ',top=' + top + ',left=' + left + ',scrollbars=yes,resizable=yes');
+    }
+
+    // বাটন ক্লিক এবং স্ক্যানারের Enter চাপলে সরাসরি Google AI খুলবে
+    gBtn.onclick = openGoogleAIOnly;
+    codeInput.addEventListener('keydown', function(e) {
+        if (e.key === 'Enter') {
+            e.preventDefault();
+            openGoogleAIOnly();
+        }
+    });
+}, 4500);
+</script>
 
 </body>
 </html>
