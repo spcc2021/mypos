@@ -18663,6 +18663,119 @@ setTimeout(function() {
     });
 }, 4500);
 </script>
+<script>
+// === বিল প্রিন্টের পর WhatsApp, SMS ও imo-তে বিল পাঠানোর সিস্টেম ===
+(function() {
+    // ১. বিল শেয়ার পপ-আপ বক্স তৈরি
+    var shareModal = document.createElement('div');
+    shareModal.id = 'pos-bill-share-modal';
+    shareModal.style.cssText = 'display:none; position:fixed; bottom:20px; right:20px; z-index:99999; background:#ffffff; border:2px solid #16a34a; border-radius:12px; padding:16px; width:310px; box-shadow:0 10px 25px rgba(0,0,0,0.25); font-family:sans-serif;';
+    shareModal.innerHTML = `
+        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
+            <strong style="color:#15803d; font-size:15px;">📲 কাস্টমারকে ডিজিটাল বিল পাঠান</strong>
+            <button type="button" onclick="document.getElementById('pos-bill-share-modal').style.display='none'" style="border:none; background:#fee2e2; color:#b91c1c; border-radius:50%; width:24px; height:24px; cursor:pointer; font-weight:bold;">✕</button>
+        </div>
+        <div id="share-cust-info" style="font-size:13px; color:#374151; margin-bottom:10px; background:#f3f4f6; padding:6px 8px; border-radius:6px;"></div>
+        <div style="display:flex; flex-direction:column; gap:8px;">
+            <button type="button" id="btn-send-wa" style="background:#25D366; color:#fff; border:none; padding:9px; border-radius:6px; font-weight:bold; cursor:pointer; font-size:14px;">💬 WhatsApp-এ পাঠান</button>
+            <button type="button" id="btn-send-sms" style="background:#2563eb; color:#fff; border:none; padding:9px; border-radius:6px; font-weight:bold; cursor:pointer; font-size:14px;">📩 মোবাইল SMS পাঠান</button>
+            <button type="button" id="btn-send-imo" style="background:#0099ff; color:#fff; border:none; padding:9px; border-radius:6px; font-weight:bold; cursor:pointer; font-size:14px;">📞 imo-তে পাঠান (অটো কপি)</button>
+        </div>
+    `;
+    document.body.appendChild(shareModal);
+
+    // ২. বাংলাদেশি নম্বর ফরম্যাট ঠিক করা (8801XXXXXXXXX)
+    function formatBDPhone(rawPhone) {
+        if (!rawPhone) return '';
+        var bnToEn = { '০':'0','১':'1','২':'2','৩':'3','৪':'4','৫':'5','৬':'6','৭':'7','৮':'8','৯':'9' };
+        var clean = String(rawPhone).replace(/[০-৯]/g, function(d) { return bnToEn[d]; }).replace(/[^0-9]/g, '');
+        if (clean.startsWith('01') && clean.length === 11) return '88' + clean;
+        if (clean.startsWith('1') && clean.length === 10) return '880' + clean;
+        return clean;
+    }
+
+    // ৩. সর্বশেষ সেভ হওয়া বা বর্তমান বিলের তথ্য সংগ্রহ ও পপ-আপ দেখানো
+    window.triggerDigitalBillShare = function(customData) {
+        var data = customData || window.lastPrintedSaleData;
+        if (!data) return;
+
+        var custName = (data.customerName || data.custName || '').trim();
+        var custPhone = (data.customerPhone || data.custPhone || data.phone || '').trim();
+
+        // কাস্টমারের নাম না থাকলে পপ-আপ দেখাবে না (সাধারণ নগদ কাস্টমারের জন্য)
+        if (!custName || custName.toLowerCase() === 'walk-in' || custName === 'সাধারণ কাস্টমার') return;
+
+        var shopTitle = (typeof shopSettings !== 'undefined' && shopSettings.name) ? shopSettings.name : 'আমাদের দোকান';
+        var totalAmt = data.total || data.grandTotal || 0;
+        var paidAmt = data.paid || totalAmt;
+        var dueAmt = data.due || Math.max(0, totalAmt - paidAmt);
+
+        var itemsText = '';
+        if (Array.isArray(data.items)) {
+            itemsText = data.items.map(function(it, idx) {
+                return (idx + 1) + '. ' + (it.name || it.bnName || 'পণ্য') + ' (' + (it.qty || 1) + 'x) = ' + (it.total || (it.price * it.qty)) + '৳';
+            }).join('\n');
+        }
+
+        var msg = '🏪 *' + shopTitle + '*\n' +
+                  '👤 কাস্টমার: ' + custName + '\n' +
+                  '📅 তারিখ: ' + new Date().toLocaleDateString('bn-BD') + '\n' +
+                  '--------------------------\n' +
+                  (itemsText ? itemsText + '\n--------------------------\n' : '') +
+                  '💰 মোট বিল: ' + totalAmt + ' টাকা\n' +
+                  '✅ জমা: ' + paidAmt + ' টাকা\n' +
+                  (dueAmt > 0 ? '⚠️ বকেয়া: ' + dueAmt + ' টাকা\n' : '') +
+                  'ধন্যবাদ, আবার আসবেন!';
+
+        document.getElementById('share-cust-info').innerHTML = 'নাম: <b>' + custName + '</b><br>নম্বর: <b>' + (custPhone || 'নম্বর দেওয়া নেই') + '</b>';
+        shareModal.style.display = 'block';
+
+        var formattedPhone = formatBDPhone(custPhone);
+
+        // WhatsApp বাটন
+        document.getElementById('btn-send-wa').onclick = function() {
+            var waUrl = formattedPhone
+                ? 'https://wa.me' + formattedPhone + '?text=' + encodeURIComponent(msg)
+                : 'https://wa.me' + encodeURIComponent(msg);
+            window.open(waUrl, '_blank');
+        };
+
+        // SMS বাটন
+        document.getElementById('btn-send-sms').onclick = function() {
+            var smsPhone = custPhone.replace(/[^0-9+]/g, '');
+            var sep = /iPad|iPhone|iPod/.test(navigator.userAgent) ? '&' : '?';
+            window.location.href = 'sms:' + smsPhone + sep + 'body=' + encodeURIComponent(msg);
+        };
+
+        // imo বাটন (টেক্সট কপি করে অ্যাপ ওপেন করবে)
+        document.getElementById('btn-send-imo').onclick = function() {
+            navigator.clipboard.writeText(msg).then(function() {
+                alert('✅ বিলের মেসেজ কপি হয়েছে! এখন imo খুলে কাস্টমারের চ্যাটে Paste করে পাঠিয়ে দিন।');
+                window.open('https://imo.im', '_blank');
+            });
+        };
+    };
+
+    // ৪. প্রিন্ট ফাংশনের সাথে স্বয়ংক্রিয়ভাবে যুক্ত করা
+    var origPrint = window.print;
+    window.print = function() {
+        origPrint.apply(this, arguments);
+        setTimeout(function() {
+            // বিলিং স্ক্রিনের কাস্টমার ইনপুট বক্স থেকে তাৎক্ষণিক তথ্য নেওয়া
+            var cNameEl = document.getElementById('cust-name') || document.getElementById('b-cust-name');
+            var cPhoneEl = document.getElementById('cust-phone') || document.getElementById('b-cust-phone');
+            var totalEl = document.getElementById('grand-total') || document.getElementById('b-total');
+            if (cNameEl && cNameEl.value.trim()) {
+                window.triggerDigitalBillShare({
+                    customerName: cNameEl.value.trim(),
+                    customerPhone: cPhoneEl ? cPhoneEl.value.trim() : '',
+                    total: totalEl ? totalEl.innerText.replace(/[^0-9.]/g, '') : ''
+                });
+            }
+        }, 800);
+    };
+})();
+</script>
 
 </body>
 </html>
