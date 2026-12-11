@@ -18776,6 +18776,110 @@ setTimeout(function() {
     };
 })();
 </script>
+<script>
+// === মেনুবার গোছানো এবং '📂 অল ফাংশান' ট্যাব তৈরি ===
+setTimeout(function() {
+    // ১. বর্তমান ট্যাব বা মেনু বাটনগুলো খুঁজে বের করা
+    var allTabs = Array.from(document.querySelectorAll('.tab-btn, .nav-btn, nav button, .menu-bar button, [onclick*="switchTab"], [onclick*="showTab"], [onclick*="openTab"]'));
+    if (allTabs.length === 0) return;
+
+    var navBar = allTabs[0].parentElement;
+    if (!navBar) return;
+
+    // ২. যে অপশনগুলো সরাসরি মেনুবারে বাইরে থাকবে (কীওয়ার্ড)
+    var keepVisibleKeywords = ['বিলিং', 'billing', 'বেকিং', 'কেক', 'baking', 'cake', 'ব্যাকআপ', 'backup', 'অটো', 'sync', 'অল ফাংশান'];
+
+    // লুকানো বাটনগুলো জমা রাখার তালিকা
+    var groupedButtons = [];
+
+    allTabs.forEach(function(btn) {
+        var txt = (btn.innerText || btn.textContent || '').trim();
+        if (!txt) return;
+
+        var shouldKeep = keepVisibleKeywords.some(function(kw) {
+            return txt.toLowerCase().includes(kw.toLowerCase());
+        });
+
+        if (!shouldKeep) {
+            groupedButtons.push(btn);
+            btn.style.display = 'none'; // মূল মেনুবার থেকে লুকানো হলো
+        }
+    });
+
+    // যদি সরানোর মতো বাটন পাওয়া যায়, তবেই 'অল ফাংশান' ট্যাব তৈরি হবে
+    if (groupedButtons.length === 0) return;
+
+    // ৩. নতুন '📂 অল ফাংশান' ট্যাব বাটন তৈরি
+    var allFuncTab = document.createElement('button');
+    allFuncTab.type = 'button';
+    allFuncTab.className = allTabs[0].className;
+    allFuncTab.id = 'btn-all-functions-tab';
+    allFuncTab.innerHTML = '📂 অল ফাংশান';
+    allFuncTab.style.cssText = 'background:#1e3a8a; color:#ffffff; font-weight:bold; border-radius:6px;';
+    navBar.appendChild(allFuncTab);
+
+    // ৪. 'অল ফাংশান' ট্যাবের ভেতরের প্যানেল (ড্যাশবোর্ড গ্রিড) তৈরি
+    var mainContainer = document.querySelector('.container, .main-content, main') || document.body;
+    var allFuncPanel = document.createElement('div');
+    allFuncPanel.id = 'tab-all-functions-panel';
+    allFuncPanel.style.cssText = 'display:none; padding:20px; margin:15px auto; max-width:1100px; background:#ffffff; border-radius:12px; box-shadow:0 4px 15px rgba(0,0,0,0.08); border:1px solid #e5e7eb;';
+
+    allFuncPanel.innerHTML = `
+        <div style="display:flex; justify-content:space-between; align-items:center; border-bottom:2px solid #f3f4f6; padding-bottom:12px; margin-bottom:18px;">
+            <h3 style="margin:0; color:#1e3a8a; font-size:18px;">📂 সকল ফাংশান ও সেটিংস</h3>
+            <span style="font-size:13px; color:#6b7280;">যেকোনো অপশনে ক্লিক করে চালু করুন</span>
+        </div>
+        <div id="all-functions-grid" style="display:grid; grid-template-columns:repeat(auto-fill, minmax(210px, 1fr)); gap:14px;"></div>
+    `;
+    mainContainer.appendChild(allFuncPanel);
+
+    var grid = allFuncPanel.querySelector('#all-functions-grid');
+
+    // ৫. লুকানো প্রতিটি অপশনকে সুন্দর কার্ড বাটনে রূপান্তর করে গ্রিডে বসানো
+    groupedButtons.forEach(function(origBtn) {
+        var cardBtn = document.createElement('button');
+        cardBtn.type = 'button';
+        cardBtn.innerHTML = origBtn.innerHTML;
+        cardBtn.style.cssText = 'padding:16px 14px; background:#f8fafc; border:1px solid #cbd5e1; border-radius:10px; font-size:15px; font-weight:bold; color:#0f172a; cursor:pointer; text-align:center; transition:0.2s; box-shadow:0 2px 5px rgba(0,0,0,0.04);';
+
+        cardBtn.onmouseover = function() {
+            cardBtn.style.background = '#eff6ff';
+            cardBtn.style.borderColor = '#2563eb';
+            cardBtn.style.transform = 'translateY(-2px)';
+        };
+        cardBtn.onmouseout = function() {
+            cardBtn.style.background = '#f8fafc';
+            cardBtn.style.borderColor = '#cbd5e1';
+            cardBtn.style.transform = 'translateY(0)';
+        };
+
+        // কার্ডে ক্লিক করলে মূল বাটনের ফাংশনটি চালু হবে এবং গ্রিড প্যানেলটি বন্ধ হবে
+        cardBtn.onclick = function() {
+            allFuncPanel.style.display = 'none';
+            origBtn.click();
+        };
+
+        grid.appendChild(cardBtn);
+    });
+
+    // ৬. '📂 অল ফাংশান' ট্যাবে ক্লিক করলে অন্য সব ট্যাব লুকিয়ে এই ড্যাশবোর্ড দেখাবে
+    allFuncTab.onclick = function() {
+        document.querySelectorAll('.tab-content, .tab-pane, section[id*="tab"], div[id^="tab-"]').forEach(function(sec) {
+            if (sec.id !== 'tab-all-functions-panel') sec.style.display = 'none';
+        });
+        allFuncPanel.style.display = 'block';
+    };
+
+    // মেনুবারের বাইরের মূল ট্যাবগুলোতে ক্লিক করলে 'অল ফাংশান' প্যানেল বন্ধ হবে
+    allTabs.forEach(function(btn) {
+        if (groupedButtons.indexOf(btn) === -1) {
+            btn.addEventListener('click', function() {
+                allFuncPanel.style.display = 'none';
+            });
+        }
+    });
+}, 2500);
+</script>
 
 </body>
 </html>
