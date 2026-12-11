@@ -19010,6 +19010,160 @@ setTimeout(function() {
     });
 }, 2500);
 </script>
+<!-- === স্থায়ী সমাধান: ডুপ্লিকেট বাটন ও রিলোড ফ্ল্যাশ বন্ধ করার কোড === -->
+<style>
+/* রিলোড দেওয়ার সাথে সাথেই (০ সেকেন্ডে) বাড়তি মেনুগুলো লুকিয়ে রাখবে */
+nav button:not([data-keep="1"]), 
+.menu-bar button:not([data-keep="1"]),
+.tab-btn:not([data-keep="1"]) {
+    visibility: hidden;
+}
+</style>
+
+<script>
+(function() {
+    function fixAllFunctionsCleanly() {
+        // ১. আগের সব পুরোনো বা ডুপ্লিকেট 'অল ফাংশান' বাটন ও প্যানেল পুরোপুরি মুছে ফেলা
+        document.querySelectorAll('#btn-all-functions-tab, #tab-all-functions-panel, button').forEach(function(el) {
+            var txt = (el.innerText || el.textContent || '').trim();
+            if (el.id === 'btn-all-functions-tab' || el.id === 'tab-all-functions-panel' || txt.includes('অল ফাংশান')) {
+                el.remove();
+            }
+        });
+
+        // ২. মূল মেনুবারের আসল বাটনগুলো খুঁজে বের করা
+        var allTabs = Array.from(document.querySelectorAll('.tab-btn, .nav-btn, nav button, .menu-bar button, [onclick*="switchTab"], [onclick*="showTab"], [onclick*="openTab"]'));
+        if (allTabs.length === 0) return;
+
+        var navBar = allTabs[0].parentElement;
+        if (!navBar) return;
+
+        var allSections = Array.from(document.querySelectorAll('.tab-content, .tab-pane, section[id*="tab"], div[id^="tab-"], div[id^="sec-"]'));
+
+        // যে ট্যাবগুলো সরাসরি মেনুবারে বাইরে থাকবে
+        var keepVisibleKeywords = ['বিলিং', 'billing', 'বেকিং', 'কেক', 'baking', 'cake', 'ব্যাকআপ', 'backup', 'অটো', 'sync'];
+        var groupedButtons = [];
+
+        allTabs.forEach(function(btn) {
+            var txt = (btn.innerText || btn.textContent || '').trim();
+            if (!txt) return;
+
+            var shouldKeep = keepVisibleKeywords.some(function(kw) {
+                return txt.toLowerCase().includes(kw.toLowerCase());
+            });
+
+            if (shouldKeep) {
+                btn.setAttribute('data-keep', '1');
+                btn.style.visibility = 'visible';
+                btn.style.display = '';
+            } else {
+                groupedButtons.push(btn);
+                btn.style.display = 'none';
+            }
+        });
+
+        if (groupedButtons.length === 0) return;
+
+        // ৩. একটি মাত্র নতুন '📂 অল ফাংশান' ট্যাব তৈরি করা
+        var allFuncTab = document.createElement('button');
+        allFuncTab.type = 'button';
+        allFuncTab.className = allTabs[0].className;
+        allFuncTab.id = 'btn-all-functions-tab';
+        allFuncTab.setAttribute('data-keep', '1');
+        allFuncTab.innerHTML = '📂 অল ফাংশান';
+        allFuncTab.style.cssText = 'visibility:visible; background:#1e3a8a; color:#ffffff; font-weight:bold; border-radius:6px; cursor:pointer;';
+        navBar.appendChild(allFuncTab);
+
+        // ৪. 'অল ফাংশান' ড্যাশবোর্ড প্যানেল তৈরি
+        var mainContainer = (allSections[0] && allSections[0].parentElement) ? allSections[0].parentElement : document.body;
+        var allFuncPanel = document.createElement('div');
+        allFuncPanel.id = 'tab-all-functions-panel';
+        allFuncPanel.style.cssText = 'display:none; padding:20px; margin:15px auto; max-width:1100px; background:#ffffff; border-radius:12px; box-shadow:0 4px 15px rgba(0,0,0,0.08); border:1px solid #e5e7eb;';
+
+        allFuncPanel.innerHTML = `
+            <div style="display:flex; justify-content:space-between; align-items:center; border-bottom:2px solid #f3f4f6; padding-bottom:12px; margin-bottom:18px;">
+                <h3 style="margin:0; color:#1e3a8a; font-size:18px;">📂 সকল ফাংশান ও সেটিংস</h3>
+                <span style="font-size:13px; color:#6b7280;">যেকোনো অপশনে ক্লিক করে চালু করুন</span>
+            </div>
+            <div id="all-functions-grid" style="display:grid; grid-template-columns:repeat(auto-fill, minmax(210px, 1fr)); gap:14px;"></div>
+        `;
+        mainContainer.appendChild(allFuncPanel);
+
+        var grid = allFuncPanel.querySelector('#all-functions-grid');
+
+        function restoreOriginalTabSystem() {
+            allFuncPanel.style.display = 'none';
+            allSections.forEach(function(sec) {
+                sec.style.display = '';
+            });
+        }
+
+        // ৫. কার্ড বাটন তৈরি
+        groupedButtons.forEach(function(origBtn) {
+            var cardBtn = document.createElement('button');
+            cardBtn.type = 'button';
+            cardBtn.innerHTML = origBtn.innerHTML;
+            cardBtn.style.cssText = 'padding:16px 14px; background:#f8fafc; border:1px solid #cbd5e1; border-radius:10px; font-size:15px; font-weight:bold; color:#0f172a; cursor:pointer; text-align:center; transition:0.2s; box-shadow:0 2px 5px rgba(0,0,0,0.04);';
+
+            cardBtn.onmouseover = function() {
+                cardBtn.style.background = '#eff6ff';
+                cardBtn.style.borderColor = '#2563eb';
+                cardBtn.style.transform = 'translateY(-2px)';
+            };
+            cardBtn.onmouseout = function() {
+                cardBtn.style.background = '#f8fafc';
+                cardBtn.style.borderColor = '#cbd5e1';
+                cardBtn.style.transform = 'translateY(0)';
+            };
+
+            cardBtn.onclick = function() {
+                restoreOriginalTabSystem();
+                var rawOnclick = origBtn.getAttribute('onclick');
+                if (rawOnclick) {
+                    try {
+                        new Function(rawOnclick).call(origBtn);
+                    } catch (e) {
+                        origBtn.click();
+                    }
+                } else {
+                    origBtn.click();
+                }
+            };
+
+            grid.appendChild(cardBtn);
+        });
+
+        // ৬. '📂 অল ফাংশান' ক্লিক ইভেন্ট
+        allFuncTab.onclick = function() {
+            allSections.forEach(function(sec) {
+                sec.style.display = 'none';
+            });
+            allTabs.forEach(function(b) { b.classList.remove('active'); });
+            allFuncTab.classList.add('active');
+            allFuncPanel.style.display = 'block';
+        };
+
+        // ৭. বাইরের মূল ট্যাবগুলোতে ক্লিক করলে 'অল ফাংশান' বন্ধ হবে
+        allTabs.forEach(function(btn) {
+            if (groupedButtons.indexOf(btn) === -1) {
+                btn.addEventListener('click', function() {
+                    allFuncTab.classList.remove('active');
+                    restoreOriginalTabSystem();
+                }, true);
+            }
+        });
+    }
+
+    // সাথে সাথে একবার চলবে এবং পুরোনো ২.৫ সেকেন্ডের টাইমারকে ওভাররাইড করার জন্য ৩ সেকেন্ড পর আবার ক্লিন করবে
+    if (document.readyState === 'loading') {
+        document.addEventListener('DOMContentLoaded', fixAllFunctionsCleanly);
+    } else {
+        fixAllFunctionsCleanly();
+    }
+    setTimeout(fixAllFunctionsCleanly, 2600);
+    setTimeout(fixAllFunctionsCleanly, 3500);
+})();
+</script>
 
 </body>
 </html>
