@@ -18067,6 +18067,24 @@ setTimeout(function() {
     }
 }, 3200);
 </script>
+<style>
+  #btn-ocr-camera-scan, #ocr-scanner-modal { display: none !important; visibility: hidden !important; }
+</style>
+<script>
+// === শুরু থেকেই ওয়েবক্যাম বাটন ও ভারী OCR স্ক্রিপ্ট সম্পূর্ণ ব্লক করা ===
+(function blockWebcamOCRImmediately() {
+    const oldLib = document.getElementById('tesseract-ocr-lib');
+    if (oldLib) oldLib.remove();
+
+    const observer = new MutationObserver(function() {
+        const btn = document.getElementById('btn-ocr-camera-scan');
+        if (btn) btn.remove();
+        const modal = document.getElementById('ocr-scanner-modal');
+        if (modal) modal.remove();
+    });
+    observer.observe(document.documentElement, { childList: true, subtree: true });
+})();
+</script>
 
 </body>
 </html>
