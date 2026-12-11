@@ -19164,6 +19164,113 @@ nav button:not([data-keep="1"]),
     setTimeout(fixAllFunctionsCleanly, 3500);
 })();
 </script>
+<script>
+// === কাস্টমারের বিল, ছাড় ও ফেরত টাকার বাংলা ভয়েস অ্যানাউন্সমেন্ট ===
+(function() {
+    var lastSpokenKey = '';
+
+    // বাংলা সংখ্যাকে ইংরেজি সংখ্যায় রূপান্তর
+    function parseCleanNumber(val) {
+        if (!val) return 0;
+        var bnToEn = { '০':'0','১':'1','২':'2','৩':'3','৪':'4','৫':'5','৬':'6','৭':'7','৮':'8','৯':'9' };
+        var clean = String(val).replace(/[০-৯]/g, function(d) { return bnToEn[d]; }).replace(/[^0-9.]/g, '');
+        return parseFloat(clean) || 0;
+    }
+
+    // বাংলা কণ্ঠে কথা বলার মূল ফাংশন (Web Speech API + অনলাইন বাংলা ভয়েস ব্যাকআপ)
+    function speakBanglaBilling(text) {
+        if (!text) return;
+        try {
+            if ('speechSynthesis' in window) {
+                window.speechSynthesis.cancel();
+                var utter = new SpeechSynthesisUtterance(text);
+                utter.lang = 'bn-BD';
+                utter.rate = 0.95; // স্বাভাবিক ও স্পষ্ট গতি
+
+                var voices = window.speechSynthesis.getVoices();
+                var bnVoice = voices.find(function(v) {
+                    return v.lang.includes('bn') || v.name.toLowerCase().includes('bengali') || v.name.toLowerCase().includes('bangla');
+                });
+                if (bnVoice) {
+                    utter.voice = bnVoice;
+                    window.speechSynthesis.speak(utter);
+                    return;
+                }
+            }
+        } catch (e) {}
+
+        // ব্রাউজারে বাংলা ভয়েস না থাকলে অনলাইন বাংলা অডিও প্লেব্যাক ব্যাকআপ
+        try {
+            var ttsUrl = 'https://google.com' + encodeURIComponent(text);
+            var audio = new Audio(ttsUrl);
+            audio.play().catch(function() {});
+        } catch (e) {}
+    }
+
+    // বিলিং স্ক্রিনের ঘরগুলো থেকে বিল, ছাড়, জমা ও ফেরত টাকা হিসাব করে ঘোষণা করা
+    window.announceCustomerBillSummary = function(forceSpeak) {
+        var totalEl = document.getElementById('grand-total') || document.getElementById('b-total') || document.getElementById('net-total');
+        var discEl = document.getElementById('discount') || document.getElementById('b-discount') || document.getElementById('disc-amount');
+        var paidEl = document.getElementById('paid-amount') || document.getElementById('b-paid') || document.getElementById('received-amount') || document.getElementById('pay-amount');
+        var changeEl = document.getElementById('change-amount') || document.getElementById('b-change') || document.getElementById('return-amount');
+
+        if (!paidEl) return;
+
+        var paidVal = parseCleanNumber(paidEl.value);
+        if (paidVal <= 0) return;
+
+        var totalVal = totalEl ? parseCleanNumber(totalEl.value || totalEl.innerText) : 0;
+        var discVal = discEl ? parseCleanNumber(discEl.value || discEl.innerText) : 0;
+        var changeVal = changeEl ? parseCleanNumber(changeEl.value || changeEl.innerText) : Math.max(0, paidVal - totalVal);
+
+        if (totalVal <= 0) return;
+
+        var currentKey = totalVal + '_' + discVal + '_' + paidVal + '_' + changeVal;
+        if (!forceSpeak && currentKey === lastSpokenKey) return;
+        lastSpokenKey = currentKey;
+
+        var speechParts = [];
+        speechParts.push('আপনার মোট বিল হয়েছে ' + Math.round(totalVal) + ' টাকা');
+
+        if (discVal > 0) {
+            speechParts.push('ছাড় পেয়েছেন ' + Math.round(discVal) + ' টাকা');
+        }
+
+        if (changeVal > 0) {
+            speechParts.push('এবং আপনি ফেরত পাবেন ' + Math.round(changeVal) + ' টাকা');
+        } else if (paidVal < totalVal) {
+            var dueVal = Math.round(totalVal - paidVal);
+            speechParts.push('এবং আপনার বাকি রইল ' + dueVal + ' টাকা');
+        }
+
+        speechParts.push('ধন্যবাদ');
+        speakBanglaBilling(speechParts.join(', ') + '।');
+    };
+
+    // কাস্টমারের টাকার ঘরে টাকা লিখে বাইরে ক্লিক করলে বা Enter চাপলে ঘোষণা করবে
+    document.addEventListener('change', function(e) {
+        var id = (e.target && e.target.id) ? e.target.id.toLowerCase() : '';
+        if (id.includes('paid') || id.includes('pay') || id.includes('receive') || id.includes('tender')) {
+            setTimeout(function() { window.announceCustomerBillSummary(false); }, 250);
+        }
+    });
+
+    // প্রিন্ট বা সেভ বাটনে ক্লিক করলেও ঘোষণা করবে
+    var origPrintFn = window.print;
+    window.print = function() {
+        window.announceCustomerBillSummary(true);
+        origPrintFn.apply(this, arguments);
+    };
+
+    // ভয়েস তালিকা আগে থেকে লোড করে রাখা
+    if ('speechSynthesis' in window) {
+        window.speechSynthesis.getVoices();
+        window.speechSynthesis.onvoiceschanged = function() {
+            window.speechSynthesis.getVoices();
+        };
+    }
+})();
+</script>
 
 </body>
 </html>
