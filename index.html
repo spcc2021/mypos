@@ -17320,6 +17320,27 @@ setTimeout(function() {
     setInterval(updateBothBackupTimes, 2000);
 })();
 </script>
+<script>
+// === ফাইনাল ক্লিনআপ: পুরোনো ডুপ্লিকেট রিকোয়েস্ট বন্ধ ও বাটন স্থিতিশীল করা ===
+(function finalCleanShield() {
+    // ১. পুরোনো সব ক্লাউড ফাংশনকে স্থায়ীভাবে নিষ্ক্রিয় রাখা
+    window.pushDataToCloud = async function() {};
+    window.pullDataFromCloud = async function() {};
+    window.triggerSilentZeroTouchBackup = function() {};
+    window.executeAutoBackupNow = function() {};
+
+    // ২. সেটিংস ট্যাবের ভেতরে আটকে থাকা কার্ডের লেআউট ঠিক করা
+    const settingsTab = document.getElementById('settings-tab');
+    if (settingsTab) {
+        const nestedCards = settingsTab.querySelectorAll('.card .card');
+        nestedCards.forEach(innerCard => {
+            innerCard.style.margin = '12px 0';
+            innerCard.style.boxShadow = 'none';
+            innerCard.style.border = '1px solid #cbd5e1';
+        });
+    }
+})();
+</script>
 
 </body>
 </html>
