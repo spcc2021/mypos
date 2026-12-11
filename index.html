@@ -18085,6 +18085,189 @@ setTimeout(function() {
     observer.observe(document.documentElement, { childList: true, subtree: true });
 })();
 </script>
+<script>
+// === Google AI থেকে বাংলা নাম, ইংরেজি নাম, কোম্পানি, সম্ভাব্য ক্রয়মূল্য ও বিক্রয়মূল্য বক্স ===
+setTimeout(function() {
+    var pCode = document.getElementById('p-code');
+    var bnInput = document.getElementById('p-name');
+    var enInput = document.getElementById('p-name-en');
+    var suppInput = document.getElementById('p-supplier');
+    var buyInput = document.getElementById('p-buy');
+    var sellInput = document.getElementById('p-sell');
+    var floatBox = document.getElementById('ai-floating-paste-box');
+    if (!pCode || !bnInput || !enInput || !floatBox) return;
+
+    // ১. ভাসমান বক্সে ৫টি বাটন সাজানো (বাংলা নাম, ইংরেজি নাম, কোম্পানি, কেনা মূল্য, বিক্রয়মূল্য)
+    floatBox.style.width = '330px';
+    floatBox.innerHTML =
+        '<div style="display:flex; justify-content:space-between; align-items:center; border-bottom:1px solid #334155; padding-bottom:8px; margin-bottom:10px;">' +
+            '<strong style="font-size:13px; color:#38bdf8;">✨ Google AI থেকে পণ্যের সব তথ্য বসান</strong>' +
+            '<button type="button" id="btn-close-float-ai" style="background:#dc2626; color:#fff; border:none; border-radius:4px; padding:2px 7px; cursor:pointer; font-weight:bold;">✕</button>' +
+        '</div>' +
+        '<div style="font-size:11px; color:#cbd5e1; margin-bottom:10px; line-height:1.4;">' +
+            'ডানপাশ থেকে তথ্য কপি (<b>Ctrl+C</b>) করে নিচের বাটনে চাপুন (উইন্ডো নিচে নামবে না):' +
+        '</div>' +
+        '<div style="display:flex; flex-direction:column; gap:7px;">' +
+            '<button type="button" id="btn-paste-bn-only" class="btn btn-success" style="width:100%; font-size:13px; justify-content:center;">🇧🇩 বাংলা নাম বসান</button>' +
+            '<button type="button" id="btn-paste-en-only" class="btn btn-primary" style="width:100%; font-size:13px; background:#0284c7; justify-content:center;">🇬🇧 ইংরেজি নাম বসান</button>' +
+            '<button type="button" id="btn-paste-supp-only" class="btn btn-primary" style="width:100%; font-size:13px; background:#0f766e; justify-content:center;">🚚 কোম্পানির নাম বসান</button>' +
+            '<button type="button" id="btn-paste-buy-only" class="btn btn-warning" style="width:100%; font-size:13px; background:#b45309; justify-content:center;">💵 সম্ভাব্য কেনা মূল্য বসান</button>' +
+            '<button type="button" id="btn-paste-price-only" class="btn btn-warning" style="width:100%; font-size:13px; background:#7c3aed; justify-content:center;">💰 বিক্রয়মূল্য (MRP) বসান</button>' +
+        '</div>';
+
+    document.getElementById('btn-close-float-ai').onclick = function() {
+        floatBox.style.display = 'none';
+    };
+
+    var wrap = pCode.parentElement;
+    var gBtn = wrap ? wrap.querySelector('button') : null;
+    window._activeGoogleAIWin = null;
+
+    // ২. Google AI Mode-এ ৫টি তথ্য চাওয়ার স্মার্ট প্রম্পটসহ উইন্ডো ওপেন করা
+    function launchFullDetailsGoogleAI() {
+        var rawVal = pCode.value.trim();
+        if (!rawVal) {
+            alert('⚠️ আগে পণ্যের বারকোড স্ক্যান করুন বা লিখুন!');
+            pCode.focus();
+            return;
+        }
+        var bnToEn = { '০':'0','১':'1','২':'2','৩':'3','৪':'4','৫':'5','৬':'6','৭':'7','৮':'8','৯':'9' };
+        var cleanCode = rawVal.replace(/[০-৯]/g, function(d) { return bnToEn[d]; });
+        pCode.value = cleanCode;
+
+        floatBox.style.display = 'block';
+
+        // Google AI-কে স্পষ্টভাবে ৫টি তথ্য দিতে বলা হচ্ছে
+        var aiPrompt = 'Barcode ' + cleanCode + ' product in Bangladesh: give Bengali name, English name, Company/Brand name, estimated wholesale buy price in BDT, and retail MRP selling price in BDT';
+        var aiModeUrl = ['https://', 'www.google.', 'com/search?udm=50&q='].join('') + encodeURIComponent(aiPrompt);
+
+        var w = Math.min(820, Math.floor(screen.width * 0.62));
+        var h = Math.max(600, screen.height - 90);
+        var left = screen.width - w - 10;
+        var top = 25;
+
+        window._activeGoogleAIWin = window.open(aiModeUrl, 'google_ai_barcode_win', 'width=' + w + ',height=' + h + ',top=' + top + ',left=' + left + ',scrollbars=yes,resizable=yes');
+        if (window._activeGoogleAIWin) {
+            window._activeGoogleAIWin.focus();
+        }
+    }
+
+    function keepGoogleAIWindowFront() {
+        setTimeout(function() {
+            if (window._activeGoogleAIWin && !window._activeGoogleAIWin.closed) {
+                window._activeGoogleAIWin.focus();
+            }
+        }, 120);
+    }
+
+    function extractCleanNumber(raw) {
+        var bnToEn = { '০':'0','১':'1','২':'2','৩':'3','৪':'4','৫':'5','৬':'6','৭':'7','৮':'8','৯':'9' };
+        var converted = String(raw || '').replace(/[০-৯]/g, function(d) { return bnToEn[d]; });
+        var match = converted.match(/(\d+(\.\d+)?)/);
+        return match ? parseFloat(match[1]) : NaN;
+    }
+
+    if (gBtn) gBtn.onclick = launchFullDetailsGoogleAI;
+
+    // ৩. প্রতিটি বাটনের এক-ক্লিক পেস্ট ও উইন্ডো সামনে রাখার লজিক
+    document.getElementById('btn-paste-bn-only').onclick = async function() {
+        try {
+            var txt = await navigator.clipboard.readText();
+            var clean = String(txt || '').replace(/\s+/g, ' ').trim();
+            if (!clean) return alert('⚠️ আগে Google AI থেকে বাংলা নামটি কপি (Ctrl+C) করুন!');
+            bnInput.value = clean;
+            if (typeof playPosTone === 'function') playPosTone('beep');
+            this.innerText = '✅ বাংলা নাম বসেছে!';
+            setTimeout(() => { this.innerText = '🇧🇩 বাংলা নাম বসান'; }, 1400);
+            keepGoogleAIWindowFront();
+        } catch (e) {}
+    };
+
+    document.getElementById('btn-paste-en-only').onclick = async function() {
+        try {
+            var txt = await navigator.clipboard.readText();
+            var clean = String(txt || '').replace(/\s+/g, ' ').trim();
+            if (!clean) return alert('⚠️ আগে Google AI থেকে ইংরেজি নামটি কপি (Ctrl+C) করুন!');
+            enInput.value = clean;
+            if (typeof playPosTone === 'function') playPosTone('beep');
+            this.innerText = '✅ ইংরেজি নাম বসেছে!';
+            setTimeout(() => { this.innerText = '🇬🇧 ইংরেজি নাম বসান'; }, 1400);
+            keepGoogleAIWindowFront();
+        } catch (e) {}
+    };
+
+    document.getElementById('btn-paste-supp-only').onclick = async function() {
+        try {
+            var txt = await navigator.clipboard.readText();
+            var clean = String(txt || '').replace(/\s+/g, ' ').trim();
+            if (!clean) return alert('⚠️ আগে Google AI থেকে কোম্পানির নামটি কপি (Ctrl+C) করুন!');
+            if (suppInput) suppInput.value = clean;
+            if (typeof playPosTone === 'function') playPosTone('beep');
+            this.innerText = '✅ কোম্পানি (' + clean + ') বসেছে!';
+            setTimeout(() => { this.innerText = '🚚 কোম্পানির নাম বসান'; }, 1400);
+            keepGoogleAIWindowFront();
+        } catch (e) {}
+    };
+
+    document.getElementById('btn-paste-buy-only').onclick = async function() {
+        try {
+            var txt = await navigator.clipboard.readText();
+            var num = extractCleanNumber(txt);
+            if (isNaN(num) || num <= 0) return alert('⚠️ আগে Google AI থেকে কেনা মূল্যটি কপি (Ctrl+C) করুন!');
+            if (buyInput) buyInput.value = num;
+            if (typeof playPosTone === 'function') playPosTone('beep');
+            this.innerText = '✅ কেনা মূল্য (' + num + ' ৳) বসেছে!';
+            setTimeout(() => { this.innerText = '💵 সম্ভাব্য কেনা মূল্য বসান'; }, 1400);
+            keepGoogleAIWindowFront();
+        } catch (e) {}
+    };
+
+    document.getElementById('btn-paste-price-only').onclick = async function() {
+        try {
+            var txt = await navigator.clipboard.readText();
+            var num = extractCleanNumber(txt);
+            if (isNaN(num) || num <= 0) return alert('⚠️ আগে Google AI থেকে বিক্রয়মূল্যটি কপি (Ctrl+C) করুন!');
+            if (sellInput) sellInput.value = num;
+            if (typeof playPosTone === 'function') playPosTone('beep');
+            this.innerText = '✅ বিক্রয়মূল্য (' + num + ' ৳) বসেছে!';
+            setTimeout(() => { this.innerText = '💰 বিক্রয়মূল্য (MRP) বসান'; }, 1400);
+
+            // সব তথ্য বসে গেলে পপ-আপ বন্ধ হয়ে বর্তমান স্টক ঘরে কার্সর যাবে
+            if (bnInput.value.trim() && enInput.value.trim() && sellInput.value) {
+                floatBox.style.display = 'none';
+                if (window._activeGoogleAIWin && !window._activeGoogleAIWin.closed) {
+                    window._activeGoogleAIWin.close();
+                }
+                document.getElementById('p-stock')?.focus();
+            } else {
+                keepGoogleAIWindowFront();
+            }
+        } catch (e) {}
+    };
+
+    // ৪. বারকোড স্ক্যান করে Enter চাপলে নতুন প্রম্পটসহ Google AI চালু করা
+    var freshCode = pCode.cloneNode(true);
+    pCode.parentNode.replaceChild(freshCode, pCode);
+    pCode = freshCode;
+
+    pCode.addEventListener('keydown', function(e) {
+        if (e.key === 'Enter') {
+            e.preventDefault();
+            var bnToEn = { '০':'0','১':'1','২':'2','৩':'3','৪':'4','৫':'5','৬':'6','৭':'7','৮':'8','৯':'9' };
+            var val = this.value.trim().replace(/[০-৯]/g, function(d) { return bnToEn[d]; });
+            this.value = val;
+            if (!val) return;
+
+            var idx = products.findIndex(function(p) { return p.code === val; });
+            if (idx > -1 && typeof editProduct === 'function') {
+                editProduct(idx);
+            } else {
+                launchFullDetailsGoogleAI();
+            }
+        }
+    });
+}, 4900);
+</script>
 
 </body>
 </html>
