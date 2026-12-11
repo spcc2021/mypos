@@ -17399,6 +17399,180 @@ setTimeout(function() {
     enBtn.parentElement.appendChild(priceBtn);
 }, 4200);
 </script>
+<script>
+// === ল্যাপটপ ওয়েবক্যাম দিয়ে পণ্যের লেখা (ইংরেজি ও বাংলা) পড়ে অটোমেটিক কার্টে যোগ করা ===
+(function initLaptopWebcamOCRScanner() {
+    // ১. Tesseract.js OCR লাইব্রেরি নিরাপদভাবে লোড করা
+    if (!window.Tesseract && !document.getElementById('tesseract-ocr-lib')) {
+        const s = document.createElement('script');
+        s.id = 'tesseract-ocr-lib';
+        s.src = ['https://', 'cdn.jsdelivr.net', '/npm/tesseract.js@5/dist/tesseract.min.js'].join('');
+        document.head.appendChild(s);
+    }
+
+    setTimeout(function() {
+        const searchBar = document.querySelector('#pos-tab .search-bar');
+        if (!searchBar) return;
+
+        // আগের কোনো অসম্পূর্ণ বাটন বা মোডাল থাকলে পরিষ্কার করা
+        const oldBtn = document.getElementById('btn-ocr-camera-scan');
+        if (oldBtn) oldBtn.remove();
+        const oldModal = document.getElementById('ocr-scanner-modal');
+        if (oldModal) oldModal.remove();
+
+        // ২. বিলিং সার্চ বারের পাশে "📷 ওয়েবক্যাম স্ক্যান" বাটন বসানো
+        const camBtn = document.createElement('button');
+        camBtn.id = 'btn-ocr-camera-scan';
+        camBtn.type = 'button';
+        camBtn.className = 'btn btn-warning';
+        camBtn.style.cssText = 'white-space:nowrap; background:#7c3aed; color:#fff;';
+        camBtn.innerText = '📷 ওয়েবক্যাম স্ক্যান';
+        camBtn.title = 'ল্যাপটপ ওয়েবক্যাম দিয়ে পণ্যের গায়ের লেখা দেখে কার্টে যোগ করুন';
+        searchBar.appendChild(camBtn);
+
+        // ৩. ওয়েবক্যাম স্ক্যানার পপ-আপ তৈরি
+        const modal = document.createElement('div');
+        modal.id = 'ocr-scanner-modal';
+        modal.style.cssText = 'display:none; position:fixed; inset:0; background:rgba(0,0,0,0.75); z-index:999999; align-items:center; justify-content:center; padding:15px;';
+        modal.innerHTML = `
+            <div style="background:#fff; border-radius:12px; max-width:480px; width:100%; padding:16px; text-align:center; box-shadow:0 15px 35px rgba(0,0,0,0.4);">
+                <div style="display:flex; justify-content:space-between; align-items:center; border-bottom:1px solid #e2e8f0; padding-bottom:8px; margin-bottom:10px;">
+                    <h3 style="margin:0; font-size:16px; color:#1e40af;">📷 ওয়েবক্যামে পণ্যের নাম দেখান</h3>
+                    <button type="button" id="btn-close-ocr-cam" style="background:#dc2626; color:#fff; border:none; border-radius:5px; padding:4px 10px; cursor:pointer; font-weight:bold;">✕ বন্ধ</button>
+                </div>
+                <div style="position:relative; width:100%; height:270px; background:#000; border-radius:8px; overflow:hidden; margin-bottom:10px;">
+                    <video id="ocr-video-feed" autoplay playsinline style="width:100%; height:100%; object-fit:cover; transform:scaleX(1);"></video>
+                    <div style="position:absolute; inset:20% 10%; border:2px dashed #22c55e; border-radius:6px; pointer-events:none; box-shadow:0 0 0 9999px rgba(0,0,0,0.35);"></div>
+                </div>
+                <div id="ocr-status-msg" style="font-size:13px; font-weight:bold; color:#0f172a; background:#f1f5f9; padding:8px; border-radius:6px; min-height:40px;">
+                    সবুজ বক্সের ভেতরে পণ্যের নামটি স্থির করে ধরুন...
+                </div>
+                <div style="font-size:11px; color:#64748b; margin-top:6px;">
+                    💡 টিপস: লেখাটি ক্যামেরার সামনে সোজা ও স্পষ্ট আলোতে ধরুন।
+                </div>
+            </div>
+        `;
+        document.body.appendChild(modal);
+
+        let videoStream = null;
+        let scanTimer = null;
+        let isScanningFrame = false;
+        let lastAddedCode = '';
+        let lastAddedTime = 0;
+
+        function stopOcrCamera() {
+            clearInterval(scanTimer);
+            if (videoStream) {
+                videoStream.getTracks().forEach(t => t.stop());
+                videoStream = null;
+            }
+            modal.style.display = 'none';
+        }
+
+        document.getElementById('btn-close-ocr-cam').onclick = stopOcrCamera;
+
+        // ক্যামেরায় পড়া ইংরেজি ও বাংলা লেখার সাথে স্টকের পণ্য মিলানো
+        function findBestProductMatch(detectedText) {
+            const cleanText = String(detectedText || '')
+                .toLowerCase()
+                .replace(/[^\u0980-\u09FFa-z0-9\s]/g, ' ')
+                .replace(/\s+/g, ' ')
+                .trim();
+
+            if (cleanText.length < 3) return null;
+            const words = cleanText.split(' ').filter(w => w.length >= 3);
+            if (words.length === 0) return null;
+
+            let bestProd = null;
+            let bestScore = 0;
+
+            products.forEach(p => {
+                if ((Number(p.stock) || 0) <= 0) return;
+                const fullTitle = ((p.nameEn || '') + ' ' + (p.name || '')).toLowerCase();
+                let score = 0;
+
+                words.forEach(w => {
+                    if (fullTitle.includes(w)) {
+                        score += w.length;
+                    }
+                });
+
+                if (score >= 4 && score > bestScore) {
+                    bestScore = score;
+                    bestProd = p;
+                }
+            });
+
+            return bestProd;
+        }
+
+        camBtn.onclick = async function() {
+            const video = document.getElementById('ocr-video-feed');
+            const statusEl = document.getElementById('ocr-status-msg');
+            modal.style.display = 'flex';
+            statusEl.style.background = '#f1f5f9';
+            statusEl.style.color = '#0f172a';
+            statusEl.innerText = '⏳ ল্যাপটপ ওয়েবক্যাম চালু হচ্ছে...';
+
+            try {
+                videoStream = await navigator.mediaDevices.getUserMedia({ video: true });
+                video.srcObject = videoStream;
+                statusEl.innerText = '🔍 সবুজ বক্সে পণ্যের লেখা ধরুন...';
+
+                const canvas = document.createElement('canvas');
+                const ctx = canvas.getContext('2d');
+
+                scanTimer = setInterval(async () => {
+                    if (isScanningFrame || video.readyState !== 4) return;
+                    if (typeof Tesseract === 'undefined') {
+                        statusEl.innerText = '⏳ OCR ইঞ্জিন লোড হচ্ছে, ২ সেকেন্ড অপেক্ষা করুন...';
+                        return;
+                    }
+
+                    isScanningFrame = true;
+                    try {
+                        const vw = video.videoWidth;
+                        const vh = video.videoHeight;
+                        const cropX = vw * 0.10;
+                        const cropY = vh * 0.20;
+                        const cropW = vw * 0.80;
+                        const cropH = vh * 0.60;
+
+                        canvas.width = cropW;
+                        canvas.height = cropH;
+                        ctx.drawImage(video, cropX, cropY, cropW, cropH, 0, 0, cropW, cropH);
+
+                        // ইংরেজি ও বাংলা উভয় লেখা শনাক্ত করা
+                        const res = await Tesseract.recognize(canvas, 'eng+ben');
+                        const detected = res?.data?.text || '';
+                        const matched = findBestProductMatch(detected);
+
+                        if (matched) {
+                            const now = Date.now();
+                            if (matched.code !== lastAddedCode || (now - lastAddedTime) > 3500) {
+                                lastAddedCode = matched.code;
+                                lastAddedTime = now;
+
+                                addToCart(matched.code);
+                                const dispName = (typeof getLocalizedProductName === 'function') ? getLocalizedProductName(matched) : matched.name;
+                                statusEl.style.background = '#dcfce7';
+                                statusEl.style.color = '#15803d';
+                                statusEl.innerHTML = `✅ কার্টে যোগ হয়েছে: <b>${dispName}</b> (${matched.sell} ৳)`;
+                            }
+                        }
+                    } catch (err) {}
+                    isScanningFrame = false;
+                }, 2000);
+
+            } catch (err) {
+                statusEl.style.background = '#fee2e2';
+                statusEl.style.color = '#b91c1c';
+                statusEl.innerText = '⚠️ ওয়েবক্যাম চালু করা যায়নি! ব্রাউজারের উপরে বামপাশে ক্যামেরা অনুমতি (Allow) দিন।';
+            }
+        };
+    }, 1800);
+})();
+</script>
 
 </body>
 </html>
