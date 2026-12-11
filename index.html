@@ -16806,6 +16806,224 @@ setTimeout(function() {
     autoSelfHealAndRestore();
 })();
 </script>
+<script>
+// === কোনো কিছু না মুছেই পুরোনো ত্রুটিপূর্ণ সিঙ্ক বন্ধ করে ১০০% নিরাপদ অটো-ব্যাকআপ চালু ===
+(function overrideAndStartBulletproofSync() {
+    const REAL_FIREBASE_URL = "https://firebaseio.com";
+    const IDB_NAME = "SuperShop_Master_Vault_V4";
+    const STORE_NAME = "pos_vault_store";
+
+    // ১. পুরোনো সব ক্লাউড ও অটো-ব্যাকআপ ফাংশনকে নিষ্ক্রিয় করা যাতে কোনো সংঘর্ষ বা লুপ না হয়
+    window.pushDataToCloud = async function() {};
+    window.pullDataFromCloud = async function() {};
+    window.triggerSilentZeroTouchBackup = function() {};
+
+    const nativeSetItem = Storage.prototype.setItem;
+    const nativeRemoveItem = Storage.prototype.removeItem;
+    let isRestoring = false;
+    let uploadTimer = null;
+
+    // ২. ব্রাউজারের গভীর মেমোরিতে (IndexedDB) অফলাইন ভল্ট তৈরি
+    function openVaultDB() {
+        return new Promise((resolve, reject) => {
+            const req = indexedDB.open(IDB_NAME, 1);
+            req.onupgradeneeded = (e) => {
+                const db = e.target.result;
+                if (!db.objectStoreNames.contains(STORE_NAME)) {
+                    db.createObjectStore(STORE_NAME);
+                }
+            };
+            req.onsuccess = () => resolve(req.result);
+            req.onerror = () => reject(req.error);
+        });
+    }
+
+    function collectAllPOSData() {
+        const data = {};
+        for (let i = 0; i < localStorage.length; i++) {
+            const k = localStorage.key(i);
+            if (k && k.startsWith('pos_') && k !== 'pos_cloud_last_sync' && k !== 'pos_pending_offline_sync') {
+                data[k] = localStorage.getItem(k);
+            }
+        }
+        data._lastUpdated = Date.now();
+        return data;
+    }
+
+    async function saveToVault(snapshot) {
+        try {
+            const db = await openVaultDB();
+            const tx = db.transaction(STORE_NAME, "readwrite");
+            tx.objectStore(STORE_NAME).put(snapshot, "master_backup");
+        } catch (e) {}
+    }
+
+    async function loadFromVault() {
+        try {
+            const db = await openVaultDB();
+            return await new Promise((resolve) => {
+                const tx = db.transaction(STORE_NAME, "readonly");
+                const req = tx.objectStore(STORE_NAME).get("master_backup");
+                req.onsuccess = () => resolve(req.result || null);
+                req.onerror = () => resolve(null);
+            });
+        } catch (e) {
+            return null;
+        }
+    }
+
+    // মেনুবারের বাটন আপডেট করা
+    function setStatusBadge(label, color) {
+        let btn = document.getElementById('cloud-sync-btn');
+        if (!btn) {
+            const navTabs = document.querySelector('.nav-tabs');
+            if (navTabs) {
+                btn = document.createElement('button');
+                btn.id = 'cloud-sync-btn';
+                btn.type = 'button';
+                btn.className = 'nav-btn';
+                navTabs.insertBefore(btn, navTabs.firstChild);
+            }
+        }
+        if (btn) {
+            btn.innerText = label;
+            btn.style.background = color;
+            btn.onclick = () => masterSyncEngine(true);
+        }
+    }
+
+    // ৩. অনলাইন ও অফলাইন নিরাপদ আপলোড (Push)
+    async function saveEverywhereNow() {
+        const snapshot = collectAllPOSData();
+        await saveToVault(snapshot);
+
+        // অফলাইনে পরিবর্তন হয়েছে তা চিহ্নিত করে রাখা
+        nativeSetItem.call(localStorage, 'pos_pending_offline_sync', '1');
+
+        if (!navigator.onLine) {
+            setStatusBadge('📴 অফলাইন সেভড', '#b45309');
+            return;
+        }
+
+        setStatusBadge('⏳ অটো সেভ হচ্ছে...', '#0284c7');
+        try {
+            const res = await fetch(`${REAL_FIREBASE_URL}/pos_backup_live.json`, {
+                method: 'PUT',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(snapshot)
+            });
+            if (res.ok) {
+                nativeSetItem.call(localStorage, 'pos_cloud_last_sync', String(snapshot._lastUpdated));
+                nativeRemoveItem.call(localStorage, 'pos_pending_offline_sync');
+                setStatusBadge('☁️ অটো-ব্যাকআপ চালু', '#15803d');
+            } else {
+                setStatusBadge('⚠️ লোকাল সেভড', '#b45309');
+            }
+        } catch (e) {
+            setStatusBadge('📴 অফলাইন সেভড', '#b45309');
+        }
+    }
+
+    // ৪. মাস্টার সিঙ্ক ও অটো-রিস্টোর ইঞ্জিন (কোনো ডাটা না হারিয়ে)
+    async function masterSyncEngine(isManual = false) {
+        const hasOfflineWork = (localStorage.getItem('pos_pending_offline_sync') === '1');
+        const hasProducts = Boolean(localStorage.getItem('pos_products'));
+        const hasSales = Boolean(localStorage.getItem('pos_sales'));
+        const isDeviceEmpty = (!hasProducts && !hasSales);
+
+        // অফলাইনে কাজ জমে থাকলে আগে ক্লাউডে আপলোড করবে (পুরোনো ডাটা দিয়ে মুছবে না)
+        if (hasOfflineWork && !isDeviceEmpty && navigator.onLine) {
+            await saveEverywhereNow();
+            if (isManual) alert('✅ অফলাইনে জমে থাকা সব হিসাব অনলাইনে সেভ হয়েছে!');
+            return;
+        }
+
+        let didRestore = false;
+
+        // অনলাইনে সর্বশেষ ডাটা থাকলে অটো ডাউনলোড করা
+        if (navigator.onLine) {
+            setStatusBadge('🔄 ডাটা যাচাই হচ্ছে...', '#0284c7');
+            try {
+                const res = await fetch(`${REAL_FIREBASE_URL}/pos_backup_live.json`);
+                const cloudData = await res.json();
+
+                if (cloudData && typeof cloudData === 'object' && (cloudData.pos_products || cloudData.pos_sales)) {
+                    const localTime = parseInt(localStorage.getItem('pos_cloud_last_sync') || '0', 10);
+                    const cloudTime = parseInt(cloudData._lastUpdated || cloudData._savedAt || '0', 10);
+
+                    if (isDeviceEmpty || cloudTime > localTime) {
+                        isRestoring = true;
+                        Object.keys(cloudData).forEach(k => {
+                            if (k.startsWith('pos_')) {
+                                nativeSetItem.call(localStorage, k, cloudData[k]);
+                            }
+                        });
+                        nativeSetItem.call(localStorage, 'pos_cloud_last_sync', String(cloudTime || Date.now()));
+                        nativeRemoveItem.call(localStorage, 'pos_pending_offline_sync');
+                        await saveToVault(cloudData);
+                        isRestoring = false;
+                        didRestore = true;
+                    }
+                } else if (!isDeviceEmpty) {
+                    await saveEverywhereNow();
+                }
+            } catch (e) {}
+        }
+
+        // নেট না থাকলে ও ডিভাইস খালি থাকলে IndexedDB ভল্ট থেকে অটো রিস্টোর করা
+        if (!didRestore && isDeviceEmpty) {
+            const vaultData = await loadFromVault();
+            if (vaultData && (vaultData.pos_products || vaultData.pos_sales)) {
+                isRestoring = true;
+                Object.keys(vaultData).forEach(k => {
+                    if (k.startsWith('pos_')) {
+                        nativeSetItem.call(localStorage, k, vaultData[k]);
+                    }
+                });
+                isRestoring = false;
+                didRestore = true;
+            }
+        }
+
+        if (didRestore) {
+            if (isManual) {
+                alert('✅ সর্বশেষ ডাটা রিস্টোর হয়েছে! পেজ রিলোড হচ্ছে...');
+                location.reload();
+                return;
+            }
+            if (!sessionStorage.getItem('pos_v4_restored')) {
+                sessionStorage.setItem('pos_v4_restored', '1');
+                location.reload();
+                return;
+            }
+        }
+
+        sessionStorage.removeItem('pos_v4_restored');
+        setStatusBadge(navigator.onLine ? '☁️ অটো-ব্যাকআপ চালু' : '📴 অফলাইন মোড', navigator.onLine ? '#15803d' : '#b45309');
+
+        if (!isDeviceEmpty) {
+            saveToVault(collectAllPOSData());
+        }
+    }
+
+    // ৫. পুরোনো সব localStorage হুক সরিয়ে পরিষ্কারভাবে নতুন হুক বসানো
+    localStorage.setItem = function(key, value) {
+        nativeSetItem.call(localStorage, key, value);
+        if (!isRestoring && key && key.startsWith('pos_') && key !== 'pos_cloud_last_sync' && key !== 'pos_pending_offline_sync') {
+            clearTimeout(uploadTimer);
+            uploadTimer = setTimeout(saveEverywhereNow, 700);
+        }
+    };
+
+    // ৬. নেট চলে গেলে এবং ফিরে আসলে অটোমেটিক কাজ করবে
+    window.addEventListener('online', saveEverywhereNow);
+    window.addEventListener('offline', () => setStatusBadge('📴 অফলাইন মোড', '#b45309'));
+    window.addEventListener('beforeunload', () => saveToVault(collectAllPOSData()));
+
+    // পেজ পুরোপুরি লোড হওয়ার পর নিরাপদ সিঙ্ক শুরু করা
+    setTimeout(() => masterSyncEngine(false), 500);
+})();
+</script>
 
 </body>
 </html>
