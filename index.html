@@ -18268,6 +18268,164 @@ setTimeout(function() {
     });
 }, 4900);
 </script>
+<script>
+// === অটোমেটিক বারকোড লুকআপ (কপি-পেস্ট ছাড়া) + না পেলে বর্তমান Google AI পপ-আপ ব্যাকআপ ===
+setTimeout(function() {
+    var oldCodeInput = document.getElementById('p-code');
+    var bnInput = document.getElementById('p-name');
+    var enInput = document.getElementById('p-name-en');
+    var sellInput = document.getElementById('p-sell');
+    if (!oldCodeInput || !bnInput || !enInput) return;
+
+    var wrap = oldCodeInput.parentElement;
+    // আগের বাটন ও ইভেন্ট পরিষ্কার করে নতুন করে সাজানো
+    wrap.querySelectorAll('button').forEach(function(b) { b.remove(); });
+    var codeInput = oldCodeInput.cloneNode(true);
+    wrap.replaceChild(codeInput, oldCodeInput);
+
+    // ১. ⚡ অটো নাম আনুন বাটন
+    var autoBtn = document.createElement('button');
+    autoBtn.type = 'button';
+    autoBtn.className = 'btn btn-success btn-sm';
+    autoBtn.style.cssText = 'white-space:nowrap; padding:0 8px;';
+    autoBtn.innerText = '⚡ অটো আনুন';
+    autoBtn.title = 'কপি-পেস্ট ছাড়া সরাসরি পণ্যের নাম আনুন';
+    wrap.appendChild(autoBtn);
+
+    // ২. ✨ Google AI (ম্যানুয়াল ব্যাকআপ বাটন)
+    var gBtn = document.createElement('button');
+    gBtn.type = 'button';
+    gBtn.className = 'btn btn-primary btn-sm';
+    gBtn.style.cssText = 'white-space:nowrap; background:#1e40af; padding:0 8px;';
+    gBtn.innerText = '✨ Google AI';
+    gBtn.title = 'তথ্য না পেলে Google AI ও ভাসমান বক্স খুলুন';
+    wrap.appendChild(gBtn);
+
+    // বর্তমান Google AI ও ভাসমান কপি-পেস্ট বক্স খোলার ফাংশন (ব্যাকআপ)
+    function launchCurrentGoogleAIFallback(cleanCode) {
+        var floatBox = document.getElementById('ai-floating-paste-box');
+        if (floatBox) floatBox.style.display = 'block';
+
+        var w = Math.min(820, Math.floor(screen.width * 0.62));
+        var h = Math.max(580, screen.height - 100);
+        var left = screen.width - w - 10;
+        var top = 30;
+        var aiModeUrl = 'https://google.com' + encodeURIComponent(cleanCode);
+        window.open(aiModeUrl, 'google_ai_barcode_win', 'width=' + w + ',height=' + h + ',top=' + top + ',left=' + left + ',scrollbars=yes,resizable=yes');
+    }
+
+    // অনলাইন থেকে ইংরেজি নামকে বাংলায় অনুবাদ করার ফাংশন
+    async function autoTranslateEnToBn(enText) {
+        if (!enText) return '';
+        try {
+            var res = await fetch('https://translated.net' + encodeURIComponent(enText) + '&langpair=en|bn');
+            var json = await res.json();
+            var tr = json?.responseData?.translatedText || '';
+            if (tr && !tr.toUpperCase().includes('MYMEMORY WARNING') && tr.toLowerCase() !== enText.toLowerCase()) {
+                return tr.trim();
+            }
+        } catch (e) {}
+        return (typeof convertEnglishToBanglaFull === 'function') ? convertEnglishToBanglaFull(enText) : enText;
+    }
+
+    // মূল অটোমেটিক বারকোড সার্চ ফাংশন (কপি-পেস্ট ছাড়া)
+    async function smartAutoFetchBarcode() {
+        var rawVal = codeInput.value.trim();
+        if (!rawVal) {
+            alert('⚠️ আগে পণ্যের বারকোড স্ক্যান করুন বা লিখুন!');
+            codeInput.focus();
+            return;
+        }
+
+        // বাংলা সংখ্যা থাকলে ইংরেজিতে রূপান্তর
+        var bnToEn = { '০':'0','১':'1','২':'2','৩':'3','৪':'4','৫':'5','৬':'6','৭':'7','৮':'8','৯':'9' };
+        var cleanCode = rawVal.replace(/[০-৯]/g, function(d) { return bnToEn[d]; });
+        codeInput.value = cleanCode;
+
+        // ১ম ধাপ: দোকানের স্টকে আগে থেকেই থাকলে এডিট মোডে লোড করবে
+        var existingIdx = products.findIndex(function(p) { return p.code === cleanCode; });
+        if (existingIdx > -1) {
+            if (typeof editProduct === 'function') editProduct(existingIdx);
+            if (typeof playPosTone === 'function') playPosTone('beep');
+            return;
+        }
+
+        autoBtn.innerText = '⏳ খুঁজছে...';
+        autoBtn.disabled = true;
+
+        var foundEn = '';
+        var foundBn = '';
+
+        // ২য় ধাপ: লোকাল বাংলাদেশি ডাটাবেস চেক
+        if (window.bdKnownProductsDB && window.bdKnownProductsDB[cleanCode]) {
+            foundEn = window.bdKnownProductsDB[cleanCode].en || '';
+            foundBn = window.bdKnownProductsDB[cleanCode].bn || '';
+        }
+
+        // ৩য় ধাপ: Open Food Facts API চেক (খাবার, পানীয়, মুদি পণ্য)
+        if (!foundEn) {
+            try {
+                var r1 = await fetch('https://openfoodfacts.org' + encodeURIComponent(cleanCode) + '.json');
+                var d1 = await r1.json();
+                if (d1 && d1.status === 1 && d1.product) {
+                    var p1 = d1.product;
+                    var b1 = p1.brands ? p1.brands.split(',')[0].trim() : '';
+                    var n1 = p1.product_name_en || p1.product_name || '';
+                    var q1 = p1.quantity ? ' (' + p1.quantity + ')' : '';
+                    if (n1) foundEn = (b1 && !n1.toLowerCase().includes(b1.toLowerCase())) ? (b1 + ' ' + n1 + q1) : (n1 + q1);
+                }
+            } catch (e) {}
+        }
+
+        // ৪র্থ ধাপ: Open Beauty Facts API চেক (সাবান, শ্যাম্পু, কসমেটিকস)
+        if (!foundEn) {
+            try {
+                var r2 = await fetch('https://openbeautyfacts.org' + encodeURIComponent(cleanCode) + '.json');
+                var d2 = await r2.json();
+                if (d2 && d2.status === 1 && d2.product) {
+                    var p2 = d2.product;
+                    var b2 = p2.brands ? p2.brands.split(',')[0].trim() : '';
+                    var n2 = p2.product_name_en || p2.product_name || '';
+                    var q2 = p2.quantity ? ' (' + p2.quantity + ')' : '';
+                    if (n2) foundEn = (b2 && !n2.toLowerCase().includes(b2.toLowerCase())) ? (b2 + ' ' + n2 + q2) : (n2 + q2);
+                }
+            } catch (e) {}
+        }
+
+        autoBtn.innerText = '⚡ অটো আনুন';
+        autoBtn.disabled = false;
+
+        // ফলাফল পাওয়া গেলে কপি-পেস্ট ছাড়াই অটোমেটিক বসিয়ে দেবে
+        if (foundEn || foundBn) {
+            enInput.value = foundEn;
+            bnInput.value = foundBn ? foundBn : await autoTranslateEnToBn(foundEn);
+            if (typeof playPosTone === 'function') playPosTone('beep');
+            
+            // নাম বসে যাওয়ার পর সরাসরি ক্রয়মূল্যের ঘরে কার্সর চলে যাবে
+            var buyBox = document.getElementById('p-buy');
+            if (buyBox) buyBox.focus();
+        } else {
+            // তথ্য না পাওয়া গেলে আপনার বর্তমান Google AI ও কপি-পেস্ট বক্স স্বয়ংক্রিয়ভাবে চালু হবে
+            launchCurrentGoogleAIFallback(cleanCode);
+        }
+    }
+
+    // বাটন ও Enter কী-তে ফাংশন যুক্ত করা
+    autoBtn.onclick = smartAutoFetchBarcode;
+    gBtn.onclick = function() {
+        var val = codeInput.value.trim();
+        if (!val) return alert('⚠️ আগে বারকোড দিন!');
+        launchCurrentGoogleAIFallback(val);
+    };
+
+    codeInput.addEventListener('keydown', function(e) {
+        if (e.key === 'Enter') {
+            e.preventDefault();
+            smartAutoFetchBarcode();
+        }
+    });
+}, 4500);
+</script>
 
 </body>
 </html>
