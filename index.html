@@ -17341,6 +17341,64 @@ setTimeout(function() {
     }
 })();
 </script>
+<script>
+// === ভাসমান Google AI বক্সে "বিক্রয়মূল্য (MRP) বসান" বাটন যুক্ত করা ===
+setTimeout(function() {
+    const floatBox = document.getElementById('ai-floating-paste-box');
+    const enBtn = document.getElementById('btn-paste-en-only');
+    const bnInput = document.getElementById('p-name');
+    const enInput = document.getElementById('p-name-en');
+    const sellInput = document.getElementById('p-sell');
+    if (!floatBox || !enBtn || !sellInput || document.getElementById('btn-paste-price-only')) return;
+
+    // বিক্রয়মূল্য (MRP) বসানোর নতুন বাটন তৈরি
+    const priceBtn = document.createElement('button');
+    priceBtn.id = 'btn-paste-price-only';
+    priceBtn.type = 'button';
+    priceBtn.className = 'btn btn-warning';
+    priceBtn.style.cssText = 'width:100%; font-size:13px; justify-content:center; color:#ffffff;';
+    priceBtn.innerText = '💰 বিক্রয়মূল্য বসান (Paste MRP)';
+
+    priceBtn.onclick = async function() {
+        const bnToEn = { '০':'0','১':'1','২':'2','৩':'3','৪':'4','৫':'5','৬':'6','৭':'7','৮':'8','৯':'9' };
+        function extractNumber(raw) {
+            const converted = String(raw || '').replace(/[০-৯]/g, d => bnToEn[d]);
+            const match = converted.match(/(\d+(\.\d+)?)/);
+            return match ? parseFloat(match[1]) : NaN;
+        }
+
+        try {
+            const txt = await navigator.clipboard.readText();
+            const num = extractNumber(txt);
+            if (isNaN(num) || num <= 0) {
+                return alert('⚠️ আগে Google AI থেকে দামটি (যেমন: 50 বা 120) সিলেক্ট করে Ctrl+C চাপুন!');
+            }
+            sellInput.value = num;
+            if (typeof playPosTone === 'function') playPosTone('beep');
+            this.innerText = `✅ বিক্রয়মূল্য (${num} ৳) বসেছে!`;
+            setTimeout(() => { this.innerText = '💰 বিক্রয়মূল্য বসান (Paste MRP)'; }, 1500);
+
+            // বাংলা নাম, ইংরেজি নাম ও বিক্রয়মূল্য ৩টিই বসে গেলে বক্স বন্ধ হয়ে ক্রয়মূল্যের ঘরে যাবে
+            if (bnInput?.value.trim() && enInput?.value.trim() && sellInput.value) {
+                setTimeout(() => {
+                    floatBox.style.display = 'none';
+                    document.getElementById('p-buy')?.focus();
+                }, 400);
+            }
+        } catch (e) {
+            const m = prompt('কপি করা বিক্রয়মূল্য (দাম) এখানে পেস্ট (Ctrl+V) করুন:');
+            const num = extractNumber(m);
+            if (!isNaN(num) && num > 0) {
+                sellInput.value = num;
+                floatBox.style.display = 'none';
+                document.getElementById('p-buy')?.focus();
+            }
+        }
+    };
+
+    enBtn.parentElement.appendChild(priceBtn);
+}, 4200);
+</script>
 
 </body>
 </html>
