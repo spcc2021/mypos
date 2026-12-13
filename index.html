@@ -23647,6 +23647,89 @@ setTimeout(function initIceCreamModuleFinal() {
   }, 1600);
 })();
 </script>
+<!-- ==================== রিপোর্ট লাভ টেবিল ডিলিট স্থায়ী সমাধান ==================== -->
+<script>
+(function fixInvoiceProfitDeleteIssue() {
+  if (!Array.isArray(iceDB.deletedSaleIds)) iceDB.deletedSaleIds = [];
+
+  // ১. ডিলিট করা ইনভয়েসের আইডি স্থায়ীভাবে মনে রাখা যাতে ক্লাউড সিঙ্ক আবার ফিরিয়ে না আনে
+  function permanentlyDeleteIceSale(saleId) {
+    const cleanId = String(saleId).replace(/^#/, '').trim();
+    const sale = (iceDB.sales || []).find(s => String(s.id) === cleanId);
+    if (!sale) {
+      alert('⚠️ ইনভয়েসটি খুঁজে পাওয়া যায়নি!');
+      return;
+    }
+
+    if (iceUserRole === 'staff') {
+      const myName = iceActiveStaff ? iceActiveStaff.name : '';
+      if (sale.deliveryMan !== myName) {
+        alert('❌ আপনি অন্য ডেলিভারিম্যানের ইনভয়েস ডিলিট করতে পারবেন না!');
+        return;
+      }
+      if (!confirm(`⚠️ আপনি কি নিশ্চিত ইনভয়েস #${sale.id} ডিলিট করতে চান?\n(মালিকের কাছে নোটিফিকেশন যাবে)`)) return;
+      const deletedCopy = JSON.parse(JSON.stringify(sale));
+      if (typeof iceRevertSaleEffects === 'function') iceRevertSaleEffects(sale.id);
+      iceDB.sales = iceDB.sales.filter(s => String(s.id) !== cleanId);
+      if (!iceDB.deletedSaleIds.includes(cleanId)) iceDB.deletedSaleIds.push(cleanId);
+      if (typeof window.icePushStaffAuditLog === 'function') {
+        window.icePushStaffAuditLog('DELETE', myName, deletedCopy, null);
+      }
+      iceSaveDB();
+      return;
+    }
+
+    // মালিক (Owner) ডিলিট করলে
+    if (!confirm(`আপনি কি নিশ্চিত ইনভয়েস #${sale.id} (${sale.customerName} - ৳${sale.netTotal}) ডিলিট করতে চান?\n(স্টক ও দোকানদারের লেজার অটো সমন্বয় হবে)`)) {
+      return;
+    }
+
+    if (typeof iceRevertSaleEffects === 'function') iceRevertSaleEffects(sale.id);
+    iceDB.sales = iceDB.sales.filter(s => String(s.id) !== cleanId);
+    if (!iceDB.deletedSaleIds.includes(cleanId)) iceDB.deletedSaleIds.push(cleanId);
+
+    iceSaveDB();
+    alert(`✅ ইনভয়েস #${sale.id} সফলভাবে ডিলিট হয়েছে!`);
+  }
+
+  // মূল ফাংশন আপডেট করা
+  window.iceDeleteSale = permanentlyDeleteIceSale;
+
+  // ২. টেবিলের ডিলিট বাটনে সরাসরি ক্লিক ধরার ব্যবস্থা (Capture Phase)
+  document.addEventListener('click', function(e) {
+    const delBtn = e.target.closest('#ice-report-invoice-profit-body button.btn-danger, #ice-salesman-ledger-content button.btn-danger, #ice-sales-history-body button.btn-danger');
+    if (delBtn) {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      const row = delBtn.closest('tr');
+      const idCellText = row && row.cells[0] ? row.cells[0].innerText : '';
+      const match = idCellText.match(/#([A-Za-z0-9-]+)/);
+      if (match && match[1]) {
+        permanentlyDeleteIceSale(match[1]);
+      }
+    }
+  }, true);
+
+  // ৩. ক্লাউড সিঙ্কে ডিলিট করা ইনভয়েস যেন আর ফিরে না আসে তা নিশ্চিত করা
+  const prevMergeForDel = window.iceMergeCloudDataSafely;
+  window.iceMergeCloudDataSafely = function(cloudDB) {
+    const changed = (typeof prevMergeForDel === 'function') ? prevMergeForDel(cloudDB) : false;
+    if (!cloudDB || typeof window.iceDB === 'undefined') return changed;
+
+    if (Array.isArray(cloudDB.deletedSaleIds)) {
+      iceDB.deletedSaleIds = [...new Set([...(iceDB.deletedSaleIds || []), ...cloudDB.deletedSaleIds])];
+    }
+
+    if (Array.isArray(iceDB.deletedSaleIds) && iceDB.deletedSaleIds.length > 0) {
+      const delSet = new Set(iceDB.deletedSaleIds.map(String));
+      const before = iceDB.sales.length;
+      iceDB.sales = iceDB.sales.filter(s => !delSet.has(String(s.id)));
+      if (iceDB.sales.length !== before) return true;
+    }
+    return changed;
+  };
+})();
+</script>
 
 </body>
 </html>
