@@ -22546,6 +22546,49 @@ setTimeout(function initIceCreamModuleFinal() {
   }
 }, 1200);
 </script>
+<!-- ==================== ডেলিভারিম্যান ইনস্ট্যান্ট লোড ও ছোট লিংক (?ice) ফিক্স ==================== -->
+<style>
+  /* লিংকে ?ice থাকলে ০ সেকেন্ডেই সুপারশপ লগইন ও মেনুবার লুকানো থাকবে */
+  html.instant-ice-mode #pos-login-gate,
+  html.instant-ice-mode .navbar,
+  html.instant-ice-mode .tab-content:not(#icecream-tab) {
+    display: none !important;
+    visibility: hidden !important;
+  }
+</style>
+
+<script>
+(function instantIceModeGuard() {
+  const params = new URLSearchParams(window.location.search);
+  const isIceMode = params.has('ice') || params.get('mode') === 'icecream' || sessionStorage.getItem('ice_session_role') === 'staff';
+
+  if (isIceMode) {
+    // ১. পেজ রেন্ডার হওয়ার আগেই সুপারশপ লুকিয়ে ফেলা (০ সেকেন্ডে)
+    document.documentElement.classList.add('instant-ice-mode');
+    document.body.classList.add('ice-staff-only-mode');
+
+    const hideSuperShopImmediately = () => {
+      const gate = document.getElementById('pos-login-gate');
+      if (gate) gate.style.display = 'none';
+      const nav = document.querySelector('.navbar');
+      if (nav) nav.style.display = 'none';
+    };
+    hideSuperShopImmediately();
+
+    // ২. পার্ট ১০ লোড হওয়ার পর ?ice প্যারামিটারে পিন স্ক্রিন চালু করা
+    const waitForIceModal = setInterval(() => {
+      const modal = document.getElementById('ice-staff-login-modal');
+      if (modal && typeof iceOpenStaffLoginModal === 'function') {
+        clearInterval(waitForIceModal);
+        hideSuperShopImmediately();
+        if (sessionStorage.getItem('ice_session_role') !== 'staff') {
+          iceOpenStaffLoginModal();
+        }
+      }
+    }, 50);
+  }
+})();
+</script>
 
 </body>
 </html>
