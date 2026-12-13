@@ -22770,6 +22770,883 @@ setTimeout(function initIceCreamModuleFinal() {
   setInterval(pollIceCloudLive, 4000);
 })();
 </script>
+<!-- ==================== আইসক্রিম আপগ্রেড (Part 1 / 8) ==================== -->
+<script>
+(function iceUpgradePart1() {
+  // ১. ডেলিভারিম্যান মোড থেকে 'অবিক্রিত ফেরত দিন' অপশন সম্পূর্ণ বন্ধ করা (শুধু মালিক ফেরত এন্ট্রি ও রিসিভ করবেন)
+  const origRenderStaffChallan = window.iceRenderStaffVanChallanCard;
+  window.iceRenderStaffVanChallanCard = function() {
+    if (typeof origRenderStaffChallan === 'function') origRenderStaffChallan();
+    const card = document.getElementById('ice-staff-own-challan-card');
+    if (!card || iceUserRole !== 'staff') return;
+
+    // ডেলিভারিম্যানের টেবিল থেকে ফেরত বাটন সরিয়ে দেওয়া
+    card.querySelectorAll('button[onclick*="iceOpenUnsoldReturnPrompt"]').forEach(btn => {
+      const td = btn.parentElement;
+      if (td) td.innerHTML = '<span class="ice-badge ib-blue">চলমান চালান</span>';
+    });
+  };
+
+  // ২. চালান লিস্টের ডিলিট সমস্যা সমাধান (চূড়ান্ত ক্লোজড না হলে যেকোনো চালান সরাসরি ডিলিট হবে)
+  window.iceForceDeleteEvChallan = function(id) {
+    if (!confirm('আপনি কি নিশ্চিত এই চালান এন্ট্রিটি তালিকা থেকে ডিলিট করতে চান?')) return;
+    iceDB.vanLoads = (iceDB.vanLoads || []).filter(v => String(v.id) !== String(id));
+    iceSaveDB();
+  };
+
+  // ৩. চালান লিস্ট ও অবিক্রিত মাল রিসিভ কনফার্মেশন বক্সে 'সকল চালান খালি করুন' বাটন যুক্ত করা
+  function injectClearAllChallanButton() {
+    const tbody = document.getElementById('ice-ev-challan-tbody');
+    if (!tbody) return;
+    const header = tbody.closest('.card')?.querySelector('.card-header');
+    if (!header || document.getElementById('btn-ice-clear-all-challans')) return;
+
+    const btnWrap = header.querySelector('button')?.parentElement || header;
+    const clearBtn = document.createElement('button');
+    clearBtn.id = 'btn-ice-clear-all-challans';
+    clearBtn.type = 'button';
+    clearBtn.className = 'btn btn-danger btn-sm';
+    clearBtn.style.marginLeft = '6px';
+    clearBtn.innerText = '🗑️ সকল চালান খালি করুন';
+    clearBtn.onclick = function() {
+      const filterDate = document.getElementById('ice-ev-date')?.value || '';
+      const msg = filterDate
+        ? `⚠️ সতর্কতা: আপনি কি ${filterDate} তারিখের সকল চালান লিস্ট খালি (Delete) করতে চান?`
+        : '⚠️ সতর্কতা: আপনি কি সকল চালান লিস্ট সম্পূর্ণ খালি করতে চান?';
+      if (!confirm(msg)) return;
+
+      if (filterDate) {
+        iceDB.vanLoads = (iceDB.vanLoads || []).filter(v => v.date !== filterDate);
+      } else {
+        iceDB.vanLoads = [];
+      }
+      iceSaveDB();
+      alert('✅ চালান লিস্ট সফলভাবে খালি করা হয়েছে!');
+    };
+    btnWrap.appendChild(clearBtn);
+  }
+
+  setTimeout(injectClearAllChallanButton, 1500);
+})();
+</script>
+<!-- ==================== আইসক্রিম আপগ্রেড (Part 2 / 8) ==================== -->
+<script>
+(function iceUpgradePart2() {
+  // ১. ডেলিভারিম্যান বা মালিক বিল করার সময় পেমেন্টের ঘরে ফাঁকা না রেখে তাৎক্ষণিক অটো-প্রস্তুত রাখা
+  const origRenderCart = window.iceRenderCart;
+  window.iceRenderCart = function() {
+    if (typeof origRenderCart === 'function') origRenderCart();
+    const paidEl = document.getElementById('ice-pos-paid');
+    if (paidEl && paidEl.value === '0' && iceCart.length > 0 && !iceEditingSaleId) {
+      // ডেলিভারিম্যানকে বাধ্যতামূলক পেমেন্ট বসাতে উৎসাহ দিতে ঘরটি খালি রাখা যাতে না লিখে সেভ না করতে পারে
+      if (iceUserRole === 'staff') {
+        paidEl.value = '';
+        paidEl.placeholder = 'অবশ্যই জমার টাকা লিখুন (০ হলেও ০)';
+      }
+    }
+  };
+
+  // ২. ডেলিভারিম্যান বিল করলে সাথে সাথে সম্পন্ন হবে, অনুমোদনের অপেক্ষা থাকবে না + পেমেন্ট বাধ্যতামূলক
+  window.iceCompleteSale = function() {
+    if (iceCart.length === 0) {
+      alert('⚠️ বিলে কোনো আইসক্রিম যুক্ত করা হয়নি!');
+      return;
+    }
+
+    const custId = parseInt(document.getElementById('ice-pos-customer')?.value);
+    const cust = iceDB.customers.find(c => c.id === custId);
+    if (!cust) {
+      alert('⚠️ দোকানদার নির্বাচন করুন!');
+      return;
+    }
+
+    const subtotal = parseFloat(document.getElementById('ice-pos-subtotal')?.value) || 0;
+    const discount = parseFloat(document.getElementById('ice-pos-discount')?.value) || 0;
+    const netTotal = parseFloat(document.getElementById('ice-pos-net-total')?.value) || 0;
+    const paidInput = document.getElementById('ice-pos-paid');
+    const paidRaw = paidInput ? paidInput.value.trim() : '';
+
+    // ডেলিভারিম্যান বা যেকোনো বিলে পেমেন্টের ঘর খালি রাখলে বিল হবে না
+    if (paidRaw === '' || isNaN(parseFloat(paidRaw)) || parseFloat(paidRaw) < 0) {
+      alert('⚠️ সতর্কতা: অবশ্যই পেমেন্টের টাকার পরিমাণ লিখুন! (নগদ না পেলে 0 লিখুন, ঘর খালি রেখে বিল করা যাবে না)');
+      if (paidInput) paidInput.focus();
+      return;
+    }
+
+    const paid = parseFloat(paidRaw);
+    const due = netTotal - paid;
+
+    // খুচরা (Walk-in) কাস্টমার হলে কম টাকা দিলে বিল হবে না (বাকি রাখতে হলে নির্দিষ্ট দোকানদার সিলেক্ট করতে হবে)
+    if (iceIsRetailCustomer(cust.id) && due > 0) {
+      alert('⚠️ সতর্কতা: খুচরা (Walk-in) কাস্টমারের ক্ষেত্রে বাকি রাখা যাবে না! পুরো ৳' + netTotal + ' জমা নিন অথবা নির্দিষ্ট দোকানদার সিলেক্ট করুন।');
+      if (paidInput) paidInput.focus();
+      return;
+    }
+
+    const date = document.getElementById('ice-pos-date')?.value || iceTodayStr();
+    const payMethod = document.getElementById('ice-pos-pay-method')?.value || 'Cash';
+    const deliveryMan = (iceUserRole === 'staff' && iceActiveStaff)
+      ? iceActiveStaff.name
+      : (document.getElementById('ice-pos-deliveryman')?.value || 'সরাসরি কাউন্টার');
+
+    // ডেলিভারিম্যান হলে সকালের চালান কনফার্ম করা আছে কি না যাচাই
+    if (iceUserRole === 'staff' && !iceEditingSaleId) {
+      if (!iceIsStaffMorningLoadConfirmed(date, deliveryMan)) {
+        alert('⚠️ আগে উপরের বক্স থেকে আপনার সকালের চালান কনফার্ম করুন!');
+        return;
+      }
+    }
+
+    // এডিট মোডে থাকলে আগের স্টক ও দোকানদারের লেজার ফেরত নেওয়া
+    const isEditAction = Boolean(iceEditingSaleId);
+    let oldSaleBackup = null;
+    if (isEditAction) {
+      oldSaleBackup = JSON.parse(JSON.stringify(iceDB.sales.find(s => String(s.id) === String(iceEditingSaleId)) || {}));
+      iceRevertSaleEffects(iceEditingSaleId);
+    }
+
+    // মূল স্টক মাইনাস করা (ডেলিভারিম্যান বা মালিক যেই সেল করুক, সাথে সাথে কনফার্মড সেল হবে)
+    iceCart.forEach(item => {
+      const prod = iceDB.products.find(p => p.id === item.productId);
+      if (prod) prod.stockPieces -= item.totalPieces;
+    });
+
+    // কম টাকা দিলে দোকানদারের লেজারে অটোমেটিক বাকি (Due) যুক্ত হওয়া
+    const prevDue = Number(cust.due) || 0;
+    cust.due = prevDue + due;
+    if (!iceIsRetailCustomer(cust.id)) {
+      cust.campaignSpend = (cust.campaignSpend || 0) + netTotal;
+    } else {
+      cust.campaignSpend = 0;
+    }
+
+    const invoiceId = isEditAction
+      ? iceEditingSaleId
+      : ((iceUserRole === 'staff' ? 'VAN-' : 'ICE-') + Date.now().toString().slice(-6));
+
+    const invoiceObj = {
+      id: invoiceId,
+      date,
+      customerId: cust.id,
+      customerName: cust.name,
+      customerPhone: cust.phone,
+      customerRoute: cust.route || '',
+      deliveryMan,
+      payMethod,
+      items: JSON.parse(JSON.stringify(iceCart)),
+      subtotal,
+      discount,
+      netTotal,
+      paid,
+      due,
+      prevDue,
+      totalCustomerDue: cust.due,
+      campaignSpendAfter: cust.campaignSpend,
+      pendingApproval: false // আর মালিকের অনুমোদনের অপেক্ষায় থাকবে না
+    };
+
+    if (isEditAction) {
+      const idx = iceDB.sales.findIndex(s => String(s.id) === String(iceEditingSaleId));
+      if (idx > -1) iceDB.sales[idx] = invoiceObj;
+      iceEditingSaleId = null;
+      const editBanner = document.getElementById('ice-edit-sale-banner');
+      if (editBanner) editBanner.style.display = 'none';
+
+      // ডেলিভারিম্যান ইনভয়েস এডিট করলে মালিকের কাছে অডিট নোটিফিকেশন পাঠানো
+      if (iceUserRole === 'staff' && typeof window.icePushStaffAuditLog === 'function') {
+        window.icePushStaffAuditLog('EDIT', deliveryMan, invoiceObj, oldSaleBackup);
+      }
+    } else {
+      iceDB.sales.unshift(invoiceObj);
+      // ডেলিভারিম্যান নতুন সেল করলে মালিকের কাছে অডিট নোটিফিকেশন পাঠানো
+      if (iceUserRole === 'staff' && typeof window.icePushStaffAuditLog === 'function') {
+        window.icePushStaffAuditLog('NEW_SALE', deliveryMan, invoiceObj, null);
+      }
+    }
+
+    iceCart = [];
+    document.getElementById('ice-pos-discount').value = 0;
+    document.getElementById('ice-pos-paid').value = 0;
+    iceRenderCart();
+    iceSaveDB();
+
+    // সাথে সাথে রিসিট প্রিন্ট ওপেন হবে
+    iceOpenReceiptModal(invoiceObj);
+  };
+})();
+</script>
+<!-- ==================== আইসক্রিম আপগ্রেড (Part 3 / 8) ==================== -->
+<script>
+(function iceUpgradePart3() {
+  if (!Array.isArray(iceDB.staffAuditLogs)) iceDB.staffAuditLogs = [];
+
+  // ১. ডেলিভারিম্যানের প্রতিটি কাজের (নতুন সেল, এডিট, ডিলিট) অডিট লগ তৈরি করা
+  window.icePushStaffAuditLog = function(actionType, staffName, currentInv, oldInv) {
+    if (!Array.isArray(iceDB.staffAuditLogs)) iceDB.staffAuditLogs = [];
+    const nowTime = new Date().toLocaleTimeString('bn-BD', { hour: '2-digit', minute: '2-digit' });
+    const todayStr = iceTodayStr();
+
+    let title = '';
+    let detail = '';
+    let isAlert = false;
+
+    if (actionType === 'NEW_SALE') {
+      title = `🛒 নতুন সেল (#${currentInv.id})`;
+      detail = `${currentInv.customerName} — বিল: ৳${currentInv.netTotal} | জমা: ৳${currentInv.paid} | বাকি: ৳${currentInv.due}`;
+    } else if (actionType === 'EDIT') {
+      isAlert = true;
+      title = `✏️ ইনভয়েস এডিট করা হয়েছে (#${currentInv.id})`;
+      const oldBill = oldInv ? oldInv.netTotal : 0;
+      const oldPaid = oldInv ? oldInv.paid : 0;
+      detail = `${currentInv.customerName} | আগে ছিল: বিল ৳${oldBill} (জমা ৳${oldPaid}) ➔ এখন: বিল ৳${currentInv.netTotal} (জমা ৳${currentInv.paid})`;
+    } else if (actionType === 'DELETE') {
+      isAlert = true;
+      title = `🗑️ ইনভয়েস ডিলিট করা হয়েছে (#${currentInv.id})`;
+      detail = `${currentInv.customerName} — মুছে ফেলা বিল: ৳${currentInv.netTotal} (জমা ছিল: ৳${currentInv.paid}, বাকি ছিল: ৳${currentInv.due})`;
+    }
+
+    iceDB.staffAuditLogs.unshift({
+      id: 'AUD-' + Date.now().toString().slice(-6),
+      date: todayStr,
+      time: nowTime,
+      staffName: staffName || 'ডেলিভারিম্যান',
+      actionType,
+      title,
+      detail,
+      isAlert,
+      seenByOwner: false
+    });
+
+    // সর্বশেষ ১০০টি অডিট লগ সংরক্ষণ রাখা
+    if (iceDB.staffAuditLogs.length > 100) {
+      iceDB.staffAuditLogs = iceDB.staffAuditLogs.slice(0, 100);
+    }
+  };
+
+  // ২. ডেলিভারিম্যান ও মালিক উভয়ের জন্য ইনভয়েস ডিলিট ফাংশন (ডেলিভারিম্যান ডিলিট করলে মালিকের কাছে সতর্ক নোটিফিকেশন যাবে)
+  window.iceDeleteSale = function(saleId) {
+    const sale = iceDB.sales.find(s => String(s.id) === String(saleId));
+    if (!sale) return;
+
+    if (iceUserRole === 'staff') {
+      const myName = iceActiveStaff ? iceActiveStaff.name : '';
+      if (sale.deliveryMan !== myName) {
+        alert('❌ আপনি অন্য ডেলিভারিম্যানের ইনভয়েস ডিলিট করতে পারবেন না!');
+        return;
+      }
+      if (!confirm(`⚠️ আপনি কি নিশ্চিত ইনভয়েস #${sale.id} ডিলিট করতে চান?\n(বিঃদ্রঃ আপনি ডিলিট করলে মালিকের মোবাইলে সাথে সাথে নোটিফিকেশন চলে যাবে)`)) {
+        return;
+      }
+      const deletedCopy = JSON.parse(JSON.stringify(sale));
+      iceRevertSaleEffects(saleId);
+      iceDB.sales = iceDB.sales.filter(s => String(s.id) !== String(saleId));
+      window.icePushStaffAuditLog('DELETE', myName, deletedCopy, null);
+      iceSaveDB();
+      alert('✅ ইনভয়েস ডিলিট হয়েছে এবং মালিককে নোটিফিকেশন পাঠানো হয়েছে।');
+      return;
+    }
+
+    if (!confirm('আপনি কি নিশ্চিত এই সেল ইনভয়েসটি ডিলিট করতে চান?')) return;
+    iceRevertSaleEffects(saleId);
+    iceDB.sales = iceDB.sales.filter(s => String(s.id) !== String(saleId));
+    iceSaveDB();
+  };
+
+  // ৩. ডেলিভারিম্যানের সেল লিস্ট টেবিলেও রসিদ, এডিট ও ডিলিট বাটন চালু করা
+  window.iceRenderSalesHistory = function() {
+    const q = (document.getElementById('ice-search-sales')?.value || '').toLowerCase();
+    const methodFilter = document.getElementById('ice-filter-sales-method')?.value || '';
+    const tbody = document.getElementById('ice-sales-history-body');
+    if (!tbody) return;
+    tbody.innerHTML = '';
+
+    const myStaffName = iceActiveStaff ? iceActiveStaff.name : '';
+    const filtered = iceDB.sales.filter(s =>
+      (iceUserRole === 'owner' || s.deliveryMan === myStaffName) &&
+      (String(s.id).toLowerCase().includes(q) || (s.customerName || '').toLowerCase().includes(q) || (s.customerRoute || '').toLowerCase().includes(q)) &&
+      (!methodFilter || (s.payMethod || 'Cash') === methodFilter)
+    );
+
+    if (filtered.length === 0) {
+      tbody.innerHTML = '<tr><td colspan="9" style="text-align:center; color:#64748b; padding:14px;">কোনো সেল ইনভয়েস পাওয়া যায়নি।</td></tr>';
+      return;
+    }
+
+    filtered.forEach(s => {
+      const itemSummary = s.items.map(i => `${i.productName} (${i.cartons}কা ${i.pieces}পি +${i.bonus || 0}ফ্রি)`).join(', ');
+      const safeJson = JSON.stringify(s).replace(/'/g, "&#39;");
+      tbody.innerHTML +=
+        `<tr>
+          <td><strong>#${s.id}</strong></td>
+          <td>${s.date}</td>
+          <td><strong>${s.customerName}</strong><br><small>🚐 ${s.deliveryMan || ''} ${s.customerRoute ? '| ' + s.customerRoute : ''}</small></td>
+          <td>${itemSummary}</td>
+          <td>${s.payMethod || 'Cash'}</td>
+          <td><strong>৳${s.netTotal}</strong></td>
+          <td style="color:#16a34a;">৳${s.paid}</td>
+          <td style="color:#dc2626; font-weight:bold;">৳${s.due}</td>
+          <td style="white-space:nowrap;">
+            <button type="button" class="btn btn-primary btn-sm" onclick='iceOpenReceiptModal(${safeJson})'>🖨️ রসিদ</button>
+            <button type="button" class="btn btn-warning btn-sm" onclick="iceEditSale('${s.id}')">✏️ এডিট</button>
+            <button type="button" class="btn btn-danger btn-sm" onclick="iceDeleteSale('${s.id}')">🗑️ ডিলিট</button>
+          </td>
+        </tr>`;
+    });
+  };
+
+  // ৪. মালিকের স্ক্রিনে ডেলিভারিম্যানের প্রতিটি সেল/এডিট/ডিলিট অডিট নোটিফিকেশন প্যানেল দেখানো
+  window.iceRenderOwnerAuditPanel = function() {
+    const iceTab = document.getElementById('icecream-tab');
+    if (!iceTab) return;
+
+    let panel = document.getElementById('ice-owner-audit-alert-box');
+    if (!panel) {
+      panel = document.createElement('div');
+      panel.id = 'ice-owner-audit-alert-box';
+      panel.style.cssText = 'display:none; background:#fff1f2; border:2px solid #e11d48; border-radius:10px; padding:12px 15px; margin-bottom:14px;';
+      const mount = document.getElementById('ice-subtabs-mount');
+      if (mount) iceTab.insertBefore(panel, mount);
+    }
+
+    if (iceUserRole !== 'owner') {
+      panel.style.display = 'none';
+      return;
+    }
+
+    const unreadLogs = (iceDB.staffAuditLogs || []).filter(l => !l.seenByOwner);
+    if (unreadLogs.length === 0) {
+      panel.style.display = 'none';
+      return;
+    }
+
+    panel.style.display = 'block';
+    const rowsHtml = unreadLogs.slice(0, 8).map(l => {
+      const bg = l.isAlert ? '#ffe4e6' : '#f0fdf4';
+      const borderCol = l.isAlert ? '#dc2626' : '#16a34a';
+      return `
+        <div style="background:${bg}; border-left:5px solid ${borderCol}; padding:8px 10px; border-radius:6px; margin-top:6px; font-size:13px; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:6px;">
+          <div>
+            <strong>🚐 ${l.staffName}</strong> — <span style="font-weight:bold; color:${borderCol};">${l.title}</span> <small style="color:#64748b;">(${l.date} ${l.time})</small><br>
+            <span>${l.detail}</span>
+          </div>
+          <button type="button" class="btn btn-sm" style="background:#334155; color:#fff;" onclick="iceMarkAuditSeen('${l.id}')">✓ দেখেছি</button>
+        </div>
+      `;
+    }).join('');
+
+    panel.innerHTML = `
+      <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
+        <strong style="color:#9f1239; font-size:15px;">🔔 ডেলিভারিম্যান লাইভ অ্যাক্টিভিটি ও নিরাপত্তা নোটিফিকেশন (${unreadLogs.length} টি নতুন)</strong>
+        <button type="button" class="btn btn-danger btn-sm" onclick="iceMarkAllAuditSeen()">✅ সবগুলো দেখেছি (ক্লিয়ার)</button>
+      </div>
+      ${rowsHtml}
+    `;
+  };
+
+  window.iceMarkAuditSeen = function(auditId) {
+    const item = (iceDB.staffAuditLogs || []).find(l => l.id === auditId);
+    if (item) item.seenByOwner = true;
+    iceSaveDB();
+  };
+
+  window.iceMarkAllAuditSeen = function() {
+    (iceDB.staffAuditLogs || []).forEach(l => { l.seenByOwner = true; });
+    iceSaveDB();
+  };
+
+  const prevRefreshForAudit = window.iceRefreshAllUI;
+  window.iceRefreshAllUI = function() {
+    if (typeof prevRefreshForAudit === 'function') prevRefreshForAudit();
+    window.iceRenderOwnerAuditPanel();
+  };
+})();
+</script>
+<!-- ==================== আইসক্রিম আপগ্রেড (Part 4 / 8) ==================== -->
+<script>
+(function iceUpgradePart4() {
+  // দিনশেষে পূর্ণাঙ্গ চালান হিসাব ও ডেলিভারিম্যান লেজার আরও স্বচ্ছ, সহজ ও পরিষ্কার ধাপে সাজানো
+  window.iceRenderVanFinalSettlement = function() {
+    const box = document.getElementById('ice-ev-settlement-summary');
+    const dateEl = document.getElementById('ice-ev-settle-date');
+    const manEl = document.getElementById('ice-ev-settle-man');
+    if (!box || !dateEl || !manEl) return;
+
+    const date = dateEl.value || iceTodayStr();
+    const vanMan = manEl.value;
+    if (!vanMan) {
+      box.innerHTML = '<div style="color:#64748b; padding:10px;">উপরে ডেলিভারিম্যান সিলেক্ট করুন।</div>';
+      return;
+    }
+
+    const loads = (iceDB.vanLoads || []).filter(v => v.date === date && v.vanMan === vanMan);
+    if (loads.length === 0) {
+      box.innerHTML = `<div style="color:#64748b; padding:10px;">${date} তারিখে <strong>${vanMan}</strong>-এর নামে কোনো চালান লোড দেওয়া হয়নি।</div>`;
+      return;
+    }
+
+    // ডেলিভারিম্যানের সব সেল (অনুমোদনের অপেক্ষা ছাড়াই সরাসরি গণনা)
+    const daySales = iceDB.sales.filter(s => s.date === date && s.deliveryMan === vanMan);
+
+    let totalLoadPcs = 0, totalReturnPcs = 0, totalSoldRegPcs = 0, totalSoldBonusPcs = 0;
+    let totalChallanTk = 0, totalReturnTk = 0;
+
+    const prodRowsHtml = loads.map(l => {
+      let pSoldReg = 0, pSoldBonus = 0, pSoldTk = 0;
+      daySales.forEach(s => {
+        (s.items || []).filter(i => i.productId === l.productId).forEach(i => {
+          pSoldReg += (Number(i.cartons) * Number(i.ppc)) + Number(i.pieces);
+          pSoldBonus += (Number(i.bonus) || 0);
+          pSoldTk += Number(i.lineTotal) || 0;
+        });
+      });
+
+      const retPcs = Number(l.returnPieces) || 0;
+      const expectedRemain = Math.max(0, Number(l.loadPieces) - (pSoldReg + pSoldBonus));
+      const shortage = Math.max(0, expectedRemain - retPcs);
+
+      totalLoadPcs += Number(l.loadPieces) || 0;
+      totalReturnPcs += retPcs;
+      totalSoldRegPcs += pSoldReg;
+      totalSoldBonusPcs += pSoldBonus;
+      totalChallanTk += Number(l.challanValue) || 0;
+
+      const unitSell = l.loadPieces > 0 ? (l.challanValue / l.loadPieces) : 0;
+      totalReturnTk += Math.round(retPcs * unitSell);
+
+      return `
+        <tr>
+          <td><strong>${l.productName}</strong></td>
+          <td><b>${l.loadPieces} পি</b> <small style="color:#64748b;">(৳${l.challanValue || 0})</small></td>
+          <td style="color:#16a34a;"><b>${pSoldReg} পি</b> ${pSoldBonus > 0 ? `<span class="ice-badge ib-blue">+${pSoldBonus} ফ্রি</span>` : ''} <br><small>বিক্রি: ৳${pSoldTk}</small></td>
+          <td><b style="color:#0369a1;">${expectedRemain} পি</b></td>
+          <td style="color:#d97706;"><b>${retPcs} পি</b></td>
+          <td style="color:${shortage > 0 ? '#dc2626' : '#16a34a'};"><b>${shortage > 0 ? shortage + ' পি ঘাটতি' : '✓ ঠিক আছে'}</b></td>
+        </tr>
+      `;
+    }).join('');
+
+    let totalBillTk = 0, totalDiscountTk = 0, cashCollectedTk = 0, digitalCollectedTk = 0, newShopDueTk = 0;
+    daySales.forEach(s => {
+      totalBillTk += Number(s.netTotal) || 0;
+      totalDiscountTk += Number(s.discount) || 0;
+      newShopDueTk += Number(s.due) || 0;
+      if ((s.payMethod || 'Cash') === 'Cash') cashCollectedTk += Number(s.paid) || 0;
+      else digitalCollectedTk += Number(s.paid) || 0;
+    });
+
+    // আগের বাকি আদায় (যদি ডেলিভারিম্যান করে থাকে)
+    let prevDueCashCol = 0;
+    (iceDB.dueCollections || []).filter(d => d.date === date && d.collectedBy === vanMan).forEach(d => {
+      if ((d.method || 'Cash') === 'Cash') prevDueCashCol += Number(d.paid) || 0;
+    });
+
+    // ডেলিভারিম্যানের পূর্বের বকেয়া ব্যালেন্স (লেজার থেকে)
+    const dmEntries = (iceDB.deliverymanLedger || []).filter(e => e.vanMan === vanMan);
+    const prevDmDueBalance = dmEntries.reduce((sum, e) => sum + (Number(e.debit) || 0) - (Number(e.credit) || 0), 0);
+
+    const existingPenalty = (iceDB.vanPenalties || []).find(p => p.date === date && p.vanMan === vanMan);
+    const penaltyTk = existingPenalty ? Number(existingPenalty.amount) : 0;
+
+    const shortagePcs = Math.max(0, totalLoadPcs - (totalSoldRegPcs + totalSoldBonusPcs + totalReturnPcs));
+    const totalPayableCash = cashCollectedTk + prevDueCashCol + penaltyTk;
+    const isAllSettled = loads.every(l => l.finalSettled);
+
+    // সহজ ধাপে ধাপে হিসাবের কার্ড (Step-by-Step Transparent Summary)
+    let html = `
+      <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap:12px; margin-bottom:14px;">
+        <div style="background:#f0f9ff; border:1px solid #bae6fd; border-left:5px solid #0284c7; padding:12px; border-radius:8px;">
+          <div style="font-size:12px; font-weight:bold; color:#0369a1;">ধাপ ১: মালের হিসাব (পিস)</div>
+          <div style="font-size:14px; margin-top:5px; line-height:1.6;">
+            • সকালের লোড: <b>${totalLoadPcs} পিস</b> (৳${totalChallanTk})<br>
+            • মোট বিক্রি + ফ্রি: <b>${totalSoldRegPcs + totalSoldBonusPcs} পিস</b><br>
+            • ভালো ফেরত এসেছে: <b style="color:#d97706;">${totalReturnPcs} পিস</b><br>
+            • মালের ঘাটতি: <b style="color:${shortagePcs > 0 ? '#dc2626' : '#16a34a'};">${shortagePcs} পিস</b>
+          </div>
+        </div>
+
+        <div style="background:#f8fafc; border:1px solid #cbd5e1; border-left:5px solid #6d28d9; padding:12px; border-radius:8px;">
+          <div style="font-size:12px; font-weight:bold; color:#5b21b6;">ধাপ ২: আজকের বিক্রির হিসাব (৳)</div>
+          <div style="font-size:14px; margin-top:5px; line-height:1.6;">
+            • মোট বিলের পরিমাণ: <b>৳${totalBillTk}</b><br>
+            • দোকানে বাকি রইল (-): <b style="color:#dc2626;">৳${newShopDueTk}</b><br>
+            • বিকাশ/নগদ জমা (-): <b style="color:#0284c7;">৳${digitalCollectedTk}</b><br>
+            • পুরোনো বাকি আদায় (+): <b style="color:#16a34a;">৳${prevDueCashCol}</b>
+          </div>
+        </div>
+
+        <div style="background:#f0fdf4; border:2px solid #16a34a; padding:12px; border-radius:8px;">
+          <div style="font-size:12px; font-weight:bold; color:#166534;">ধাপ ৩: অফিসে নগদ জমাযোগ্য টাকা</div>
+          <div style="font-size:24px; font-weight:800; color:#15803d; margin:6px 0;">৳ ${totalPayableCash}</div>
+          <div style="font-size:12px; color:#334155;">
+            (নগদ বিক্রি ৳${cashCollectedTk} + আদায় ৳${prevDueCashCol}${penaltyTk > 0 ? ` + ঘাটতি ৳${penaltyTk}` : ''})<br>
+            📕 পূর্বের ব্যক্তিগত বকেয়া: <b style="color:#dc2626;">৳${prevDmDueBalance}</b>
+          </div>
+        </div>
+      </div>
+    `;
+
+    // ঘাটতি থাকলে জরিমানা ধরার সহজ সতর্কতা
+    if (shortagePcs > 0) {
+      const estShortageVal = Math.round(shortagePcs * (totalLoadPcs > 0 ? totalChallanTk / totalLoadPcs : 0));
+      html += `
+        <div style="background:#fef2f2; border:1px solid #fecaca; padding:10px 14px; border-radius:8px; margin-bottom:12px; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
+          <span style="color:#991b1b; font-size:13.5px;">⚠️ <strong>মালের ঘাটতি: ${shortagePcs} পিস</strong> (আনুমানিক মূল্য: ৳${estShortageVal}) ${penaltyTk > 0 ? `| <span class="ice-badge ib-red">ঘাটতি ধরা হয়েছে: ৳${penaltyTk}</span>` : ''}</span>
+          <button type="button" class="btn btn-danger btn-sm" onclick="iceApplyVanShortagePenalty('${date}', '${vanMan}', ${shortagePcs}, ${estShortageVal})">⚖️ ঘাটতির টাকা যোগ করুন</button>
+        </div>
+      `;
+    }
+
+    // প্রোডাক্ট ভিত্তিক স্বচ্ছ টেবিল
+    html += `
+      <div style="overflow-x:auto; margin-bottom:12px;">
+        <table>
+          <thead>
+            <tr>
+              <th>আইসক্রিম প্রোডাক্ট</th>
+              <th>সকালের লোড</th>
+              <th>বিক্রিত পিস ও টাকা</th>
+              <th>ফেরত আসার কথা</th>
+              <th>বাস্তবে ফেরত এসেছে</th>
+              <th>ঘাটতি অবস্থা</th>
+            </tr>
+          </thead>
+          <tbody>${prodRowsHtml}</tbody>
+        </table>
+      </div>
+    `;
+
+    // নগদ জমা গ্রহণ ও চালান ক্লোজ বক্স
+    if (!isAllSettled) {
+      html += `
+        <div style="background:#eff6ff; border:2px solid #2563eb; padding:14px; border-radius:8px;">
+          <div style="font-weight:800; color:#1e3a8a; font-size:14px; margin-bottom:10px;">💵 দিনশেষে নগদ টাকা বুঝে নিন ও চালান ক্লোজ করুন</div>
+          <div class="ice-grid-3">
+            <div>
+              <label style="font-size:12px; font-weight:bold;">অফিসে জমাযোগ্য ক্যাশ (৳)</label>
+              <input type="number" id="ice-settle-expected-cash" value="${totalPayableCash}" readonly style="background:#e2e8f0; font-weight:bold; font-size:15px;">
+            </div>
+            <div>
+              <label style="font-size:12px; font-weight:bold;">ডেলিভারিম্যান বাস্তবে নগদ দিল (৳)</label>
+              <input type="number" id="ice-settle-actual-cash" value="${totalPayableCash}" min="0" style="font-weight:bold; font-size:15px; border-color:#16a34a;" oninput="icePreviewSettleShortfall()">
+            </div>
+            <div>
+              <label style="font-size:12px; font-weight:bold;">কম জমা (ডেলিভারিম্যানের বাকি হবে ৳)</label>
+              <input type="number" id="ice-settle-shortfall-due" value="0" readonly style="background:#fee2e2; color:#991b1b; font-weight:bold; font-size:15px;">
+            </div>
+          </div>
+          <div style="margin-top:12px; display:flex; gap:10px; flex-wrap:wrap;">
+            <button type="button" class="btn btn-success" style="padding:10px 20px; font-size:14px;" onclick="iceFinalizeVanChallanDay('${date}', '${vanMan}')">🔒 নগদ জমা নিন ও চালান ক্লোজ করুন</button>
+            <button type="button" class="btn btn-sm" style="background:#0f172a; color:#fff; padding:10px 14px;" onclick="icePrintVanChallanReceipt()">🖨️ চালান হিসাব প্রিন্ট</button>
+          </div>
+        </div>
+      `;
+    } else {
+      const settledRec = loads[0];
+      html += `
+        <div style="background:#dcfce7; border:1px solid #16a34a; padding:12px 15px; border-radius:8px; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;">
+          <div style="font-size:14px; color:#166534;">
+            ✔️ <strong>এই চালানটি ক্লোজ করা হয়েছে!</strong> | জমাযোগ্য ছিল: <b>৳${settledRec.settledExpectedCash ?? totalPayableCash}</b> | বাস্তবে জমা: <b>৳${settledRec.settledActualCash ?? totalPayableCash}</b>
+            ${(settledRec.settledShortfall || 0) > 0 ? ` | <span class="ice-badge ib-red">লেজারে বাকি যোগ: ৳${settledRec.settledShortfall}</span>` : ''}
+          </div>
+          <button type="button" class="btn btn-sm" style="background:#0f172a; color:#fff;" onclick="icePrintVanChallanReceipt()">🖨️ চালান শিট প্রিন্ট</button>
+        </div>
+      `;
+    }
+
+    box.innerHTML = html;
+  };
+})();
+</script>
+<!-- ==================== আইসক্রিম আপগ্রেড (Part 5 / 8) ==================== -->
+<script>
+(function iceUpgradePart5() {
+  // সেলসম্যান বিক্রয় পারফরম্যান্স রিপোর্টে প্রতিটি ইনভয়েসের পাশে ভিউ (রসিদ), এডিট ও ডিলিট বাটন যুক্ত করা
+  window.iceRenderSalesmanLedger = function() {
+    const container = document.getElementById('ice-salesman-ledger-content');
+    const manFilter = document.getElementById('ice-sl-man-filter');
+    const fromEl = document.getElementById('ice-sl-from-date');
+    const toEl = document.getElementById('ice-sl-to-date');
+    if (!container || !manFilter || !fromEl || !toEl) return;
+
+    if (!fromEl.value) fromEl.value = iceTodayStr();
+    if (!toEl.value) toEl.value = iceTodayStr();
+
+    const selectedMan = manFilter.value;
+    const fromDate = fromEl.value;
+    const toDate = toEl.value;
+
+    const filteredSales = iceDB.sales.filter(s =>
+      (!selectedMan || s.deliveryMan === selectedMan) &&
+      s.date >= fromDate && s.date <= toDate
+    );
+    const filteredPenalties = (iceDB.vanPenalties || []).filter(p =>
+      (!selectedMan || p.vanMan === selectedMan) &&
+      p.date >= fromDate && p.date <= toDate
+    );
+
+    let totalNetSale = 0, totalPaid = 0, totalDue = 0, totalSoldPcs = 0, totalBonusPcs = 0;
+    filteredSales.forEach(s => {
+      totalNetSale += Number(s.netTotal) || 0;
+      totalPaid += Number(s.paid) || 0;
+      totalDue += Number(s.due) || 0;
+      (s.items || []).forEach(i => {
+        totalSoldPcs += (Number(i.cartons) * Number(i.ppc)) + Number(i.pieces);
+        totalBonusPcs += (Number(i.bonus) || 0);
+      });
+    });
+    const totalPenaltyTk = filteredPenalties.reduce((sum, p) => sum + (Number(p.amount) || 0), 0);
+
+    const rowsHtml = filteredSales.map(s => {
+      const itemSummary = (s.items || []).map(i =>
+        `${i.productName} (${i.cartons}কা ${i.pieces}পি +${i.bonus || 0}ফ্রি)`
+      ).join(', ');
+      const safeJson = JSON.stringify(s).replace(/'/g, "&#39;");
+
+      return `
+        <tr>
+          <td><strong>${s.date}</strong><br><small style="color:#0284c7;">#${s.id}</small></td>
+          <td><span class="ice-badge ib-purple">🚐 ${s.deliveryMan || '-'}</span></td>
+          <td><strong>${s.customerName}</strong><br><small>${s.customerRoute || ''}</small></td>
+          <td>${itemSummary}</td>
+          <td><strong>৳${s.netTotal}</strong></td>
+          <td style="color:#16a34a;">৳${s.paid}</td>
+          <td style="color:#dc2626; font-weight:bold;">৳${s.due}</td>
+          <td style="white-space:nowrap;">
+            <button type="button" class="btn btn-primary btn-sm" onclick='iceOpenReceiptModal(${safeJson})' title="রসিদ ভিউ ও প্রিন্ট">👁️ ভিউ</button>
+            <button type="button" class="btn btn-warning btn-sm" onclick="iceEditSale('${s.id}')" title="ইনভয়েস এডিট করুন">✏️ এডিট</button>
+            <button type="button" class="btn btn-danger btn-sm" onclick="iceDeleteSale('${s.id}')" title="ইনভয়েস ডিলিট করুন">🗑️ ডিলিট</button>
+          </td>
+        </tr>
+      `;
+    }).join('');
+
+    container.innerHTML = `
+      <div class="ice-grid-4" style="margin-bottom:12px;">
+        <div class="stat-box" style="border-left-color:#0284c7;">
+          <h3>নির্বাচিত সময়ে মোট সেল</h3>
+          <p style="color:#0284c7;">৳ ${totalNetSale}</p>
+          <small>মোট ভাউচার: <strong>${filteredSales.length} টি</strong></small>
+        </div>
+        <div class="stat-box" style="border-left-color:#16a34a;">
+          <h3>মোট নগদ/ডিজিটাল আদায়</h3>
+          <p style="color:#16a34a;">৳ ${totalPaid}</p>
+          <small>সেল থেকে সরাসরি প্রাপ্ত</small>
+        </div>
+        <div class="stat-box" style="border-left-color:#dc2626;">
+          <h3>মার্কেটে বাকি ও জরিমানা</h3>
+          <p style="font-size:15px; color:#dc2626;">বাকি: ৳${totalDue} | জরিমানা: ৳${totalPenaltyTk}</p>
+          <small>বকেয়া ও ঘাটতি জরিমানা</small>
+        </div>
+        <div class="stat-box" style="border-left-color:#7c3aed;">
+          <h3>মোট বিক্রিত পিস</h3>
+          <p style="font-size:15px;">সেল: ${totalSoldPcs} পি + ফ্রি: ${totalBonusPcs} পি</p>
+          <small>মোট ডেলিভারি: ${totalSoldPcs + totalBonusPcs} পিস</small>
+        </div>
+      </div>
+      <div style="overflow-x:auto;">
+        <table>
+          <thead>
+            <tr>
+              <th>তারিখ ও মেমো</th>
+              <th>সেলসম্যান</th>
+              <th>দোকানদার</th>
+              <th>বিক্রিত আইটেম</th>
+              <th>নিট সেল</th>
+              <th>জমা</th>
+              <th>বাকি</th>
+              <th>অ্যাকশন</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${rowsHtml || '<tr><td colspan="8" style="text-align:center; color:#64748b; padding:12px;">কোনো বিক্রয় রেকর্ড পাওয়া যায়নি।</td></tr>'}
+          </tbody>
+        </table>
+      </div>
+    `;
+  };
+})();
+</script>
+<!-- ==================== আইসক্রিম আপগ্রেড (Part 6 / 8) ==================== -->
+<script>
+(function iceUpgradePart6() {
+  // ১. 'প্রতি ইনভয়েস অনুযায়ী লাভের হিসাব' টেবিলের হেডারে 'অ্যাকশন' কলাম যুক্ত করা
+  function ensureInvoiceProfitActionHeader() {
+    const tbody = document.getElementById('ice-report-invoice-profit-body');
+    if (!tbody) return;
+    const headRow = tbody.closest('table')?.querySelector('thead tr');
+    if (headRow && !headRow.innerHTML.includes('অ্যাকশন')) {
+      const th = document.createElement('th');
+      th.innerText = 'অ্যাকশন';
+      headRow.appendChild(th);
+    }
+  }
+
+  // ২. রিপোর্ট রেন্ডার হওয়ার পর প্রতি ইনভয়েসের পাশে এডিট ও ডিলিট বাটন বসিয়ে দেওয়া
+  const prevRenderReports = window.iceRenderReports;
+  window.iceRenderReports = function() {
+    ensureInvoiceProfitActionHeader();
+    if (typeof prevRenderReports === 'function') prevRenderReports();
+
+    const tbody = document.getElementById('ice-report-invoice-profit-body');
+    if (!tbody) return;
+
+    const filterDate = document.getElementById('ice-rep-filter-date')?.value || '';
+    const visibleSales = iceDB.sales.filter(s => !s.pendingApproval && (!filterDate || s.date === filterDate));
+
+    Array.from(tbody.rows).forEach((row, idx) => {
+      const inv = visibleSales[idx];
+      if (!inv) return;
+
+      let actionCell = row.cells[6];
+      if (!actionCell) {
+        actionCell = row.insertCell(6);
+      }
+      actionCell.style.whiteSpace = 'nowrap';
+      actionCell.innerHTML = `
+        <button type="button" class="btn btn-warning btn-sm" onclick="iceEditSale('${inv.id}')" title="ইনভয়েস এডিট করুন">✏️ এডিট</button>
+        <button type="button" class="btn btn-danger btn-sm" onclick="iceDeleteSale('${inv.id}')" title="ইনভয়েস ডিলিট করুন">🗑️ ডিলিট</button>
+      `;
+    });
+  };
+})();
+</script>
+<!-- ==================== আইসক্রিম আপগ্রেড (Part 7 / 8) ==================== -->
+<script>
+(function iceUpgradePart7() {
+  // ১. ক্লাউড মার্জ ফাংশনে ডেলিভারিম্যানের অডিট লগ ও ডিলিট হওয়া ইনভয়েস সিঙ্ক যুক্ত করা
+  const prevMerge = window.iceMergeCloudDataSafely;
+  window.iceMergeCloudDataSafely = function(cloudDB) {
+    let changed = (typeof prevMerge === 'function') ? prevMerge(cloudDB) : false;
+    if (!cloudDB || typeof cloudDB !== 'object' || typeof window.iceDB === 'undefined') return changed;
+
+    // ডেলিভারিম্যানের সেল/এডিট/ডিলিট অডিট নোটিফিকেশন লগ একত্র করা
+    if (Array.isArray(cloudDB.staffAuditLogs)) {
+      if (!Array.isArray(iceDB.staffAuditLogs)) iceDB.staffAuditLogs = [];
+      const map = new Map();
+      iceDB.staffAuditLogs.forEach(item => map.set(String(item.id), item));
+
+      cloudDB.staffAuditLogs.forEach(cLog => {
+        const k = String(cLog.id);
+        const lLog = map.get(k);
+        if (!lLog) {
+          map.set(k, cLog);
+          changed = true;
+        } else if (lLog.seenByOwner === true && cLog.seenByOwner === false) {
+          // মালিক ইতিমধ্যে দেখে নিলে সেটি অপঠিত হবে না
+        } else if (cLog.seenByOwner === true && lLog.seenByOwner === false) {
+          lLog.seenByOwner = true;
+          changed = true;
+        }
+      });
+
+      iceDB.staffAuditLogs = Array.from(map.values()).slice(0, 100);
+    }
+
+    // ডেলিভারিম্যান যদি কোনো ইনভয়েস ডিলিট করে (যা অডিট লগে DELETE হিসেবে এসেছে), তবে মালিকের তালিকা থেকেও তা সরানো
+    const deletedIds = new Set(
+      (iceDB.staffAuditLogs || [])
+        .filter(l => l.actionType === 'DELETE')
+        .map(l => {
+          const m = String(l.title || '').match(/#([A-Za-z0-9-]+)/);
+          return m ? m[1] : '';
+        })
+        .filter(Boolean)
+    );
+
+    if (deletedIds.size > 0) {
+      const beforeLen = iceDB.sales.length;
+      iceDB.sales = iceDB.sales.filter(s => !deletedIds.has(String(s.id)));
+      if (iceDB.sales.length !== beforeLen) changed = true;
+    }
+
+    return changed;
+  };
+
+  // ২. মূল মেনুবারের '🍦 আইসক্রিম ডিস্ট্রিবিউশন' বাটনে অপঠিত অডিট নোটিফিকেশন সংখ্যাও দেখানো
+  const prevRefresh = window.iceRefreshAllUI;
+  window.iceRefreshAllUI = function() {
+    if (typeof prevRefresh === 'function') prevRefresh();
+    const badge = document.getElementById('ice-live-alert-badge');
+    if (!badge || typeof window.iceDB === 'undefined') return;
+
+    const pendingShops = (iceDB.pendingCustomers || []).length;
+    const unreadAudits = (iceDB.staffAuditLogs || []).filter(l => !l.seenByOwner).length;
+    const totalAlerts = pendingShops + unreadAudits;
+
+    if (totalAlerts > 0 && iceUserRole === 'owner') {
+      badge.style.display = 'inline-block';
+      badge.innerText = '🔔 ' + totalAlerts;
+      badge.title = `নতুন দোকান: ${pendingShops}টি, ডেলিভারিম্যান নোটিফিকেশন: ${unreadAudits}টি`;
+    } else if (totalAlerts === 0) {
+      badge.style.display = 'none';
+    }
+  };
+})();
+</script>
+<!-- ==================== আইসক্রিম আপগ্রেড (Part 8 / 8) ==================== -->
+<script>
+(function iceUpgradePart8Final() {
+  // ১. ডেলিভারিম্যান যখন বিল এডিট করবে, তখন তার ভ্যান চালান স্টক হিসাব যেন সঠিক থাকে (এডিট করা ইনভয়েসের পিস বাদ দিয়ে হিসাব)
+  const baseGetVanStockMap = window.iceGetDeliverymanRemainingStockMap;
+  window.iceGetDeliverymanRemainingStockMap = function(dateStr, vanMan) {
+    const loads = (iceDB.vanLoads || []).filter(v => v.date === dateStr && v.vanMan === vanMan);
+    const map = {};
+    loads.forEach(l => {
+      if (!map[l.productId]) map[l.productId] = { loaded: 0, returned: 0, sold: 0, inCart: 0, available: 0 };
+      map[l.productId].loaded += (Number(l.loadPieces) || 0);
+      map[l.productId].returned += (Number(l.returnPieces) || 0);
+    });
+
+    (iceDB.sales || []).filter(s => s.date === dateStr && s.deliveryMan === vanMan).forEach(s => {
+      // বর্তমানে এডিট মোডে থাকা ইনভয়েসটির পুরোনো পিস সাময়িকভাবে বাদ দিয়ে হিসাব করা
+      if (iceEditingSaleId && String(s.id) === String(iceEditingSaleId)) return;
+      (s.items || []).forEach(it => {
+        if (map[it.productId]) map[it.productId].sold += (Number(it.totalPieces) || 0);
+      });
+    });
+
+    (iceCart || []).forEach(cItem => {
+      if (map[cItem.productId]) map[cItem.productId].inCart += (Number(cItem.totalPieces) || 0);
+    });
+
+    Object.keys(map).forEach(pid => {
+      const m = map[pid];
+      m.available = Math.max(0, m.loaded - m.returned - m.sold - m.inCart);
+    });
+    return map;
+  };
+
+  // ২. চালান লিস্টের ডিলিট সমস্যা স্থায়ীভাবে দূর করার জন্য ইভেন্ট ডেলিগেশন
+  document.addEventListener('click', function(e) {
+    const delBtn = e.target.closest('#ice-ev-challan-tbody button.btn-danger');
+    if (delBtn) {
+      const oc = delBtn.getAttribute('onclick') || '';
+      const match = oc.match(/['"]([^'"]+)['"]/);
+      if (match && match[1]) {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        window.iceForceDeleteEvChallan(match[1]);
+      }
+    }
+  }, true);
+
+  // ৩. পেজ লোড হওয়ার পর সবগুলো নতুন আপগ্রেড UI সাথে সাথে সক্রিয় করা
+  setTimeout(function() {
+    if (typeof window.iceRefreshAllUI === 'function') {
+      window.iceRefreshAllUI();
+    }
+    if (typeof window.iceRenderOwnerAuditPanel === 'function') {
+      window.iceRenderOwnerAuditPanel();
+    }
+    if (typeof window.iceRenderSalesmanLedger === 'function') {
+      window.iceRenderSalesmanLedger();
+    }
+    if (typeof window.iceRenderVanFinalSettlement === 'function') {
+      window.iceRenderVanFinalSettlement();
+    }
+  }, 1600);
+})();
+</script>
 
 </body>
 </html>
