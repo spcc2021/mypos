@@ -23730,6 +23730,118 @@ setTimeout(function initIceCreamModuleFinal() {
   };
 })();
 </script>
+<!-- ==================== চালান স্থায়ী ডিলিট ও খালি করার সমাধান ==================== -->
+<script>
+(function fixChallanPermanentDeleteAndClear() {
+  if (!Array.isArray(iceDB.deletedVanLoadIds)) iceDB.deletedVanLoadIds = [];
+
+  // ১. একটি বা একাধিক চালান স্থায়ীভাবে মুছে ফেলা ও ক্লাউডে ব্লক লিস্ট সেভ করা
+  function permanentlyRemoveVanLoads(idsToRemove) {
+    if (!Array.isArray(idsToRemove) || idsToRemove.length === 0) return;
+    const cleanIds = idsToRemove.map(String);
+    const idSet = new Set(cleanIds);
+
+    iceDB.deletedVanLoadIds = [...new Set([...(iceDB.deletedVanLoadIds || []), ...cleanIds])];
+    iceDB.vanLoads = (iceDB.vanLoads || []).filter(v => !idSet.has(String(v.id)));
+    iceSaveDB();
+  }
+
+  // একক চালান ডিলিট ফাংশন আপডেট
+  window.iceForceDeleteEvChallan = function(id) {
+    if (!confirm('আপনি কি নিশ্চিত এই চালান এন্ট্রিটি স্থায়ীভাবে ডিলিট করতে চান?')) return;
+    permanentlyRemoveVanLoads([id]);
+  };
+
+  // ২. 'সকল চালান খালি করুন' বাটন আপডেট (স্থায়ীভাবে খালি হবে, আর ফিরবে না)
+  function bindPermanentClearAllButton() {
+    const clearBtn = document.getElementById('btn-ice-clear-all-challans');
+    if (!clearBtn) return;
+
+    const freshBtn = clearBtn.cloneNode(true);
+    clearBtn.parentNode.replaceChild(freshBtn, clearBtn);
+
+    freshBtn.onclick = function() {
+      const filterDate = document.getElementById('ice-ev-date')?.value || '';
+      const targetLoads = (iceDB.vanLoads || []).filter(v => !filterDate || v.date === filterDate);
+
+      if (targetLoads.length === 0) {
+        alert('ℹ️ খালি করার মতো কোনো চালান নেই!');
+        return;
+      }
+
+      const msg = filterDate
+        ? `⚠️ সতর্কতা: আপনি কি ${filterDate} তারিখের সকল (${targetLoads.length} টি) চালান স্থায়ীভাবে খালি করতে চান?`
+        : `⚠️ সতর্কতা: আপনি কি সকল (${targetLoads.length} টি) চালান স্থায়ীভাবে খালি করতে চান?`;
+      if (!confirm(msg)) return;
+
+      const ids = targetLoads.map(v => v.id);
+      permanentlyRemoveVanLoads(ids);
+      alert('✅ সকল চালান স্থায়ীভাবে খালি করা হয়েছে!');
+    };
+  }
+
+  // ৩. চালান লিস্টের প্রতিটি সারিতে (ক্লোজড বা চলমান সবগুলোতে) '🗑️ ডিলিট' বাটন নিশ্চিত করা
+  const origRenderEvChallan = window.iceRenderEvChallanTable;
+  window.iceRenderEvChallanTable = function() {
+    if (typeof origRenderEvChallan === 'function') origRenderEvChallan();
+    bindPermanentClearAllButton();
+
+    const tbody = document.getElementById('ice-ev-challan-tbody');
+    if (!tbody) return;
+
+    const filterDate = document.getElementById('ice-ev-date')?.value || '';
+    const list = (iceDB.vanLoads || []).filter(v => !filterDate || v.date === filterDate);
+    if (list.length === 0) return;
+
+    // উপরের রিসিভ কনফার্মেশন ব্যানার সারি বাদ দিয়ে মূল চালান সারিগুলো ধরা
+    const itemRows = Array.from(tbody.rows).filter(r => r.cells.length >= 5);
+    itemRows.forEach((row, idx) => {
+      const item = list[idx];
+      if (!item) return;
+
+      const actionCell = row.cells[4];
+      if (!actionCell) return;
+
+      // লকড বা আনলকড সব সারিতেই ডিলিট বাটন বসিয়ে দেওয়া
+      if (!item.finalSettled) {
+        actionCell.innerHTML = `
+          <button type="button" class="btn btn-warning btn-sm" onclick="iceOpenUnsoldReturnPrompt('${item.id}')">↩️ ফেরত এডিট</button>
+          <button type="button" class="btn btn-danger btn-sm" onclick="iceForceDeleteEvChallan('${item.id}')">🗑️ ডিলিট</button>
+        `;
+      } else {
+        actionCell.innerHTML = `
+          <span style="color:#16a34a; font-weight:bold; font-size:11px;">✔️ লকড</span>
+          <button type="button" class="btn btn-danger btn-sm" style="margin-left:4px;" onclick="iceForceDeleteEvChallan('${item.id}')">🗑️ ডিলিট</button>
+        `;
+      }
+    });
+  };
+
+  // ৪. ক্লাউড সিঙ্কে ডিলিট করা চালান যেন আর কখনো ফিরে না আসে তা নিশ্চিত করা
+  const prevMergeForChallan = window.iceMergeCloudDataSafely;
+  window.iceMergeCloudDataSafely = function(cloudDB) {
+    const changed = (typeof prevMergeForChallan === 'function') ? prevMergeForChallan(cloudDB) : false;
+    if (!cloudDB || typeof window.iceDB === 'undefined') return changed;
+
+    if (Array.isArray(cloudDB.deletedVanLoadIds)) {
+      iceDB.deletedVanLoadIds = [...new Set([...(iceDB.deletedVanLoadIds || []), ...cloudDB.deletedVanLoadIds])];
+    }
+
+    if (Array.isArray(iceDB.deletedVanLoadIds) && iceDB.deletedVanLoadIds.length > 0) {
+      const delSet = new Set(iceDB.deletedVanLoadIds.map(String));
+      const before = (iceDB.vanLoads || []).length;
+      iceDB.vanLoads = (iceDB.vanLoads || []).filter(v => !delSet.has(String(v.id)));
+      if (iceDB.vanLoads.length !== before) return true;
+    }
+    return changed;
+  };
+
+  setTimeout(function() {
+    bindPermanentClearAllButton();
+    if (typeof window.iceRenderEvChallanTable === 'function') window.iceRenderEvChallanTable();
+  }, 1800);
+})();
+</script>
 
 </body>
 </html>
