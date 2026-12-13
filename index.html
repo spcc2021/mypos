@@ -22601,6 +22601,175 @@ setTimeout(function initIceCreamModuleFinal() {
   }
 })();
 </script>
+<!-- ==================== আইসক্রিম লাইভ অটো-সিঙ্ক (Part A / 2) ==================== -->
+<script>
+(function initIceSmartCloudMerge() {
+  const DB_SUB = "mysupershoppos-default-rtdb";
+  const DB_DOM = "firebaseio.com";
+  const ICE_CLOUD_URL = "https://" + DB_SUB + "." + DB_DOM + "/icecream_backup_live.json";
+
+  // দুটি ডিভাইসের ডাটা নিরাপদে একত্র (Merge) করার ফাংশন যাতে কারও ডাটা না হারায়
+  window.iceMergeCloudDataSafely = function(cloudDB) {
+    if (!cloudDB || typeof cloudDB !== 'object') return false;
+    let hasChanges = false;
+
+    const mergeByKey = (localArr, cloudArr, keyField) => {
+      if (!Array.isArray(cloudArr)) return localArr || [];
+      const map = new Map();
+      (localArr || []).forEach(item => map.set(String(item[keyField]), item));
+      cloudArr.forEach(cItem => {
+        const k = String(cItem[keyField]);
+        const lItem = map.get(k);
+        if (!lItem) {
+          map.set(k, cItem);
+          hasChanges = true;
+        } else if (JSON.stringify(lItem) !== JSON.stringify(cItem)) {
+          // অনুমোদিত বা ফাইনাল স্ট্যাটাস অগ্রাধিকার পাবে
+          if (lItem.pendingApproval === false && cItem.pendingApproval === true) return;
+          if (lItem.finalSettled === true && !cItem.finalSettled) return;
+          map.set(k, Object.assign({}, lItem, cItem));
+          hasChanges = true;
+        }
+      });
+      return Array.from(map.values());
+    };
+
+    if (typeof window.iceDB === 'undefined') return false;
+
+    iceDB.sales = mergeByKey(iceDB.sales, cloudDB.sales, 'id');
+    iceDB.pendingCustomers = mergeByKey(iceDB.pendingCustomers, cloudDB.pendingCustomers, 'reqId');
+    iceDB.dueCollections = mergeByKey(iceDB.dueCollections, cloudDB.dueCollections, 'id');
+    iceDB.vanLoads = mergeByKey(iceDB.vanLoads, cloudDB.vanLoads, 'id');
+    iceDB.deliverymanLedger = mergeByKey(iceDB.deliverymanLedger, cloudDB.deliverymanLedger, 'id');
+    iceDB.damages = mergeByKey(iceDB.damages, cloudDB.damages, 'id');
+    iceDB.expenses = mergeByKey(iceDB.expenses, cloudDB.expenses, 'id');
+    iceDB.purchases = mergeByKey(iceDB.purchases, cloudDB.purchases, 'id');
+
+    // ডেলিভারিম্যান মোডে মালিকের নতুন প্রোডাক্ট, অফার ও দোকানদার তালিকা আপডেট করা
+    if (typeof iceUserRole !== 'undefined' && iceUserRole === 'staff') {
+      if (Array.isArray(cloudDB.products) && JSON.stringify(iceDB.products) !== JSON.stringify(cloudDB.products)) {
+        iceDB.products = cloudDB.products;
+        hasChanges = true;
+      }
+      if (Array.isArray(cloudDB.customers) && JSON.stringify(iceDB.customers) !== JSON.stringify(cloudDB.customers)) {
+        iceDB.customers = cloudDB.customers;
+        hasChanges = true;
+      }
+      if (Array.isArray(cloudDB.offers) && JSON.stringify(iceDB.offers) !== JSON.stringify(cloudDB.offers)) {
+        iceDB.offers = cloudDB.offers;
+        hasChanges = true;
+      }
+    }
+
+    return hasChanges;
+  };
+
+  window.iceLiveCloudUrl = ICE_CLOUD_URL;
+})();
+</script>
+<!-- ==================== আইসক্রিম লাইভ অটো-সিঙ্ক (Part B / 2) ==================== -->
+<script>
+(function initIceRealTimePollingAndBadge() {
+  let isSyncingNow = false;
+  let pushDebounce = null;
+
+  // ১. মূল মেনুবারের '🍦 আইসক্রিম ডিস্ট্রিবিউশন' বাটনে লাইভ নোটিফিকেশন ব্যাজ যুক্ত করা
+  function updateIceMainTabAlertBadge() {
+    const mainBtn = document.getElementById('nav-btn-icecream-main');
+    if (!mainBtn || typeof window.iceDB === 'undefined') return;
+
+    const pendingShops = (iceDB.pendingCustomers || []).length;
+    const pendingVouchers = (iceDB.sales || []).filter(s => s.pendingApproval === true).length;
+    const totalAlerts = pendingShops + pendingVouchers;
+
+    let badge = document.getElementById('ice-live-alert-badge');
+    if (!badge) {
+      badge = document.createElement('span');
+      badge.id = 'ice-live-alert-badge';
+      badge.style.cssText = 'display:none; background:#dc2626; color:#fff; font-size:11px; font-weight:800; padding:1px 6px; border-radius:10px; margin-left:5px; border:1px solid #fff;';
+      mainBtn.appendChild(badge);
+    }
+
+    if (totalAlerts > 0) {
+      badge.style.display = 'inline-block';
+      badge.innerText = '🔔 ' + totalAlerts;
+      badge.title = 'নতুন দোকান: ' + pendingShops + 'টি, অপেক্ষমাণ বিল: ' + pendingVouchers + 'টি';
+    } else {
+      badge.style.display = 'none';
+    }
+  }
+
+  // ২. নিরাপদ ক্লাউড আপলোড (আগে ক্লাউডের নতুন ডাটা মার্জ করে তারপর আপলোড করবে)
+  window.iceSafePushToCloud = function() {
+    if (!navigator.onLine || !window.iceLiveCloudUrl || typeof window.iceDB === 'undefined') return;
+    clearTimeout(pushDebounce);
+    pushDebounce = setTimeout(async () => {
+      if (isSyncingNow) return;
+      isSyncingNow = true;
+      try {
+        const res = await fetch(window.iceLiveCloudUrl);
+        const cloudObj = await res.json();
+        if (cloudObj && cloudObj.data) {
+          const parsedCloud = JSON.parse(cloudObj.data);
+          window.iceMergeCloudDataSafely(parsedCloud);
+        }
+        const payload = { data: JSON.stringify(iceDB), _updatedAt: Date.now() };
+        await fetch(window.iceLiveCloudUrl, {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload)
+        });
+        localStorage.setItem(ICE_DB_KEY, JSON.stringify(iceDB));
+        localStorage.setItem('ice_cloud_last_sync', String(payload._updatedAt));
+        updateIceMainTabAlertBadge();
+      } catch (e) {}
+      isSyncingNow = false;
+    }, 500);
+  };
+
+  // ৩. রিলোড ছাড়াই প্রতি ৪ সেকেন্ডে ক্লাউড থেকে নতুন ডাটা চেক ও স্ক্রিন আপডেট
+  async function pollIceCloudLive() {
+    if (!navigator.onLine || isSyncingNow || !window.iceLiveCloudUrl || typeof window.iceDB === 'undefined') return;
+    // ইউজার কোনো ইনপুট বক্সে টাইপ করার সময় ডিস্টার্ব না করার জন্য চেক
+    const activeTag = document.activeElement ? document.activeElement.tagName : '';
+    const isTypingInIce = document.activeElement && document.activeElement.closest('#icecream-tab') && ['INPUT', 'SELECT', 'TEXTAREA'].includes(activeTag);
+    if (isTypingInIce) return;
+
+    isSyncingNow = true;
+    try {
+      const res = await fetch(window.iceLiveCloudUrl);
+      const cloudObj = await res.json();
+      if (cloudObj && cloudObj.data) {
+        const parsedCloud = JSON.parse(cloudObj.data);
+        const changed = window.iceMergeCloudDataSafely(parsedCloud);
+        if (changed) {
+          localStorage.setItem(ICE_DB_KEY, JSON.stringify(iceDB));
+          if (typeof window.iceRefreshAllUI === 'function') window.iceRefreshAllUI();
+          if (typeof playPosTone === 'function') playPosTone('beep');
+        }
+        updateIceMainTabAlertBadge();
+      }
+    } catch (e) {}
+    isSyncingNow = false;
+  }
+
+  // মূল iceSaveDB ফাংশনকে নিরাপদ সিঙ্কের সাথে যুক্ত করা
+  setTimeout(() => {
+    if (typeof iceSaveDB === 'function') {
+      const prevSave = iceSaveDB;
+      window.iceSaveDB = function() {
+        prevSave();
+        updateIceMainTabAlertBadge();
+        window.iceSafePushToCloud();
+      };
+    }
+    updateIceMainTabAlertBadge();
+  }, 1500);
+
+  // প্রতি ৪ সেকেন্ড পরপর লাইভ চেক চালু
+  setInterval(pollIceCloudLive, 4000);
+})();
+</script>
 
 </body>
 </html>
