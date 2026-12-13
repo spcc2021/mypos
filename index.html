@@ -19271,6 +19271,262 @@ nav button:not([data-keep="1"]),
     }
 })();
 </script>
+<script>
+// === বেকিং ও কেক অর্ডার: ডেলিভারি ডেট অনুযায়ী সর্টিং, বড় লেখা ও আজকের ডেলিভারি নোটিফিকেশন ===
+(function enhanceBakingDeliveryPriorityAndAlerts() {
+    // ১. আজকের ডেলিভারি অ্যালার্ট ব্যানার ও বড় ফন্টের জন্য কাস্টম CSS
+    const style = document.createElement('style');
+    style.innerHTML = `
+        @keyframes pulseCakeAlert {
+            0%, 100% { transform: scale(1); box-shadow: 0 4px 15px rgba(219, 39, 119, 0.25); }
+            50% { transform: scale(1.01); box-shadow: 0 6px 22px rgba(219, 39, 119, 0.45); }
+        }
+        .bk-today-floating-banner {
+            background: linear-gradient(135deg, #be185d, #db2777);
+            color: #ffffff;
+            padding: 16px 18px;
+            border-radius: 12px;
+            margin-bottom: 16px;
+            border: 2px solid #fbcfe8;
+            animation: pulseCakeAlert 2.2s infinite;
+        }
+        .bk-today-item-card {
+            background: #ffffff;
+            color: #1e293b;
+            padding: 10px 14px;
+            border-radius: 8px;
+            margin-top: 8px;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            flex-wrap: wrap;
+            gap: 8px;
+            border-left: 6px solid #facc15;
+            font-size: 15px;
+        }
+        tr.bk-row-pending td {
+            font-size: 15px !important;
+            padding: 12px 8px !important;
+            background-color: #fffbeb !important;
+            border-bottom: 2px solid #fde68a !important;
+        }
+        tr.bk-row-today td {
+            font-size: 16px !important;
+            padding: 14px 8px !important;
+            background-color: #fdf2f8 !important;
+            border-top: 2px solid #db2777 !important;
+            border-bottom: 2px solid #db2777 !important;
+        }
+        tr.bk-row-delivered td {
+            font-size: 12px !important;
+            opacity: 0.72;
+            background-color: #f8fafc !important;
+        }
+    `;
+    document.head.appendChild(style);
+
+    // ২. বেকিং ট্যাবের একদম উপরে "আজকের ডেলিভারি অ্যালার্ট" কন্টেইনার তৈরি
+    const bakingTab = document.getElementById('baking-tab');
+    if (bakingTab && !document.getElementById('bk-today-delivery-banner')) {
+        const banner = document.createElement('div');
+        banner.id = 'bk-today-delivery-banner';
+        banner.className = 'bk-today-floating-banner';
+        banner.style.display = 'none';
+        bakingTab.insertBefore(banner, bakingTab.firstChild);
+    }
+
+    // ৩. মেনুবারের "🎂 বেকিং ও কেক" বাটনে আজকের ডেলিভারি নোটিফিকেশন ব্যাজ যুক্ত করা
+    const bakeNavBtn = Array.from(document.querySelectorAll('.nav-btn')).find(b => b.innerText.includes('বেকিং ও কেক'));
+    if (bakeNavBtn && !document.getElementById('bk-today-nav-badge')) {
+        const badge = document.createElement('span');
+        badge.id = 'bk-today-nav-badge';
+        badge.style.cssText = 'display:none; background:#dc2626; color:#fff; font-size:11px; font-weight:800; padding:2px 7px; border-radius:12px; margin-left:6px; border:1px solid #fff;';
+        bakeNavBtn.appendChild(badge);
+    }
+
+    // ডেলিভারি তারিখ ও সময় পার্স করার ফাংশন
+    function getDeliveryTimestamp(rec) {
+        if (!rec.delivTime || rec.delivTime === '-') return 9999999999999;
+        const normalized = String(rec.delivTime).trim().replace(' ', 'T');
+        const ts = Date.parse(normalized);
+        return isNaN(ts) ? 9999999999999 : ts;
+    }
+
+    function getDeliveryDateOnly(rec) {
+        if (!rec.delivTime || rec.delivTime === '-') return '';
+        return String(rec.delivTime).trim().slice(0, 10); // YYYY-MM-DD
+    }
+
+    // ৪. বেকিং ড্যাশবোর্ড রেন্ডার ফাংশন আপগ্রেড (সর্টিং + বড় লেখা + আজকের অ্যালার্ট)
+    const baseRenderBaking = window.renderBakingDashboard;
+    window.renderBakingDashboard = function() {
+        if (typeof baseRenderBaking === 'function') baseRenderBaking();
+
+        const todayIso = new Date().toISOString().split('T')[0];
+        const allRecords = Array.isArray(window.bakingRecords) ? window.bakingRecords : [];
+
+        // আজকের পেন্ডিং বা রেডি অর্ডারগুলো খুঁজে বের করা
+        const todayDeliveries = allRecords.filter(r =>
+            (r.status === 'pending' || r.status === 'ready') && getDeliveryDateOnly(r) === todayIso
+        ).sort((a, b) => getDeliveryTimestamp(a) - getDeliveryTimestamp(b));
+
+        // মেনুবার নোটিফিকেশন ব্যাজ আপডেট
+        const navBadge = document.getElementById('bk-today-nav-badge');
+        if (navBadge) {
+            if (todayDeliveries.length > 0) {
+                navBadge.style.display = 'inline-block';
+                navBadge.innerText = `🔔 আজ ডেলিভারি: ${todayDeliveries.length}`;
+            } else {
+                navBadge.style.display = 'none';
+            }
+        }
+
+        // বেকিং ট্যাবের উপরে বড় ভাসমান নোটিফিকেশন বক্স আপডেট
+        const banner = document.getElementById('bk-today-delivery-banner');
+        if (banner) {
+            if (todayDeliveries.length > 0) {
+                banner.style.display = 'block';
+                const cardsHtml = todayDeliveries.map(r => {
+                    const realIdx = allRecords.indexOf(r);
+                    const timePart = (r.delivTime && r.delivTime.includes(' ')) ? r.delivTime.split(' ')[1] : r.delivTime;
+                    return `
+                        <div class="bk-today-item-card">
+                            <div>
+                                <span style="background:#db2777; color:#fff; padding:2px 8px; border-radius:5px; font-size:12px; font-weight:bold;">⏰ সময়: ${timePart}</span>
+                                <strong style="font-size:17px; color:#0f172a; margin-left:6px;">${r.flavor} (${r.weight})</strong>
+                                ${r.cakeText ? `<span style="color:#be185d; font-weight:bold;"> — ✍️ "${r.cakeText}"</span>` : ''}
+                                <div style="font-size:13px; color:#475569; margin-top:3px;">
+                                    👤 ক্রেতা: <b>${r.custName}</b> (${r.custPhone || 'নম্বর নেই'}) | রিসিট: <b>${r.invNo}</b> | বাকি: <b style="color:#dc2626;">${Number(r.due || 0).toFixed(0)} ৳</b>
+                                </div>
+                            </div>
+                            <div style="display:flex; gap:6px;">
+                                <button type="button" class="btn btn-sm" style="background:#db2777; color:#fff; font-size:13px;" onclick="markCakeReadyAndNotify(${realIdx})">🎂 রেডি!</button>
+                                <button type="button" class="btn btn-success btn-sm" style="font-size:13px;" onclick="deliverBakingOrder(${realIdx})">✅ ডেলিভারি</button>
+                            </div>
+                        </div>
+                    `;
+                }).join('');
+
+                banner.innerHTML = `
+                    <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
+                        <div style="font-size:19px; font-weight:800;">🚨 আজকের কেক ডেলিভারি অ্যালার্ট! (মোট ${todayDeliveries.length} টি অর্ডার আজ ডেলিভারি দিতে হবে)</div>
+                        <span style="background:#facc15; color:#713f12; padding:3px 10px; border-radius:20px; font-size:12px; font-weight:800;">📅 তারিখ: ${todayIso}</span>
+                    </div>
+                    ${cardsHtml}
+                `;
+            } else {
+                banner.style.display = 'none';
+            }
+        }
+
+        // ৫. মূল টেবিলের সারিগুলো সাজানো:
+        // পেন্ডিংগুলো উপরে (ডেলিভারি তারিখ অনুযায়ী ছোট থেকে বড়) -> ডেলিভারি সম্পন্নগুলো নিচে
+        const tbody = document.getElementById('bk-records-tbody');
+        if (!tbody) return;
+
+        const currentFilter = document.getElementById('bk-filter-status')?.value || 'all';
+        const fromDate = document.getElementById('bk-from-date')?.value || '';
+        const toDate = document.getElementById('bk-to-date')?.value || '';
+
+        const filteredList = allRecords.filter(r => {
+            if (currentFilter === 'pending' && r.status !== 'pending' && r.status !== 'ready') return false;
+            if (currentFilter === 'delivered' && r.status !== 'delivered') return false;
+            if (currentFilter === 'due' && (Number(r.due) || 0) <= 0) return false;
+            const rIso = r.isoDate || '';
+            if (fromDate && rIso && rIso < fromDate) return false;
+            if (toDate && rIso && rIso > toDate) return false;
+            return true;
+        });
+
+        // সর্টিং লজিক: পেন্ডিং/রেডি আগে (ডেলিভারি ডেট ও সময় অনুযায়ী), ডেলিভারি সম্পন্ন পরে
+        filteredList.sort((a, b) => {
+            const aPending = (a.status === 'pending' || a.status === 'ready');
+            const bPending = (b.status === 'pending' || b.status === 'ready');
+
+            if (aPending && !bPending) return -1; // a উপরে থাকবে
+            if (!aPending && bPending) return 1;  // b উপরে থাকবে
+
+            if (aPending && bPending) {
+                // দুটিই পেন্ডিং হলে যার ডেলিভারি ডেট আগে সে উপরে থাকবে
+                return getDeliveryTimestamp(a) - getDeliveryTimestamp(b);
+            }
+            // দুটিই ডেলিভারি সম্পন্ন হলে নতুনগুলো উপরে থাকবে
+            return (b.id || 0) - (a.id || 0);
+        });
+
+        if (filteredList.length === 0) {
+            tbody.innerHTML = '<tr><td colspan="6" style="text-align:center; color:#64748b; padding:15px;">কোনো বেকিং রেকর্ড পাওয়া যায়নি।</td></tr>';
+            return;
+        }
+
+        tbody.innerHTML = filteredList.map(r => {
+            const realIdx = allRecords.indexOf(r);
+            const isPending = (r.status === 'pending' || r.status === 'ready');
+            const isToday = isPending && (getDeliveryDateOnly(r) === todayIso);
+
+            let rowClass = 'bk-row-delivered';
+            if (isToday) rowClass = 'bk-row-today';
+            else if (isPending) rowClass = 'bk-row-pending';
+
+            let statusBadge = `<span style="background:#dcfce7; color:#15803d; padding:3px 7px; border-radius:4px; font-weight:bold; font-size:11px;">✅ ডেলিভারি সম্পন্ন</span>`;
+            if (r.status === 'pending') {
+                statusBadge = isToday
+                    ? `<span style="background:#db2777; color:#fff; padding:4px 8px; border-radius:5px; font-weight:800; font-size:13px;">🚨 আজ ডেলিভারি!</span>`
+                    : `<span style="background:#fef3c7; color:#b45309; padding:4px 8px; border-radius:5px; font-weight:800; font-size:13px;">⏳ পেন্ডিং অর্ডার</span>`;
+            } else if (r.status === 'ready') {
+                statusBadge = `<span style="background:#fce7f3; color:#be185d; padding:4px 8px; border-radius:5px; font-weight:800; font-size:13px;">🎂 কেক রেডি!</span>`;
+            }
+
+            const readyBtn = isPending
+                ? `<button type="button" class="btn btn-sm" style="background:#db2777; color:#fff;" onclick="markCakeReadyAndNotify(${realIdx})" title="কেক তৈরি হয়েছে—SMS ও WhatsApp পাঠান">🎂 রেডি!</button> `
+                : '';
+            const deliverBtn = isPending
+                ? `<button type="button" class="btn btn-success btn-sm" onclick="deliverBakingOrder(${realIdx})" title="ডেলিভারি সম্পন্ন ও বাকি আদায়">✅ ডেলিভারি</button> `
+                : '';
+            const waBtn = r.custPhone
+                ? ` <button type="button" class="btn btn-success btn-sm" onclick="sendBakingMemoToWhatsApp(${realIdx})" title="WhatsApp-এ মেমো পাঠান">💬 WA</button>`
+                : '';
+            const imoBtn = r.custPhone
+                ? ` <button type="button" class="btn btn-sm" style="background:#0284c7; color:#fff;" onclick="shareMessageViaImo('${r.custPhone}', '*${shopSettings.name}*\\n🎂 কেক: ${r.flavor} (${r.weight})\\nডেলিভারি: ${r.delivTime}\\nমোট: ${r.price}৳, বাকি: ${r.due}৳', '${r.custName}')" title="imo-তে পাঠান">📱 imo</button>`
+                : '';
+
+            return `
+                <tr class="${rowClass}">
+                    <td>
+                        <b style="${isPending ? 'font-size:16px; color:#1e3a8a;' : ''}">${r.invNo}</b><br>
+                        <small style="color:#64748b;">অর্ডার: ${r.date}</small>
+                    </td>
+                    <td>
+                        <div style="${isPending ? 'font-size:17px; font-weight:800; color:#0f172a;' : 'font-weight:bold;'}">
+                            🎂 ${r.flavor} (${r.weight})
+                        </div>
+                        ${r.cakeText ? `<div style="color:#db2777; font-weight:bold; ${isPending ? 'font-size:14px;' : ''}">✍️ "${r.cakeText}"</div>` : ''}
+                        ${r.type === 'order' ? `<div style="color:${isToday ? '#be185d' : '#1e40af'}; font-weight:800; ${isPending ? 'font-size:15px; margin-top:2px;' : ''}">🕒 ডেলিভারি: ${r.delivTime}</div>` : ''}
+                    </td>
+                    <td>
+                        <b style="${isPending ? 'font-size:16px;' : ''}">${r.custName}</b><br>
+                        <span style="${isPending ? 'font-size:14px; font-weight:600;' : 'font-size:12px;'}">${r.custPhone || ''}</span>
+                    </td>
+                    <td style="${isPending ? 'font-size:14px;' : 'font-size:12px;'}">
+                        মোট: <b>${Number(r.price).toFixed(0)} ৳</b><br>
+                        জমা: <span style="color:#15803d; font-weight:bold;">${Number(r.paid).toFixed(0)} ৳</span><br>
+                        বাকি: <span style="color:${r.due > 0 ? '#b91c1c' : '#64748b'}; font-weight:800;">${Number(r.due).toFixed(0)} ৳</span>
+                    </td>
+                    <td>${statusBadge}</td>
+                    <td style="white-space:nowrap;">
+                        ${readyBtn}${deliverBtn}
+                        <button type="button" class="btn btn-primary btn-sm" onclick="printBakingReceipt(window.bakingRecords[${realIdx}])" title="রিসিট প্রিন্ট">🖨️</button>
+                        <button type="button" class="btn btn-danger btn-sm" onclick="deleteBakingRecord(${realIdx})" title="মুছুন">🗑️</button>${waBtn}${imoBtn}
+                    </td>
+                </tr>
+            `;
+        }).join('');
+    };
+
+    // পেজ লোড হওয়ার সাথে সাথে আপডেট চালু করা
+    setTimeout(window.renderBakingDashboard, 600);
+})();
+</script>
 
 </body>
 </html>
