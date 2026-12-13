@@ -22589,6 +22589,18 @@ setTimeout(function initIceCreamModuleFinal() {
   }
 })();
 </script>
+<!-- ==================== সহজ ফিক্স: ডেলিভারিম্যান মোডে মূল লগইন বন্ধ ==================== -->
+<script>
+(function() {
+  const p = new URLSearchParams(window.location.search);
+  if (p.has('ice') || p.get('mode') === 'icecream' || sessionStorage.getItem('ice_session_role') === 'staff') {
+    const gate = document.getElementById('pos-login-gate');
+    if (gate) gate.remove();
+    const nav = document.querySelector('.navbar');
+    if (nav) nav.remove();
+  }
+})();
+</script>
 
 </body>
 </html>
