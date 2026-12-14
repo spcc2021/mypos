@@ -24081,6 +24081,353 @@ setTimeout(function initIceCreamModuleFinal() {
   }, 1900);
 })();
 </script>
+<!-- ==================== আইসক্রিম আপডেট: ফেরত কার্টন-পিস এডিট মোডাল ও রিসিটে ক্যাম্পেইন ==================== -->
+<script>
+(function applyIceCreamEditableReturnAndCampaign() {
+  if (typeof window.iceDB === 'undefined') return;
+
+  // ১. কোন ডেলিভারিম্যানের কাছে কোন প্রোডাক্ট কত কার্টন ও পিস অবিক্রিত আছে তা বের করা
+  function getCalculatedUnsoldItems(dateStr, vanMan) {
+    const loads = (iceDB.vanLoads || []).filter(v => v.date === dateStr && v.vanMan === vanMan);
+    const daySales = (iceDB.sales || []).filter(s => s.date === dateStr && s.deliveryMan === vanMan);
+
+    return loads.map(l => {
+      let soldTotalPcs = 0;
+      daySales.forEach(s => {
+        (s.items || []).forEach(it => {
+          if (Number(it.productId) === Number(l.productId)) {
+            soldTotalPcs += Number(it.totalPieces) || 0;
+          }
+        });
+      });
+
+      const expectedRemainPcs = Math.max(0, (Number(l.loadPieces) || 0) - soldTotalPcs);
+      // আগে থেকে এডিট করা থাকলে সেই ফেরত সংখ্যা নেবে, নাহলে অবিক্রিত অবশিষ্ট মাল দেখাবে
+      const currentReturnPcs = (l.hasCustomReturn === true)
+        ? (Number(l.returnPieces) || 0)
+        : ((Number(l.returnPieces) > 0) ? Number(l.returnPieces) : expectedRemainPcs);
+
+      const ppc = Number(l.ppc) || 1;
+
+      return {
+        loadObj: l,
+        challanId: l.id,
+        productName: l.productName,
+        ppc: ppc,
+        loadPcs: Number(l.loadPieces) || 0,
+        soldPcs: soldTotalPcs,
+        expectedRemainPcs: expectedRemainPcs,
+        returnPcs: currentReturnPcs,
+        retCarton: Math.floor(currentReturnPcs / ppc),
+        retPiece: currentReturnPcs % ppc
+      };
+    });
+  }
+
+  // ২. অবিক্রিত ফেরত মাল এডিট ও রিসিভ কনফার্ম করার পপ-আপ মোডাল তৈরি
+  function ensureReturnEditModal() {
+    if (document.getElementById('ice-return-edit-modal')) return;
+    document.body.insertAdjacentHTML('beforeend', `
+      <div id="ice-return-edit-modal" style="display:none; position:fixed; inset:0; background:rgba(15,23,42,0.8); z-index:999999; align-items:center; justify-content:center; padding:12px;">
+        <div style="background:#fff; border-radius:12px; width:100%; max-width:650px; padding:18px; box-shadow:0 15px 35px rgba(0,0,0,0.4); max-height:90vh; overflow-y:auto;">
+          <div style="display:flex; justify-content:space-between; align-items:center; border-bottom:2px solid #e2e8f0; padding-bottom:10px; margin-bottom:12px;">
+            <h3 style="margin:0; color:#0f172a; font-size:17px;">📦 অবিক্রিত মাল ফেরত এডিট ও রিসিভ কনফার্মেশন</h3>
+            <button type="button" class="btn btn-danger btn-sm" onclick="document.getElementById('ice-return-edit-modal').style.display='none'">✕</button>
+          </div>
+          <div id="ice-ret-modal-subtitle" style="font-size:13px; color:#334155; background:#f8fafc; padding:8px 10px; border-radius:6px; margin-bottom:10px; border:1px solid #cbd5e1;"></div>
+          <div style="overflow-x:auto;">
+            <table>
+              <thead>
+                <tr>
+                  <th>আইসক্রিম প্রোডাক্ট</th>
+                  <th>ফেরত আসার কথা</th>
+                  <th style="width:95px;">ফেরত কার্টন</th>
+                  <th style="width:95px;">ফেরত পিস</th>
+                  <th>মোট ফেরত ও ঘাটতি</th>
+                </tr>
+              </thead>
+              <tbody id="ice-ret-modal-tbody"></tbody>
+            </table>
+          </div>
+          <div style="margin-top:14px; display:flex; justify-content:flex-end; gap:10px; flex-wrap:wrap;">
+            <button type="button" class="btn btn-danger" onclick="document.getElementById('ice-return-edit-modal').style.display='none'">বাতিল</button>
+            <button type="button" class="btn btn-success" style="padding:10px 18px; font-size:14px;" onclick="iceSaveAndConfirmModalReturn()">✅ ফেরত সংখ্যা সেভ ও রিসিভ কনফার্ম করুন</button>
+          </div>
+        </div>
+      </div>
+    `);
+  }
+
+  let activeReturnModalContext = { dateStr: '', vanMan: '' };
+
+  // পপ-আপ মোডাল খুলে সব আইটেমের কার্টন ও পিস এডিট করার সুবিধা দেওয়া
+  window.iceOpenBulkReturnEditModal = function(dateStr, vanMan) {
+    ensureReturnEditModal();
+    const items = getCalculatedUnsoldItems(dateStr, vanMan);
+    if (items.length === 0) {
+      alert('⚠️ এই ডেলিভারিম্যানের কোনো চালান পাওয়া যায়নি!');
+      return;
+    }
+
+    activeReturnModalContext = { dateStr, vanMan };
+    document.getElementById('ice-ret-modal-subtitle').innerHTML =
+      `🚐 ডেলিভারিম্যান: <strong>${vanMan}</strong> | 📅 তারিখ: <strong>${dateStr}</strong> <br>` +
+      `<small style="color:#b45309;">* ডেলিভারিম্যান বাস্তবে যে কয় কার্টন ও পিস ফেরত দিয়েছে তা নিচের ঘরে লিখে দিন (কম দিলে অটো ঘাটতি হিসেবে ধরা হবে):</small>`;
+
+    const tbody = document.getElementById('ice-ret-modal-tbody');
+    tbody.innerHTML = items.map(it => {
+      const expC = Math.floor(it.expectedRemainPcs / it.ppc);
+      const expP = it.expectedRemainPcs % it.ppc;
+      return `
+        <tr data-challan-id="${it.challanId}" data-ppc="${it.ppc}" data-expected="${it.expectedRemainPcs}" data-load="${it.loadPcs}">
+          <td><strong>${it.productName}</strong><br><small style="color:#64748b;">লোড: ${it.loadPcs} পি | সেল: ${it.soldPcs} পি</small></td>
+          <td><span class="ice-badge ib-blue">${expC} কা ${expP} পি</span><br><small>(মোট ${it.expectedRemainPcs} পি)</small></td>
+          <td><input type="number" class="ret-inp-carton" value="${it.retCarton}" min="0" oninput="iceRecalcModalReturnRow(this)" style="font-weight:bold; text-align:center;"></td>
+          <td><input type="number" class="ret-inp-piece" value="${it.retPiece}" min="0" oninput="iceRecalcModalReturnRow(this)" style="font-weight:bold; text-align:center;"></td>
+          <td class="ret-row-status"></td>
+        </tr>
+      `;
+    }).join('');
+
+    tbody.querySelectorAll('tr').forEach(tr => {
+      const inp = tr.querySelector('.ret-inp-carton');
+      if (inp) iceRecalcModalReturnRow(inp);
+    });
+
+    document.getElementById('ice-return-edit-modal').style.display = 'flex';
+  };
+
+  // মোডালের প্রতিটি সারিতে কার্টন বা পিস লিখলে সাথে সাথে মোট ফেরত ও ঘাটতি হিসাব দেখানো
+  window.iceRecalcModalReturnRow = function(inputEl) {
+    const tr = inputEl.closest('tr');
+    if (!tr) return;
+    const ppc = parseInt(tr.dataset.ppc) || 1;
+    const expected = parseInt(tr.dataset.expected) || 0;
+    const c = parseInt(tr.querySelector('.ret-inp-carton')?.value) || 0;
+    const p = parseInt(tr.querySelector('.ret-inp-piece')?.value) || 0;
+    const totalRet = (c * ppc) + p;
+    const shortage = expected - totalRet;
+
+    const statusTd = tr.querySelector('.ret-row-status');
+    if (!statusTd) return;
+
+    if (shortage > 0) {
+      statusTd.innerHTML = `<strong style="color:#15803d;">ফেরত: ${totalRet} পি</strong><br><span class="ice-badge ib-red">ঘাটতি: ${shortage} পি</span>`;
+    } else if (shortage < 0) {
+      statusTd.innerHTML = `<strong style="color:#0284c7;">ফেরত: ${totalRet} পি</strong><br><span class="ice-badge ib-amber">বেশি ফেরত: ${Math.abs(shortage)} পি</span>`;
+    } else {
+      statusTd.innerHTML = `<strong style="color:#15803d;">ফেরত: ${totalRet} পি</strong><br><span class="ice-badge ib-green">✓ সঠিক আছে</span>`;
+    }
+  };
+
+  // মোডাল থেকে এডিট করা ফেরত সংখ্যা সেভ ও রিসিভ কনফার্ম করা
+  window.iceSaveAndConfirmModalReturn = function() {
+    const { dateStr, vanMan } = activeReturnModalContext;
+    const rows = document.querySelectorAll('#ice-ret-modal-tbody tr');
+    let totalSavedPcs = 0;
+
+    for (const tr of rows) {
+      const cid = tr.dataset.challanId;
+      const ppc = parseInt(tr.dataset.ppc) || 1;
+      const maxLoad = parseInt(tr.dataset.load) || 0;
+      const c = parseInt(tr.querySelector('.ret-inp-carton')?.value) || 0;
+      const p = parseInt(tr.querySelector('.ret-inp-piece')?.value) || 0;
+      const totalRet = (c * ppc) + p;
+
+      if (totalRet < 0 || totalRet > maxLoad) {
+        alert(`⚠️ ভুল হিসাব! ফেরত সংখ্যা (${totalRet} পিস) সকালের মোট চালান লোডের (${maxLoad} পিস) চেয়ে বেশি হতে পারবে না!`);
+        return;
+      }
+
+      const loadRec = (iceDB.vanLoads || []).find(v => String(v.id) === String(cid));
+      if (loadRec) {
+        loadRec.returnPieces = totalRet;
+        loadRec.hasCustomReturn = true;
+        loadRec.ownerReceivedReturn = true;
+        totalSavedPcs += totalRet;
+      }
+    }
+
+    const settleDateEl = document.getElementById('ice-ev-settle-date');
+    const settleManEl = document.getElementById('ice-ev-settle-man');
+    if (settleDateEl) settleDateEl.value = dateStr;
+    if (settleManEl) settleManEl.value = vanMan;
+
+    document.getElementById('ice-return-edit-modal').style.display = 'none';
+    iceSaveDB();
+    alert(`✅ "${vanMan}"-এর মোট ${totalSavedPcs} পিস ভালো মাল ফেরত সেভ ও রিসিভ কনফার্ম হয়েছে!`);
+  };
+
+  // 'ফেরত মাল বুঝে নিলাম' বাটনে চাপ দিলে সরাসরি এডিটযোগ্য পপ-আপ বক্স খুলবে
+  window.iceConfirmOwnerReceivedReturn = function(dateStr, vanMan) {
+    window.iceOpenBulkReturnEditModal(dateStr, vanMan);
+  };
+
+  // একক সারির 'ফেরত এডিট' বাটনে চাপ দিলেও কার্টন ও পিস এডিট হবে
+  window.iceOpenUnsoldReturnPrompt = function(challanId) {
+    const rec = (iceDB.vanLoads || []).find(v => String(v.id) === String(challanId));
+    if (!rec) return;
+    if (rec.finalSettled) {
+      alert('⚠️ এই চালানটি ইতিমধ্যে দিনশেষে ক্লোজ হয়ে গেছে!');
+      return;
+    }
+    window.iceOpenBulkReturnEditModal(rec.date, rec.vanMan);
+  };
+
+  // ৩. চালান লিস্ট টেবিলে ফেরত অংশে পরিষ্কারভাবে কার্টন ও পিস দেখানো
+  const baseRenderEvChallan = window.iceRenderEvChallanTable;
+  window.iceRenderEvChallanTable = function() {
+    if (typeof baseRenderEvChallan === 'function') baseRenderEvChallan();
+
+    const tbody = document.getElementById('ice-ev-challan-tbody');
+    if (!tbody) return;
+
+    const filterDate = document.getElementById('ice-ev-date')?.value || '';
+    const list = (iceDB.vanLoads || []).filter(v => !filterDate || v.date === filterDate);
+    if (list.length === 0) return;
+
+    const bannerRows = Array.from(tbody.rows).filter(r => r.cells.length === 1);
+    const menWithUnconfirmed = [...new Set(list.filter(v => !v.finalSettled && !v.ownerReceivedReturn).map(v => v.vanMan))];
+
+    bannerRows.forEach((bRow, idx) => {
+      const man = menWithUnconfirmed[idx];
+      if (!man) return;
+      const items = getCalculatedUnsoldItems(filterDate, man);
+      const itemBadges = items.map(it =>
+        `<span style="background:#fff; border:1px solid #f59e0b; padding:2px 6px; border-radius:4px; font-size:11.5px; display:inline-block; margin:2px 3px 0 0;">` +
+        `<b>${it.productName}:</b> ${it.retCarton} কার্টন ${it.retPiece} পিস (${it.returnPcs} পি)</span>`
+      ).join('');
+
+      bRow.cells[0].innerHTML = `
+        <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
+          <div>
+            <div>🚐 <strong>${man}</strong> — অবিক্রিত ফেরত মাল (কম-বেশি হলে এডিট করে রিসিভ করুন):</div>
+            <div style="margin-top:3px;">${itemBadges}</div>
+          </div>
+          <button type="button" class="btn btn-success btn-sm" style="padding:8px 12px; font-size:13px;" onclick="iceConfirmOwnerReceivedReturn('${filterDate}', '${man}')">✅ ফেরত মাল এডিট ও রিসিভ করুন</button>
+        </div>
+      `;
+    });
+
+    const dataRows = Array.from(tbody.rows).filter(r => r.cells.length >= 5);
+    dataRows.forEach((row, i) => {
+      const v = list[i];
+      if (!v) return;
+      const ppc = Number(v.ppc) || 1;
+      const retPcs = Number(v.returnPieces) || 0;
+      const retC = Math.floor(retPcs / ppc);
+      const retP = retPcs % ppc;
+
+      row.cells[3].innerHTML = retPcs > 0
+        ? `<strong style="color:#15803d; font-size:13px;">${retC} কার্টন ${retP} পিস</strong><br><small style="color:#475569;">(মোট ${retPcs} পিস)</small>`
+        : `<span style="color:#64748b;">০ কার্টন ০ পিস</span>`;
+    });
+  };
+
+  // ৪. প্রতিটি ইনভয়েস প্রিন্টের নিচে দোকানদারের বর্তমান ও পরবর্তী ক্যাম্পেইন প্রদর্শন
+  window.iceOpenReceiptModal = function(inv) {
+    if (!inv) return;
+
+    const rows = (inv.items || []).map(i =>
+      `<tr>
+        <td colspan="3"><b>${i.productName}</b></td>
+      </tr>
+      <tr>
+        <td>${i.cartons}কা ${i.pieces}পি (+${i.bonus || 0}ফ্রি)</td>
+        <td style="text-align:right;">@৳${Number(i.effectiveRate || 0).toFixed(2)}</td>
+        <td class="rec-right">৳${i.lineTotal}</td>
+      </tr>`
+    ).join('');
+
+    let campaignBoxHtml = '';
+    const isRetail = (typeof iceIsRetailCustomer === 'function')
+      ? iceIsRetailCustomer(inv.customerId)
+      : (inv.customerId == 1 || (inv.customerName || '').includes('খুচরা কাস্টমার'));
+
+    if (!isRetail) {
+      const cust = (iceDB.customers || []).find(c => Number(c.id) === Number(inv.customerId));
+      const totalSpend = (inv.campaignSpendAfter !== undefined)
+        ? Number(inv.campaignSpendAfter)
+        : (cust ? Number(cust.campaignSpend || 0) : 0);
+
+      const campInfo = (typeof iceGetCustomerCampaignInfo === 'function')
+        ? iceGetCustomerCampaignInfo(totalSpend)
+        : { current: null, next: null, needed: 0 };
+
+      const currentCampLine = campInfo.current
+        ? `<div><b>বর্তমান ক্যাম্পেইন:</b> ${campInfo.current.name} (টার্গেট: ৳${campInfo.current.target})</div>
+           <div><b>অর্জিত উপহার:</b> 🎁 ${campInfo.current.reward}</div>`
+        : `<div><b>বর্তমান ক্যাম্পেইন:</b> এখনো টার্গেট পূর্ণ হয়নি</div>`;
+
+      const nextCampLine = campInfo.next
+        ? `<div style="margin-top:3px; border-top:1px dotted #000; padding-top:3px;">
+             <b>পরবর্তী ক্যাম্পেইন:</b> ${campInfo.next.name} (টার্গেট: ৳${campInfo.next.target})<br>
+             <b>উপহার:</b> 🎁 ${campInfo.next.reward}<br>
+             <b>আর প্রয়োজন:</b> মাত্র <b>৳${campInfo.needed}</b> কেনাকাটা
+           </div>`
+        : `<div style="margin-top:3px; border-top:1px dotted #000; padding-top:3px;"><b>🎉 অভিনন্দন! সর্বোচ্চ ক্যাম্পেইন অর্জিত!</b></div>`;
+
+      campaignBoxHtml = `
+        <div class="rec-divider"></div>
+        <div style="border:1px dashed #000; padding:4px 5px; margin:4px 0; font-size:10px; line-height:1.35;">
+          <div style="text-align:center; font-weight:bold; border-bottom:1px solid #000; padding-bottom:2px; margin-bottom:3px;">
+            🏆 দোকানদার ক্যাম্পেইন স্ট্যাটাস
+          </div>
+          <div><b>মোট ক্যাম্পেইন ক্রয়:</b> ৳${totalSpend}</div>
+          ${currentCampLine}
+          ${nextCampLine}
+        </div>
+      `;
+    }
+
+    const html = `
+      <div class="rec-center">
+        <div class="rec-shop-name">${iceDB.settings.companyName}</div>
+        <div class="rec-info">${iceDB.settings.companyInfo}</div>
+      </div>
+      <div class="rec-divider"></div>
+      <div class="rec-info">ইনভয়েস: <b>#${inv.id}</b> | তাং: ${inv.date}</div>
+      <div class="rec-info">দোকানদার: <b>${inv.customerName}</b></div>
+      <div class="rec-info">পেমেন্ট: ${inv.payMethod || 'Cash'} | ভ্যান: ${inv.deliveryMan || ''}</div>
+      <div class="rec-divider"></div>
+      <table class="rec-table">
+        <thead>
+          <tr>
+            <th>বিবরণ</th>
+            <th style="text-align:right;">রেট</th>
+            <th class="rec-right">টাকা</th>
+          </tr>
+        </thead>
+        <tbody>${rows}</tbody>
+      </table>
+      <div class="rec-divider"></div>
+      <table class="rec-totals">
+        <tr><td>মোট বিল:</td><td class="rec-right">৳${inv.subtotal}</td></tr>
+        ${inv.discount > 0 ? `<tr><td>ডিসকাউন্ট:</td><td class="rec-right">-৳${inv.discount}</td></tr>` : ''}
+        <tr><td class="rec-grand">নিট বিল:</td><td class="rec-right rec-grand">৳${inv.netTotal}</td></tr>
+        <tr><td>জমা:</td><td class="rec-right">৳${inv.paid}</td></tr>
+        <tr><td>আজকের বাকি:</td><td class="rec-right">৳${inv.due}</td></tr>
+        <tr><td><b>সর্বমোট বাকি:</b></td><td class="rec-right"><b>৳${inv.totalCustomerDue}</b></td></tr>
+      </table>
+      ${campaignBoxHtml}
+      <div class="rec-divider"></div>
+      <div class="rec-center" style="margin-top:4px;">
+        <b>${iceDB.settings.receiptFooter}</b>
+      </div>
+    `;
+
+    if (typeof iceTriggerThermalPrint === 'function') {
+      iceTriggerThermalPrint(html);
+    }
+  };
+
+  setTimeout(function() {
+    if (typeof window.iceRenderEvChallanTable === 'function') {
+      window.iceRenderEvChallanTable();
+    }
+  }, 1900);
+})();
+</script>
 
 </body>
 </html>
