@@ -24908,6 +24908,175 @@ setTimeout(function initIceCreamModuleFinal() {
   }, 1900);
 })();
 </script>
+<!-- ==================== আইসক্রিম নিরাপত্তা আপডেট: ইনভয়েস GPS লোকেশন স্ট্যাম্প ও Google Maps ভিউ ==================== -->
+<script>
+(function initIceCreamGpsLocationStamp() {
+  if (typeof window.iceDB === 'undefined') return;
+
+  // ১. ব্যাকগ্রাউন্ডে বর্তমান GPS লোকেশন সচল রাখা (যাতে বিল সেভের সময় ০ সেকেন্ডে লোকেশন পাওয়া যায়)
+  window.iceLatestGpsCoords = null;
+
+  function refreshLiveGpsCache() {
+    if (!('geolocation' in navigator)) return;
+    navigator.geolocation.getCurrentPosition(
+      function(pos) {
+        window.iceLatestGpsCoords = {
+          lat: Number(pos.coords.latitude.toFixed(6)),
+          lng: Number(pos.coords.longitude.toFixed(6)),
+          acc: Math.round(pos.coords.accuracy || 0),
+          time: new Date().toLocaleTimeString('bn-BD', { hour: '2-digit', minute: '2-digit' })
+        };
+      },
+      function() {},
+      { enableHighAccuracy: true, timeout: 8000, maximumAge: 60000 }
+    );
+  }
+
+  // আইসক্রিম ট্যাবে ঢুকলে এবং প্রতি ২ মিনিট পরপর লোকেশন আপডেট রাখা
+  refreshLiveGpsCache();
+  setInterval(refreshLiveGpsCache, 120000);
+
+  // ২. বিল সেভ হওয়ার সময় ইনভয়েসের সাথে GPS লোকেশন যুক্ত করা
+  const prevCompleteSale = window.iceCompleteSale;
+  window.iceCompleteSale = function() {
+    // ডেলিভারিম্যান মোডে GPS পারমিশন চেক ও লোকেশন ক্যাপচার
+    if (iceUserRole === 'staff' && 'geolocation' in navigator) {
+      navigator.geolocation.getCurrentPosition(
+        function(pos) {
+          window.iceLatestGpsCoords = {
+            lat: Number(pos.coords.latitude.toFixed(6)),
+            lng: Number(pos.coords.longitude.toFixed(6)),
+            acc: Math.round(pos.coords.accuracy || 0),
+            time: new Date().toLocaleTimeString('bn-BD', { hour: '2-digit', minute: '2-digit' })
+          };
+          attachGpsToLatestSale();
+        },
+        function() {
+          if (iceUserRole === 'staff') {
+            alert('⚠️ সতর্কতা: আপনার মোবাইলের Location (GPS) বন্ধ আছে! লোকেশন ছাড়াই বিলটি সেভ হচ্ছে এবং মালিকের কাছে "GPS Off" সতর্কতা যাবে।');
+          }
+        },
+        { enableHighAccuracy: true, timeout: 5000 }
+      );
+    }
+
+    const beforeCount = (iceDB.sales || []).length;
+    const isEdit = Boolean(iceEditingSaleId);
+    const editIdSnapshot = iceEditingSaleId;
+
+    if (typeof prevCompleteSale === 'function') {
+      prevCompleteSale();
+    }
+
+    // নতুন বিল সেভ হলে বা এডিট হলে তাৎক্ষণিক ক্যাশ করা GPS লোকেশন যুক্ত করা
+    if (!isEdit && (iceDB.sales || []).length > beforeCount) {
+      attachGpsToSaleObj(iceDB.sales[0]);
+    } else if (isEdit && editIdSnapshot) {
+      const editedInv = (iceDB.sales || []).find(s => String(s.id) === String(editIdSnapshot));
+      if (editedInv) attachGpsToSaleObj(editedInv);
+    }
+  };
+
+  function attachGpsToSaleObj(saleObj) {
+    if (!saleObj) return;
+    if (window.iceLatestGpsCoords) {
+      saleObj.gpsLocation = Object.assign({}, window.iceLatestGpsCoords);
+    } else if (!saleObj.gpsLocation) {
+      saleObj.gpsLocation = { status: 'GPS_OFF' };
+    }
+    iceSaveDB();
+  }
+
+  function attachGpsToLatestSale() {
+    if (!Array.isArray(iceDB.sales) || iceDB.sales.length === 0) return;
+    const latest = iceDB.sales[0];
+    if (latest && window.iceLatestGpsCoords && (!latest.gpsLocation || latest.gpsLocation.status === 'GPS_OFF')) {
+      latest.gpsLocation = Object.assign({}, window.iceLatestGpsCoords);
+      iceSaveDB();
+    }
+  }
+
+  // ৩. Google Maps-এ লোকেশন ওপেন করার ফাংশন
+  window.iceOpenSaleLocationMap = function(lat, lng) {
+    const mapsUrl = `https://google.com{lat},${lng}`;
+    window.open(mapsUrl, '_blank', 'noopener,noreferrer');
+  };
+
+  // ৪. মালিক মোডে 'সেল লিস্ট' এবং 'সেলসম্যান বিক্রয় পারফরম্যান্স রিপোর্ট'-এ GPS Map বাটন দেখানো
+  function injectGpsButtonsToTableRows(tbodyEl, salesList) {
+    if (!tbodyEl || iceUserRole !== 'owner') return;
+    Array.from(tbodyEl.rows).forEach((row, idx) => {
+      const s = salesList[idx];
+      if (!s) return;
+      const actionCell = row.cells[row.cells.length - 1];
+      if (!actionCell || actionCell.querySelector('.ice-gps-tag')) return;
+
+      if (s.gpsLocation && s.gpsLocation.lat && s.gpsLocation.lng) {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'btn btn-success btn-sm ice-gps-tag';
+        btn.style.marginLeft = '4px';
+        btn.innerText = '📍 Map';
+        btn.title = `বিলের লোকেশন দেখুন (${s.gpsLocation.lat}, ${s.gpsLocation.lng})`;
+        btn.onclick = function() {
+          iceOpenSaleLocationMap(s.gpsLocation.lat, s.gpsLocation.lng);
+        };
+        actionCell.appendChild(btn);
+      } else if (s.gpsLocation && s.gpsLocation.status === 'GPS_OFF') {
+        const warnSpan = document.createElement('span');
+        warnSpan.className = 'ice-badge ib-red ice-gps-tag';
+        warnSpan.style.marginLeft = '4px';
+        warnSpan.innerText = '⚠️ GPS Off';
+        warnSpan.title = 'ডেলিভারিম্যান বিল করার সময় লোকেশন বন্ধ রেখেছিল';
+        actionCell.appendChild(warnSpan);
+      }
+    });
+  }
+
+  // সেল লিস্ট টেবিলে যুক্ত করা
+  const prevRenderSalesHist = window.iceRenderSalesHistory;
+  window.iceRenderSalesHistory = function() {
+    if (typeof prevRenderSalesHist === 'function') prevRenderSalesHist();
+    const q = (document.getElementById('ice-search-sales')?.value || '').toLowerCase();
+    const methodFilter = document.getElementById('ice-filter-sales-method')?.value || '';
+    const filtered = (iceDB.sales || []).filter(s =>
+      (String(s.id).toLowerCase().includes(q) || (s.customerName || '').toLowerCase().includes(q) || (s.customerRoute || '').toLowerCase().includes(q)) &&
+      (!methodFilter || (s.payMethod || 'Cash') === methodFilter)
+    );
+    injectGpsButtonsToTableRows(document.getElementById('ice-sales-history-body'), filtered);
+  };
+
+  // সেলসম্যান পারফরম্যান্স রিপোর্টে যুক্ত করা
+  const prevRenderSalesmanLedger = window.iceRenderSalesmanLedger;
+  window.iceRenderSalesmanLedger = function() {
+    if (typeof prevRenderSalesmanLedger === 'function') prevRenderSalesmanLedger();
+    const selectedMan = document.getElementById('ice-sl-man-filter')?.value || '';
+    const fromDate = document.getElementById('ice-sl-from-date')?.value || iceTodayStr();
+    const toDate = document.getElementById('ice-sl-to-date')?.value || iceTodayStr();
+    const filtered = (iceDB.sales || []).filter(s =>
+      (!selectedMan || s.deliveryMan === selectedMan) &&
+      s.date >= fromDate && s.date <= toDate
+    );
+    const tbody = document.querySelector('#ice-salesman-ledger-content tbody');
+    injectGpsButtonsToTableRows(tbody, filtered);
+  };
+
+  // ৫. অডিট নোটিফিকেশন লগেও GPS লোকেশন লিংক যুক্ত করা
+  const prevPushAudit = window.icePushStaffAuditLog;
+  window.icePushStaffAuditLog = function(actionType, staffName, currentInv, oldInv) {
+    if (typeof prevPushAudit === 'function') prevPushAudit(actionType, staffName, currentInv, oldInv);
+    if (Array.isArray(iceDB.staffAuditLogs) && iceDB.staffAuditLogs.length > 0 && window.iceLatestGpsCoords) {
+      const gps = window.iceLatestGpsCoords;
+      iceDB.staffAuditLogs[0].detail += ` | 📍 GPS: ${gps.lat}, ${gps.lng}`;
+    }
+  };
+
+  setTimeout(function() {
+    if (typeof window.iceRenderSalesHistory === 'function') window.iceRenderSalesHistory();
+    if (typeof window.iceRenderSalesmanLedger === 'function') window.iceRenderSalesmanLedger();
+  }, 2000);
+})();
+</script>
 
 </body>
 </html>
