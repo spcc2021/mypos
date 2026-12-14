@@ -4349,6 +4349,183 @@
     syncImmediatelyWithoutReload();
 })();
 </script>
+<script>
+// === আইসক্রিম ডাটা ক্লাউড রিস্টোর ও পূর্ণাঙ্গ কার্যকারিতা সচল করার ফিক্স ===
+(function restoreAndActivateIceCreamFullModule() {
+    const REAL_FIREBASE = "https://" + "mysupershoppos-default-rtdb" + "." + "firebaseio.com";
+    const ICE_KEY = "icecream_enterprise_pos_v3";
+
+    // ১. Firebase ক্লাউড থেকে আইসক্রিমের আগের ডাটা এনে মার্জ ও রিস্টোর করা
+    async function restoreIceCreamFromCloud() {
+        if (!navigator.onLine) return;
+        try {
+            const res = await fetch(REAL_FIREBASE + "/icecream_backup_live.json");
+            const cloud = await res.json();
+            if (cloud && cloud.data) {
+                const parsed = JSON.parse(cloud.data);
+                const localRaw = JSON.parse(localStorage.getItem(ICE_KEY) || "null");
+
+                // ক্লাউডে বেশি ডাটা থাকলে বা লোকাল খালি থাকলে ক্লাউডের ডাটা বসিয়ে দেওয়া
+                const localSalesCount = (localRaw && Array.isArray(localRaw.sales)) ? localRaw.sales.length : 0;
+                const cloudSalesCount = Array.isArray(parsed.sales) ? parsed.sales.length : 0;
+
+                if (!localRaw || cloudSalesCount >= localSalesCount) {
+                    window.iceDB = Object.assign({}, window.iceDB || {}, parsed);
+                    localStorage.setItem(ICE_KEY, JSON.stringify(window.iceDB));
+                    if (typeof window.iceRefreshAllUI === 'function') window.iceRefreshAllUI();
+                }
+            }
+        } catch (e) {}
+    }
+
+    // ২. আইসক্রিম প্রোডাক্ট প্রিভিউ ও কার্টন-পিস অটো-বোনাস হিসাব
+    window.iceCalculateBonus = function(productId, cartons) {
+        if (cartons <= 0 || !window.iceDB) return 0;
+        const offers = (iceDB.offers || []).filter(o => o.productId == productId && cartons >= o.minCarton).sort((a, b) => b.minCarton - a.minCarton);
+        if (offers.length === 0) return 0;
+        const best = offers[0];
+        return Math.floor(cartons / best.minCarton) * best.freePieces;
+    };
+
+    window.iceUpdatePosProductPreview = function() {
+        const prodId = parseInt(document.getElementById('ice-pos-product')?.value);
+        const cartons = parseInt(document.getElementById('ice-pos-carton')?.value) || 0;
+        const pieces = parseInt(document.getElementById('ice-pos-piece')?.value) || 0;
+        const prod = (iceDB.products || []).find(p => p.id == prodId);
+        const box = document.getElementById('ice-pos-offer-preview');
+        if (!prod || !box) return;
+
+        const bonus = iceCalculateBonus(prod.id, cartons);
+        const totalPcs = (cartons * prod.ppc) + pieces + bonus;
+        const totalTk = (cartons * prod.sellCarton) + (pieces * prod.sellPiece);
+        const rate = totalPcs > 0 ? (totalTk / totalPcs).toFixed(2) : 0;
+        box.innerHTML = `<strong>গোডাউন স্টক:</strong> ${Math.floor(prod.stockPieces / prod.ppc)} কার্টন ${prod.stockPieces % prod.ppc} পিস (${prod.stockPieces} পি) | <strong>বোনাস:</strong> <span class="ice-badge ib-green">+${bonus} পিস</span> | <strong>মোট:</strong> ৳${totalTk} (@৳${rate})`;
+    };
+
+    window.iceAddToCart = function() {
+        const prodId = parseInt(document.getElementById('ice-pos-product')?.value);
+        const cartons = parseInt(document.getElementById('ice-pos-carton')?.value) || 0;
+        const pieces = parseInt(document.getElementById('ice-pos-piece')?.value) || 0;
+        const prod = (iceDB.products || []).find(p => p.id === prodId);
+        if (!prod || (cartons <= 0 && pieces <= 0)) return alert('⚠️ প্রোডাক্ট ও পরিমাণ দিন!');
+
+        const bonus = iceCalculateBonus(prod.id, cartons);
+        const totalPieces = (cartons * prod.ppc) + pieces + bonus;
+        const lineTotal = (cartons * prod.sellCarton) + (pieces * prod.sellPiece);
+        iceCart.push({ productId: prod.id, productName: prod.name, ppc: prod.ppc, cartons, pieces, bonus, totalPieces, lineTotal, effectiveRate: totalPieces > 0 ? (lineTotal / totalPieces) : 0 });
+        document.getElementById('ice-pos-carton').value = 0;
+        document.getElementById('ice-pos-piece').value = 0;
+        iceRenderIceCart();
+    };
+
+    function iceRenderIceCart() {
+        const tbody = document.getElementById('ice-pos-cart-body');
+        if (!tbody) return;
+        let sub = 0;
+        tbody.innerHTML = iceCart.map((it, i) => {
+            sub += it.lineTotal;
+            return `<tr><td><b>${it.productName}</b></td><td>${it.cartons}</td><td>${it.pieces}</td><td><span class="ice-badge ib-green">+${it.bonus}</span></td><td><b>${it.totalPieces}</b></td><td>৳${it.effectiveRate.toFixed(2)}</td><td><b>৳${it.lineTotal}</b></td><td><button type="button" class="btn btn-danger btn-sm" onclick="iceCart.splice(${i},1); (${iceRenderIceCart.toString()})();">×</button></td></tr>`;
+        }).join('');
+        document.getElementById('ice-pos-subtotal').value = sub;
+        iceCalculatePosTotals();
+    }
+
+    window.iceCalculatePosTotals = function() {
+        const sub = parseFloat(document.getElementById('ice-pos-subtotal')?.value) || 0;
+        const disc = parseFloat(document.getElementById('ice-pos-discount')?.value) || 0;
+        const net = Math.max(0, sub - disc);
+        document.getElementById('ice-pos-net-total').value = net;
+        const paid = parseFloat(document.getElementById('ice-pos-paid')?.value) || 0;
+        document.getElementById('ice-pos-due').value = net - paid;
+    };
+
+    window.iceCompleteSale = function() {
+        if (iceCart.length === 0) return alert('⚠️ বিলে কোনো আইসক্রিম নেই!');
+        const paidRaw = document.getElementById('ice-pos-paid')?.value.trim();
+        if (paidRaw === '' || isNaN(parseFloat(paidRaw))) return alert('⚠️ অবশ্যই জমার টাকার পরিমাণ লিখুন (বাকি হলে 0 লিখুন)!');
+
+        const custId = parseInt(document.getElementById('ice-pos-customer')?.value);
+        const cust = (iceDB.customers || []).find(c => c.id === custId);
+        if (!cust) return alert('⚠️ দোকানদার নির্বাচন করুন!');
+
+        const subtotal = parseFloat(document.getElementById('ice-pos-subtotal').value) || 0;
+        const discount = parseFloat(document.getElementById('ice-pos-discount').value) || 0;
+        const netTotal = parseFloat(document.getElementById('ice-pos-net-total').value) || 0;
+        const paid = parseFloat(paidRaw);
+        const due = netTotal - paid;
+
+        iceCart.forEach(it => {
+            const p = (iceDB.products || []).find(x => x.id === it.productId);
+            if (p) p.stockPieces -= it.totalPieces;
+        });
+        cust.due = (Number(cust.due) || 0) + due;
+        if (cust.id != 1) cust.campaignSpend = (Number(cust.campaignSpend) || 0) + netTotal;
+
+        const inv = {
+            id: 'ICE-' + Date.now().toString().slice(-6),
+            date: document.getElementById('ice-pos-date')?.value || iceTodayStr(),
+            customerId: cust.id, customerName: cust.name, customerPhone: cust.phone || '',
+            customerRoute: cust.route || '', deliveryMan: document.getElementById('ice-pos-deliveryman')?.value || 'কাউন্টার',
+            payMethod: document.getElementById('ice-pos-pay-method')?.value || 'Cash',
+            items: JSON.parse(JSON.stringify(iceCart)), subtotal, discount, netTotal, paid, due,
+            totalCustomerDue: cust.due, campaignSpendAfter: cust.campaignSpend || 0
+        };
+        iceDB.sales.unshift(inv);
+        iceCart = [];
+        document.getElementById('ice-pos-paid').value = '';
+        iceRenderIceCart();
+        iceSaveDB();
+        alert('✅ আইসক্রিম বিল সেভ হয়েছে! ইনভয়েস #' + inv.id);
+    };
+
+    // ৩. আইসক্রিমের সব টেবিল (সেল লিস্ট, প্রোডাক্ট, দোকানদার, চালান, রিপোর্ট) স্ক্রিনে দেখানো
+    const prevIceRefresh = window.iceRefreshAllUI;
+    window.iceRefreshAllUI = function() {
+        if (typeof prevIceRefresh === 'function') prevIceRefresh();
+        if (!window.iceDB) return;
+
+        // সেল হিস্ট্রি টেবিল
+        const sBody = document.getElementById('ice-sales-history-body');
+        if (sBody) {
+            sBody.innerHTML = (iceDB.sales || []).map(s => {
+                const itemsTxt = (s.items || []).map(i => `${i.productName} (${i.cartons}কা ${i.pieces}পি)`).join(', ');
+                return `<tr><td><b>#${s.id}</b></td><td>${s.date}</td><td><b>${s.customerName}</b><br><small>${s.deliveryMan || ''}</small></td><td>${itemsTxt}</td><td>${s.payMethod || 'Cash'}</td><td><b>৳${s.netTotal}</b></td><td style="color:#16a34a;">৳${s.paid}</td><td style="color:#dc2626;">৳${s.due}</td><td><button type="button" class="btn btn-danger btn-sm" onclick="iceDB.sales=iceDB.sales.filter(x=>x.id!=='${s.id}'); iceSaveDB();">🗑️</button></td></tr>`;
+            }).join('') || '<tr><td colspan="9" style="text-align:center;">কোনো সেল রেকর্ড নেই।</td></tr>';
+        }
+
+        // প্রোডাক্ট টেবিল
+        const pBody = document.getElementById('ice-product-list-body');
+        if (pBody) {
+            pBody.innerHTML = (iceDB.products || []).map(p => `<tr><td><b>${p.name}</b></td><td>${p.ppc} পি</td><td>৳${p.sellCarton} / ৳${p.sellPiece}</td><td><b>${Math.floor(p.stockPieces/p.ppc)}কা ${p.stockPieces%p.ppc}পি (${p.stockPieces}পি)</b></td><td>${p.expiryDate || '-'}</td><td><button type="button" class="btn btn-danger btn-sm" onclick="iceDB.products=iceDB.products.filter(x=>x.id!==${p.id}); iceSaveDB();">🗑️</button></td></tr>`).join('');
+        }
+
+        // দোকানদার টেবিল
+        const cBody = document.getElementById('ice-customer-list-body');
+        if (cBody) {
+            cBody.innerHTML = (iceDB.customers || []).map(c => `<tr><td><b>${c.name}</b> (${c.route || ''})<br><small>${c.phone || ''}</small></td><td>-</td><td>ক্যাম্পেইন: ৳${c.campaignSpend || 0}</td><td style="color:#dc2626; font-weight:bold;">৳${c.due || 0}</td><td>-</td><td>${c.id != 1 ? `<button type="button" class="btn btn-danger btn-sm" onclick="iceDB.customers=iceDB.customers.filter(x=>x.id!==${c.id}); iceSaveDB();">🗑️</button>` : '-'}</td></tr>`).join('');
+        }
+
+        // রিপোর্ট সামারি কার্ড
+        const today = iceTodayStr();
+        const tSale = (iceDB.sales || []).filter(s => s.date === today).reduce((a, b) => a + (Number(b.netTotal) || 0), 0);
+        const mSale = (iceDB.sales || []).filter(s => (s.date || '').startsWith(today.slice(0, 7))).reduce((a, b) => a + (Number(b.netTotal) || 0), 0);
+        const ySale = (iceDB.sales || []).reduce((a, b) => a + (Number(b.netTotal) || 0), 0);
+        const totDue = (iceDB.customers || []).reduce((a, b) => a + (Number(b.due) || 0), 0);
+        if (document.getElementById('ice-rep-today-sale')) document.getElementById('ice-rep-today-sale').innerText = '৳ ' + tSale;
+        if (document.getElementById('ice-rep-month-sale')) document.getElementById('ice-rep-month-sale').innerText = '৳ ' + mSale;
+        if (document.getElementById('ice-rep-year-sale')) document.getElementById('ice-rep-year-sale').innerText = '৳ ' + ySale;
+        if (document.getElementById('ice-rep-total-due')) document.getElementById('ice-rep-total-due').innerText = '৳ ' + totDue;
+
+        iceUpdatePosProductPreview();
+    };
+
+    // পেজ লোড হলে ক্লাউড থেকে আইসক্রিম ডাটা ফিরিয়ে আনা এবং স্ক্রিন রিফ্রেশ করা
+    restoreIceCreamFromCloud().then(() => {
+        if (typeof window.iceRefreshAllUI === 'function') window.iceRefreshAllUI();
+    });
+    if (typeof window.iceRefreshAllUI === 'function') window.iceRefreshAllUI();
+})();
+</script>
 
 </body>
 </html>
