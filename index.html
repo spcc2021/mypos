@@ -4223,6 +4223,132 @@
     window.runFinalSync(false);
 })();
 </script>
+<style>
+  /* অল ফাংশান বাটন সিলেক্ট অবস্থায় স্পষ্ট দেখানোর ফিক্স */
+  #nav-btn-all-func.active {
+    background: #ffffff !important;
+    color: var(--primary) !important;
+    border-color: #ffffff !important;
+  }
+</style>
+
+<script>
+// === রিফ্রেশ ছাড়াই তাৎক্ষণিক অনলাইন ও অফলাইন অটো-ব্যাকআপ ইঞ্জিন ===
+(function initInstantNetworkAutoSync() {
+    const REAL_FIREBASE = "https://" + "mysupershoppos-default-rtdb" + "." + "firebaseio.com";
+    let lastOnlineState = navigator.onLine;
+    let isSyncing = false;
+
+    function setSyncBadge(text, bg) {
+        const badge = document.getElementById('cloud-sync-btn');
+        if (badge) {
+            badge.innerText = text;
+            badge.style.background = bg;
+            badge.style.color = '#ffffff';
+        }
+    }
+
+    // আসল ইন্টারনেট সংযোগ যাচাই ও তাৎক্ষণিক ব্যাকআপ ফাংশন
+    async function syncImmediatelyWithoutReload() {
+        if (isSyncing) return;
+
+        // ১. ব্রাউজার অফলাইন দেখালে সাথে সাথে অফলাইন ব্যাজ দেখানো
+        if (!navigator.onLine) {
+            lastOnlineState = false;
+            localStorage.setItem('pos_offline_dirty', '1');
+            setSyncBadge('📴 অফলাইন লোকাল সেভ', '#b45309');
+            return;
+        }
+
+        isSyncing = true;
+        setSyncBadge('⏳ ক্লাউডে সেভ হচ্ছে...', '#0284c7');
+
+        try {
+            const now = Date.now();
+            const payload = { _lastUpdated: now };
+            for (let i = 0; i < localStorage.length; i++) {
+                const k = localStorage.key(i);
+                if (k && k.startsWith('pos_') && k !== 'pos_cloud_last_sync' && k !== 'pos_offline_dirty') {
+                    payload[k] = localStorage.getItem(k);
+                }
+            }
+
+            // ৫ সেকেন্ড টাইমআউটসহ সরাসরি Firebase-এ পাঠানো (যাতে নেট না থাকলে আটকে না থাকে)
+            const controller = new AbortController();
+            const timeoutId = setTimeout(() => controller.abort(), 5000);
+
+            const res = await fetch(REAL_FIREBASE + "/pos_backup_live.json", {
+                method: 'PUT',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(payload),
+                signal: controller.signal
+            });
+            clearTimeout(timeoutId);
+
+            if (res.ok) {
+                // আইসক্রিম ডাটা থাকলে সেটিও সিঙ্ক করা
+                if (typeof window.iceDB !== 'undefined') {
+                    fetch(REAL_FIREBASE + "/icecream_backup_live.json", {
+                        method: 'PUT',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ data: JSON.stringify(window.iceDB), _updatedAt: now })
+                    }).catch(() => {});
+                }
+
+                Storage.prototype.setItem.call(localStorage, 'pos_cloud_last_sync', String(now));
+                Storage.prototype.removeItem.call(localStorage, 'pos_offline_dirty');
+                lastOnlineState = true;
+
+                const timeStr = new Date(now).toLocaleTimeString('bn-BD', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+                setSyncBadge('☁️ অটো-ব্যাকআপ চালু | ' + timeStr, '#15803d');
+            } else {
+                throw new Error('Server error');
+            }
+        } catch (err) {
+            // ওয়াইফাই কানেক্টেড থাকলেও ইন্টারনেট ডাটা না থাকলে সাথে সাথে অফলাইন মোড দেখাবে
+            lastOnlineState = false;
+            localStorage.setItem('pos_offline_dirty', '1');
+            setSyncBadge('📴 অফলাইন লোকাল সেভ', '#b45309');
+        } finally {
+            isSyncing = false;
+        }
+    }
+
+    // ২. ব্রাউজারের তাৎক্ষণিক online এবং offline ইভেন্ট লিসেনার
+    window.addEventListener('offline', function() {
+        lastOnlineState = false;
+        localStorage.setItem('pos_offline_dirty', '1');
+        setSyncBadge('📴 অফলাইন লোকাল সেভ', '#b45309');
+    });
+
+    window.addEventListener('online', function() {
+        syncImmediatelyWithoutReload();
+    });
+
+    // ৩. প্রতি ৩ সেকেন্ড পরপর নেটওয়ার্ক অবস্থা পর্যবেক্ষণ (যদি রাউটার বা হটস্পটে নেট হঠাৎ আসে বা যায়)
+    setInterval(function() {
+        const currentOnline = navigator.onLine;
+        const hasPendingOffline = localStorage.getItem('pos_offline_dirty') === '1';
+
+        if (!currentOnline && lastOnlineState) {
+            lastOnlineState = false;
+            setSyncBadge('📴 অফলাইন লোকাল সেভ', '#b45309');
+        } else if (currentOnline && (!lastOnlineState || hasPendingOffline)) {
+            syncImmediatelyWithoutReload();
+        }
+    }, 3000);
+
+    // ৪. সব পুরোনো সিঙ্ক বাটন ও ফাংশনকে এই নতুন ফাংশনের সাথে যুক্ত করা
+    window.pushAllToFirebase = syncImmediatelyWithoutReload;
+    const syncBtn = document.getElementById('cloud-sync-btn');
+    if (syncBtn) {
+        syncBtn.onclick = syncImmediatelyWithoutReload;
+    }
+
+    // শুরুতেই একবার অবস্থা যাচাই করা
+    syncImmediatelyWithoutReload();
+})();
+</script>
 
 </body>
 </html>
