@@ -23842,6 +23842,245 @@ setTimeout(function initIceCreamModuleFinal() {
   }, 1800);
 })();
 </script>
+<!-- ==================== আইসক্রিম আপডেট: অটো অবিক্রিত ফেরত ও রিসিটে ক্যাম্পেইন প্রদর্শন ==================== -->
+<script>
+(function applyIceCreamReturnAndInvoiceCampaignUpdates() {
+  if (typeof window.iceDB === 'undefined') return;
+
+  // ১. কোন ডেলিভারিম্যানের কাছে কোন প্রোডাক্ট কত কার্টন ও পিস অবিক্রিত আছে তা নিখুঁতভাবে বের করার ফাংশন
+  function getCalculatedUnsoldItems(dateStr, vanMan) {
+    const loads = (iceDB.vanLoads || []).filter(v => v.date === dateStr && v.vanMan === vanMan);
+    const daySales = (iceDB.sales || []).filter(s => s.date === dateStr && s.deliveryMan === vanMan);
+
+    return loads.map(l => {
+      let soldTotalPcs = 0;
+      daySales.forEach(s => {
+        (s.items || []).forEach(it => {
+          if (Number(it.productId) === Number(l.productId)) {
+            soldTotalPcs += Number(it.totalPieces) || 0;
+          }
+        });
+      });
+
+      const autoRemainingPcs = Math.max(0, (Number(l.loadPieces) || 0) - soldTotalPcs);
+      // যদি আগে থেকে ম্যানুয়ালি ফেরত লেখা থাকে তবে সেটি নেবে, নাহলে অবিক্রিত অবশিষ্ট মাল অটোমেটিক ফেরত হিসেবে ধরবে
+      const finalReturnPcs = (Number(l.returnPieces) > 0) ? Number(l.returnPieces) : autoRemainingPcs;
+      const ppc = Number(l.ppc) || 1;
+
+      return {
+        loadObj: l,
+        productName: l.productName,
+        ppc: ppc,
+        loadPcs: Number(l.loadPieces) || 0,
+        soldPcs: soldTotalPcs,
+        returnPcs: finalReturnPcs,
+        retCarton: Math.floor(finalReturnPcs / ppc),
+        retPiece: finalReturnPcs % ppc
+      };
+    });
+  }
+
+  // ২. 'ফেরত মাল বুঝে নিলাম' বাটনের ফাংশন আপগ্রেড (পরিষ্কার কার্টন ও পিস হিসাবসহ)
+  window.iceConfirmOwnerReceivedReturn = function(dateStr, vanMan) {
+    const summaryList = getCalculatedUnsoldItems(dateStr, vanMan);
+    if (summaryList.length === 0) {
+      alert('⚠️ এই ডেলিভারিম্যানের কোনো চালান পাওয়া যায়নি!');
+      return;
+    }
+
+    // প্রতিটি মালের লোড, বিক্রি এবং কত কার্টন ও পিস ফেরত আসছে তার বিস্তারিত তালিকা তৈরি
+    let detailLines = summaryList.map((item, i) => {
+      return `${i + 1}. ${item.productName}\n` +
+             `   • চালান লোড: ${item.loadPcs} পিস | বিক্রি (ফ্রিসহ): ${item.soldPcs} পিস\n` +
+             `   • ফেরত আসছে: ${item.retCarton} কার্টন ${item.retPiece} পিস (মোট ${item.returnPcs} পিস)`;
+    }).join('\n\n');
+
+    const totalRetAllPcs = summaryList.reduce((sum, x) => sum + x.returnPcs, 0);
+
+    const confirmMsg =
+      `📦 অবিক্রিত মাল ফেরত রিসিভ কনফার্মেশন\n` +
+      `ডেলিভারিম্যান: ${vanMan} | তারিখ: ${dateStr}\n` +
+      `------------------------------------------\n` +
+      `${detailLines}\n` +
+      `------------------------------------------\n` +
+      `সর্বমোট ভালো মাল ফেরত: ${totalRetAllPcs} পিস\n\n` +
+      `আপনি কি উপরের হিসাব অনুযায়ী ফেরত মাল বুঝে নিয়েছেন?\n(কোনো আইটেমের ফেরত কম-বেশি হলে পরে 'ফেরত এডিট' বাটনে ঠিক করতে পারবেন)`;
+
+    if (!confirm(confirmMsg)) return;
+
+    // প্রতিটি চালান আইটেমে ফেরত পিস সেভ করা ও রিসিভ কনফার্ম করা
+    summaryList.forEach(item => {
+      item.loadObj.returnPieces = item.returnPcs;
+      item.loadObj.ownerReceivedReturn = true;
+    });
+
+    const settleDateEl = document.getElementById('ice-ev-settle-date');
+    const settleManEl = document.getElementById('ice-ev-settle-man');
+    if (settleDateEl) settleDateEl.value = dateStr;
+    if (settleManEl) settleManEl.value = vanMan;
+
+    iceSaveDB();
+    alert(`✅ "${vanMan}"-এর কাছ থেকে মোট ${totalRetAllPcs} পিস ভালো মাল বুঝে নেওয়া কনফার্ম হয়েছে!`);
+  };
+
+  // ৩. চালান লিস্ট টেবিলে ফেরত অংশে পরিষ্কারভাবে কার্টন ও পিস দেখানো
+  const baseRenderEvChallan = window.iceRenderEvChallanTable;
+  window.iceRenderEvChallanTable = function() {
+    if (typeof baseRenderEvChallan === 'function') baseRenderEvChallan();
+
+    const tbody = document.getElementById('ice-ev-challan-tbody');
+    if (!tbody) return;
+
+    const filterDate = document.getElementById('ice-ev-date')?.value || '';
+    const list = (iceDB.vanLoads || []).filter(v => !filterDate || v.date === filterDate);
+    if (list.length === 0) return;
+
+    // উপরের হলুদ কনফার্মেশন ব্যানার সারিগুলোতেও কার্টন-পিস বিস্তারিত দেখানো
+    const bannerRows = Array.from(tbody.rows).filter(r => r.cells.length === 1);
+    const menWithUnconfirmed = [...new Set(list.filter(v => !v.finalSettled && !v.ownerReceivedReturn).map(v => v.vanMan))];
+
+    bannerRows.forEach((bRow, idx) => {
+      const man = menWithUnconfirmed[idx];
+      if (!man) return;
+      const items = getCalculatedUnsoldItems(filterDate, man);
+      const itemBadges = items.map(it =>
+        `<span style="background:#fff; border:1px solid #f59e0b; padding:2px 6px; border-radius:4px; font-size:11.5px; display:inline-block; margin:2px 3px 0 0;">` +
+        `<b>${it.productName}:</b> ${it.retCarton} কার্টন ${it.retPiece} পিস (${it.returnPcs} পি)</span>`
+      ).join('');
+
+      bRow.cells[0].innerHTML = `
+        <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
+          <div>
+            <div>🚐 <strong>${man}</strong> — সম্ভাব্য অবিক্রিত ফেরত মাল:</div>
+            <div style="margin-top:3px;">${itemBadges}</div>
+          </div>
+          <button type="button" class="btn btn-success btn-sm" style="padding:8px 12px; font-size:13px;" onclick="iceConfirmOwnerReceivedReturn('${filterDate}', '${man}')">✅ ফেরত মাল বুঝে নিলাম</button>
+        </div>
+      `;
+    });
+
+    // প্রতিটি চালান সারির 'ফেরত মাল (ভালো)' কলাম আরও পরিষ্কার করা
+    const dataRows = Array.from(tbody.rows).filter(r => r.cells.length >= 5);
+    dataRows.forEach((row, i) => {
+      const v = list[i];
+      if (!v) return;
+      const ppc = Number(v.ppc) || 1;
+      const retPcs = Number(v.returnPieces) || 0;
+      const retC = Math.floor(retPcs / ppc);
+      const retP = retPcs % ppc;
+
+      row.cells[3].innerHTML = retPcs > 0
+        ? `<strong style="color:#15803d; font-size:13px;">${retC} কার্টন ${retP} পিস</strong><br><small style="color:#475569;">(মোট ${retPcs} পিস)</small>`
+        : `<span style="color:#64748b;">০ কার্টন ০ পিস</span>`;
+    });
+  };
+
+  // ৪. নিজে সেল করলে বা ডেলিভারিম্যান সেল করলে প্রতিটি ইনভয়েস প্রিন্টের নিচে বর্তমান ও পরবর্তী ক্যাম্পেইন দেখানো
+  window.iceOpenReceiptModal = function(inv) {
+    if (!inv) return;
+
+    const rows = (inv.items || []).map(i =>
+      `<tr>
+        <td colspan="3"><b>${i.productName}</b></td>
+      </tr>
+      <tr>
+        <td>${i.cartons}কা ${i.pieces}পি (+${i.bonus || 0}ফ্রি)</td>
+        <td style="text-align:right;">@৳${Number(i.effectiveRate || 0).toFixed(2)}</td>
+        <td class="rec-right">৳${i.lineTotal}</td>
+      </tr>`
+    ).join('');
+
+    // দোকানদারের বর্তমান ক্যাম্পেইন ও পরবর্তী ক্যাম্পেইন হিসাব
+    let campaignBoxHtml = '';
+    const isRetail = (typeof iceIsRetailCustomer === 'function')
+      ? iceIsRetailCustomer(inv.customerId)
+      : (inv.customerId == 1 || (inv.customerName || '').includes('খুচরা কাস্টমার'));
+
+    if (!isRetail) {
+      const cust = (iceDB.customers || []).find(c => Number(c.id) === Number(inv.customerId));
+      const totalSpend = (inv.campaignSpendAfter !== undefined)
+        ? Number(inv.campaignSpendAfter)
+        : (cust ? Number(cust.campaignSpend || 0) : 0);
+
+      const campInfo = (typeof iceGetCustomerCampaignInfo === 'function')
+        ? iceGetCustomerCampaignInfo(totalSpend)
+        : { current: null, next: null, needed: 0 };
+
+      const currentCampLine = campInfo.current
+        ? `<div><b>বর্তমান ক্যাম্পেইন:</b> ${campInfo.current.name} (টার্গেট: ৳${campInfo.current.target})</div>
+           <div><b>অর্জিত উপহার:</b> 🎁 ${campInfo.current.reward}</div>`
+        : `<div><b>বর্তমান ক্যাম্পেইন:</b> এখনো টার্গেট পূর্ণ হয়নি</div>`;
+
+      const nextCampLine = campInfo.next
+        ? `<div style="margin-top:3px; border-top:1px dotted #000; padding-top:3px;">
+             <b>পরবর্তী ক্যাম্পেইন:</b> ${campInfo.next.name} (টার্গেট: ৳${campInfo.next.target})<br>
+             <b>উপহার:</b> 🎁 ${campInfo.next.reward}<br>
+             <b>আর প্রয়োজন:</b> মাত্র <b>৳${campInfo.needed}</b> কেনাকাটা
+           </div>`
+        : `<div style="margin-top:3px; border-top:1px dotted #000; padding-top:3px;"><b>🎉 অভিনন্দন! সর্বোচ্চ ক্যাম্পেইন অর্জিত!</b></div>`;
+
+      campaignBoxHtml = `
+        <div class="rec-divider"></div>
+        <div style="border:1px dashed #000; padding:4px 5px; margin:4px 0; font-size:10px; line-height:1.35;">
+          <div style="text-align:center; font-weight:bold; border-bottom:1px solid #000; padding-bottom:2px; margin-bottom:3px;">
+            🏆 দোকানদার ক্যাম্পেইন স্ট্যাটাস
+          </div>
+          <div><b>মোট ক্যাম্পেইন ক্রয়:</b> ৳${totalSpend}</div>
+          ${currentCampLine}
+          ${nextCampLine}
+        </div>
+      `;
+    }
+
+    const html = `
+      <div class="rec-center">
+        <div class="rec-shop-name">${iceDB.settings.companyName}</div>
+        <div class="rec-info">${iceDB.settings.companyInfo}</div>
+      </div>
+      <div class="rec-divider"></div>
+      <div class="rec-info">ইনভয়েস: <b>#${inv.id}</b> | তাং: ${inv.date}</div>
+      <div class="rec-info">দোকানদার: <b>${inv.customerName}</b></div>
+      <div class="rec-info">পেমেন্ট: ${inv.payMethod || 'Cash'} | ভ্যান: ${inv.deliveryMan || ''}</div>
+      <div class="rec-divider"></div>
+      <table class="rec-table">
+        <thead>
+          <tr>
+            <th>বিবরণ</th>
+            <th style="text-align:right;">রেট</th>
+            <th class="rec-right">টাকা</th>
+          </tr>
+        </thead>
+        <tbody>${rows}</tbody>
+      </table>
+      <div class="rec-divider"></div>
+      <table class="rec-totals">
+        <tr><td>মোট বিল:</td><td class="rec-right">৳${inv.subtotal}</td></tr>
+        ${inv.discount > 0 ? `<tr><td>ডিসকাউন্ট:</td><td class="rec-right">-৳${inv.discount}</td></tr>` : ''}
+        <tr><td class="rec-grand">নিট বিল:</td><td class="rec-right rec-grand">৳${inv.netTotal}</td></tr>
+        <tr><td>জমা:</td><td class="rec-right">৳${inv.paid}</td></tr>
+        <tr><td>আজকের বাকি:</td><td class="rec-right">৳${inv.due}</td></tr>
+        <tr><td><b>সর্বমোট বাকি:</b></td><td class="rec-right"><b>৳${inv.totalCustomerDue}</b></td></tr>
+      </table>
+      ${campaignBoxHtml}
+      <div class="rec-divider"></div>
+      <div class="rec-center" style="margin-top:4px;">
+        <b>${iceDB.settings.receiptFooter}</b>
+      </div>
+    `;
+
+    if (typeof iceTriggerThermalPrint === 'function') {
+      iceTriggerThermalPrint(html);
+    }
+  };
+
+  // ৫. স্ক্রিন তাৎক্ষণিক রিফ্রেশ করা
+  setTimeout(function() {
+    if (typeof window.iceRenderEvChallanTable === 'function') {
+      window.iceRenderEvChallanTable();
+    }
+  }, 1900);
+})();
+</script>
 
 </body>
 </html>
