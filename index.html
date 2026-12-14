@@ -4115,5 +4115,114 @@
         runFinalSync(false);
     });
     </script>
+    <script>
+// === Firebase সঠিক লিংক ও অটো-ব্যাকআপ ফিক্স ===
+(function fixFirebaseSyncNow() {
+    const REAL_FIREBASE = "https://" + "mysupershoppos-default-rtdb" + "." + "firebaseio.com";
+    const origSetItem = Storage.prototype.setItem;
+    let isRestoring = false;
+    let timer = null;
+
+    function updateBadge(text, color) {
+        const badge = document.getElementById('cloud-sync-btn');
+        if (badge) {
+            badge.innerText = text;
+            badge.style.background = color;
+        }
+    }
+
+    // আসল Firebase-এ ডাটা আপলোড (Push)
+    window.pushAllToFirebase = async function() {
+        if (!navigator.onLine) {
+            updateBadge('📴 অফলাইন লোকাল সেভ', '#b45309');
+            return;
+        }
+        updateBadge('⏳ সেভ হচ্ছে...', '#0284c7');
+        try {
+            const now = Date.now();
+            const payload = { _lastUpdated: now };
+            for (let i = 0; i < localStorage.length; i++) {
+                const k = localStorage.key(i);
+                if (k && k.startsWith('pos_') && k !== 'pos_cloud_last_sync') {
+                    payload[k] = localStorage.getItem(k);
+                }
+            }
+            const res = await fetch(REAL_FIREBASE + "/pos_backup_live.json", {
+                method: 'PUT',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(payload)
+            });
+            if (res.ok) {
+                origSetItem.call(localStorage, 'pos_cloud_last_sync', String(now));
+                const timeStr = new Date(now).toLocaleTimeString('bn-BD', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+                updateBadge('☁️ অটো-ব্যাকআপ চালু | ' + timeStr, '#15803d');
+            } else {
+                updateBadge('⚠️ লোকাল সেভড', '#b45309');
+            }
+        } catch (err) {
+            updateBadge('📴 অফলাইন লোকাল সেভ', '#b45309');
+        }
+    };
+
+    // আসল Firebase থেকে ডাটা ডাউনলোড (Pull)
+    window.runFinalSync = async function(manual = false) {
+        if (!navigator.onLine) {
+            updateBadge('📴 অফলাইন লোকাল সেভ', '#b45309');
+            return;
+        }
+        updateBadge('🔄 যাচাই হচ্ছে...', '#0284c7');
+        try {
+            const res = await fetch(REAL_FIREBASE + "/pos_backup_live.json");
+            const cloud = await res.json();
+            if (cloud && typeof cloud === 'object' && (cloud.pos_products || cloud.pos_sales)) {
+                const localT = parseInt(localStorage.getItem('pos_cloud_last_sync') || '0', 10);
+                const cloudT = parseInt(cloud._lastUpdated || '0', 10);
+                if (cloudT > localT || manual) {
+                    isRestoring = true;
+                    Object.keys(cloud).forEach(k => {
+                        if (k.startsWith('pos_')) origSetItem.call(localStorage, k, cloud[k]);
+                    });
+                    origSetItem.call(localStorage, 'pos_cloud_last_sync', String(cloudT));
+                    isRestoring = false;
+                    if (manual) {
+                        alert('✅ ক্লাউড থেকে সর্বশেষ ডাটা আপডেট হয়েছে!');
+                        location.reload();
+                        return;
+                    }
+                }
+                const showTime = new Date(cloudT || Date.now()).toLocaleTimeString('bn-BD', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+                updateBadge('☁️ অটো-ব্যাকআপ চালু | ' + showTime, '#15803d');
+            } else {
+                await window.pushAllToFirebase();
+            }
+        } catch (err) {
+            updateBadge('📴 অফলাইন লোকাল সেভ', '#b45309');
+        }
+    };
+
+    // আইসক্রিম ডাটা সিঙ্ক ফিক্স
+    window.icePushCloudSafe = function() {
+        if (!navigator.onLine || typeof window.iceDB === 'undefined') return;
+        fetch(REAL_FIREBASE + "/icecream_backup_live.json", {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ data: JSON.stringify(window.iceDB), _updatedAt: Date.now() })
+        }).catch(() => {});
+    };
+
+    // যেকোনো পরিবর্তনে অটো-সেভ চালু করা
+    localStorage.setItem = function(key, val) {
+        origSetItem.call(localStorage, key, val);
+        if (!isRestoring && key && key.startsWith('pos_') && key !== 'pos_cloud_last_sync') {
+            clearTimeout(timer);
+            timer = setTimeout(window.pushAllToFirebase, 700);
+        }
+    };
+
+    // সাথে সাথে একবার চালিয়ে বাটন ঠিক করা
+    window.runFinalSync(false);
+})();
+</script>
+
 </body>
 </html>
