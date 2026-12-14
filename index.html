@@ -4526,6 +4526,388 @@
     if (typeof window.iceRefreshAllUI === 'function') window.iceRefreshAllUI();
 })();
 </script>
+<script>
+// === সম্পূর্ণ অরিজিনাল আইসক্রিম ডিস্ট্রিবিউশন ইঞ্জিন ও ক্লাউড রিস্টোর ফিক্স ===
+(function restoreFullIceCreamEngine() {
+  const REAL_FIREBASE = "https://" + "mysupershoppos-default-rtdb" + "." + "firebaseio.com";
+  const ICE_KEY = 'icecream_enterprise_pos_v3';
+
+  // ১. ক্লাউড থেকে আইসক্রিমের সব ডাটা (ডেলিভারিম্যান, পিন, চালান, সেল, দোকানদার) ফিরিয়ে আনা
+  async function pullFullIceCreamFromCloud() {
+    if (!navigator.onLine) return;
+    try {
+      const res = await fetch(REAL_FIREBASE + "/icecream_backup_live.json");
+      const cloud = await res.json();
+      if (cloud && cloud.data) {
+        const parsed = JSON.parse(cloud.data);
+        if (parsed && typeof parsed === 'object') {
+          window.iceDB = Object.assign({}, window.iceDB || {}, parsed);
+          localStorage.setItem(ICE_KEY, JSON.stringify(window.iceDB));
+          window.iceRefreshAllUI();
+        }
+      }
+    } catch (e) {}
+  }
+
+  window.icePushCloudSafe = function() {
+    if (!navigator.onLine || typeof window.iceDB === 'undefined') return;
+    fetch(REAL_FIREBASE + "/icecream_backup_live.json", {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ data: JSON.stringify(window.iceDB), _updatedAt: Date.now() })
+    }).catch(() => {});
+  };
+
+  window.iceSaveDB = function() {
+    localStorage.setItem(ICE_KEY, JSON.stringify(iceDB));
+    window.iceRefreshAllUI();
+    window.icePushCloudSafe();
+  };
+
+  // ২. রুট ফিল্টার, অটো-বোনাস, ক্যাম্পেইন ও POS বিলিং ফাংশনসমূহ
+  window.iceIsRetailCustomer = function(custId) {
+    const c = (iceDB.customers || []).find(x => x.id == custId);
+    return c && (c.id == 1 || (c.name || '').includes('খুচরা কাস্টমার'));
+  };
+
+  window.iceGetCustomerCampaignInfo = function(spend) {
+    const sorted = [...(iceDB.campaigns || [])].sort((a, b) => a.target - b.target);
+    let current = null, next = null;
+    for (let c of sorted) {
+      if (spend >= c.target) current = c;
+      else if (!next) next = c;
+    }
+    return { current, next, needed: next ? (next.target - spend) : 0 };
+  };
+
+  window.iceGetCustomerPeriodSpend = function(custId) {
+    const now = new Date();
+    const weekAgo = new Date(now.getTime() - 7 * 86400000);
+    const curMonth = now.toISOString().slice(0, 7);
+    let weekly = 0, monthly = 0;
+    (iceDB.sales || []).filter(s => s.customerId == custId && !s.pendingApproval).forEach(s => {
+      if (new Date(s.date) >= weekAgo) weekly += Number(s.netTotal) || 0;
+      if ((s.date || '').startsWith(curMonth)) monthly += Number(s.netTotal) || 0;
+    });
+    return { weekly, monthly };
+  };
+
+  window.iceFilterPosCustomersByRoute = function() {
+    const route = document.getElementById('ice-pos-route-filter')?.value || '';
+    const custEl = document.getElementById('ice-pos-customer');
+    if (!custEl) return;
+    const prev = custEl.value;
+    const list = route ? (iceDB.customers || []).filter(c => (c.route || '') === route) : (iceDB.customers || []);
+    custEl.innerHTML = list.map(c => `<option value="${c.id}">${c.name}${c.route ? ' [' + c.route + ']' : ''}${c.phone ? ' (' + c.phone + ')' : ''}</option>`).join('') || '<option value="">কোনো দোকান নেই</option>';
+    if (prev && list.some(c => String(c.id) === String(prev))) custEl.value = prev;
+    iceUpdateCustomerCampaignStatus();
+  };
+
+  window.iceUpdateCustomerCampaignStatus = function() {
+    const custId = document.getElementById('ice-pos-customer')?.value;
+    const cust = (iceDB.customers || []).find(c => c.id == custId);
+    const box = document.getElementById('ice-pos-customer-campaign-box');
+    if (!box || !cust) return;
+    if (iceIsRetailCustomer(cust.id)) {
+      box.innerHTML = `<div><strong>কাস্টমার ধরন:</strong> <span class="ice-badge ib-amber">খুচরা কাস্টমার</span> | <strong>বাকি:</strong> ৳${cust.due || 0}</div>`;
+      return;
+    }
+    const camp = iceGetCustomerCampaignInfo(cust.campaignSpend || 0);
+    box.innerHTML = `<div><strong>রুট:</strong> ${cust.route || 'সাধারণ'} | <strong>পূর্বের বাকি:</strong> <span style="color:#dc2626; font-weight:bold;">৳${cust.due || 0}</span> | <strong>ক্যাম্পেইন ক্রয়:</strong> ৳${cust.campaignSpend || 0}</div>
+      <div style="margin-top:4px;"><strong>বর্তমান ক্যাম্পেইন:</strong> <span class="ice-badge ib-green">${camp.current ? camp.current.name + ' (' + camp.current.reward + ')' : 'চলমান'}</span></div>
+      <div style="margin-top:3px;"><strong>পরবর্তী টার্গেট:</strong> ${camp.next ? `<span class="ice-badge ib-blue">${camp.next.name}</span> পেতে আর <strong>৳${camp.needed}</strong> কিনতে হবে` : 'সর্বোচ্চ ক্যাম্পেইন অর্জিত!'}</div>`;
+  };
+
+  window.iceRevertSaleEffects = function(saleId) {
+    const old = (iceDB.sales || []).find(s => String(s.id) === String(saleId));
+    if (!old || old.pendingApproval) return;
+    (old.items || []).forEach(it => {
+      const p = (iceDB.products || []).find(x => x.id === it.productId);
+      if (p) p.stockPieces += Number(it.totalPieces) || 0;
+    });
+    const c = (iceDB.customers || []).find(x => x.id === old.customerId);
+    if (c) {
+      c.due = (Number(c.due) || 0) - (Number(old.due) || 0);
+      if (!iceIsRetailCustomer(c.id)) c.campaignSpend = Math.max(0, (Number(c.campaignSpend) || 0) - (Number(old.netTotal) || 0));
+    }
+  };
+
+  window.iceEditSale = function(saleId) {
+    const s = (iceDB.sales || []).find(x => String(x.id) === String(saleId));
+    if (!s) return;
+    iceEditingSaleId = s.id;
+    iceCart = JSON.parse(JSON.stringify(s.items));
+    document.getElementById('ice-pos-route-filter').value = '';
+    iceFilterPosCustomersByRoute();
+    document.getElementById('ice-pos-customer').value = s.customerId;
+    document.getElementById('ice-pos-discount').value = s.discount || 0;
+    document.getElementById('ice-pos-paid').value = s.paid || 0;
+    document.getElementById('ice-pos-date').value = s.date;
+    document.getElementById('ice-pos-pay-method').value = s.payMethod || 'Cash';
+    document.getElementById('ice-editing-invoice-id').innerText = s.id;
+    document.getElementById('ice-edit-sale-banner').style.display = 'flex';
+    iceRenderCartFull();
+    iceSwitchSubTab('ice-pos', document.getElementById('ice-subnav-pos'));
+  };
+
+  window.iceCancelEditSale = function() {
+    iceEditingSaleId = null;
+    iceCart = [];
+    document.getElementById('ice-edit-sale-banner').style.display = 'none';
+    iceRenderCartFull();
+  };
+
+  window.iceDeleteSale = function(saleId) {
+    if (!confirm('আপনি কি নিশ্চিত এই সেল ইনভয়েসটি ডিলিট করতে চান?')) return;
+    iceRevertSaleEffects(saleId);
+    iceDB.sales = (iceDB.sales || []).filter(s => String(s.id) !== String(saleId));
+    iceSaveDB();
+  };
+
+  function iceRenderCartFull() {
+    const tbody = document.getElementById('ice-pos-cart-body');
+    if (!tbody) return;
+    let sub = 0;
+    tbody.innerHTML = iceCart.map((it, idx) => {
+      sub += it.lineTotal;
+      return `<tr><td><strong>${it.productName}</strong></td><td>${it.cartons}</td><td>${it.pieces}</td><td><span class="ice-badge ib-green">+${it.bonus} ফ্রি</span></td><td><strong>${it.totalPieces}</strong></td><td>৳${it.effectiveRate.toFixed(2)}</td><td><strong>৳${it.lineTotal}</strong></td><td><button type="button" class="btn btn-danger btn-sm" onclick="iceCart.splice(${idx},1); (${iceRenderCartFull.toString()})();">X</button></td></tr>`;
+    }).join('');
+    document.getElementById('ice-pos-subtotal').value = sub;
+    iceCalculatePosTotals();
+  }
+
+  window.iceOpenReceiptModal = function(inv) {
+    if (!inv) return;
+    const rows = (inv.items || []).map(i => `<tr><td colspan="3"><b>${i.productName}</b></td></tr><tr><td>${i.cartons}কা ${i.pieces}পি (+${i.bonus || 0}ফ্রি)</td><td style="text-align:right;">@৳${Number(i.effectiveRate || 0).toFixed(2)}</td><td class="rec-right">৳${i.lineTotal}</td></tr>`).join('');
+    let campHtml = '';
+    if (!iceIsRetailCustomer(inv.customerId)) {
+      const cust = (iceDB.customers || []).find(c => c.id == inv.customerId);
+      const spend = inv.campaignSpendAfter ?? (cust ? cust.campaignSpend : 0);
+      const camp = iceGetCustomerCampaignInfo(spend || 0);
+      campHtml = `<div class="rec-divider"></div><div style="border:1px dashed #000; padding:4px; font-size:10px;"><div><b>মোট ক্যাম্পেইন ক্রয়:</b> ৳${spend}</div><div><b>বর্তমান:</b> ${camp.current ? camp.current.name + ' (' + camp.current.reward + ')' : 'চলমান'}</div><div><b>পরবর্তী:</b> ${camp.next ? camp.next.name + ' (আর ৳' + camp.needed + ')' : 'সর্বোচ্চ অর্জিত!'}</div></div>`;
+    }
+    const area = document.getElementById('thermal-receipt-area');
+    area.innerHTML = `<div class="rec-center"><div class="rec-shop-name">${iceDB.settings.companyName}</div><div class="rec-info">${iceDB.settings.companyInfo}</div></div><div class="rec-divider"></div><div class="rec-info">ইনভয়েস: <b>#${inv.id}</b> | তাং: ${inv.date}</div><div class="rec-info">দোকানদার: <b>${inv.customerName}</b></div><div class="rec-info">পেমেন্ট: ${inv.payMethod || 'Cash'} | ভ্যান: ${inv.deliveryMan || ''}</div><div class="rec-divider"></div><table class="rec-table"><thead><tr><th>বিবরণ</th><th style="text-align:right;">রেট</th><th class="rec-right">টাকা</th></tr></thead><tbody>${rows}</tbody></table><div class="rec-divider"></div><table class="rec-totals"><tr><td>মোট বিল:</td><td class="rec-right">৳${inv.subtotal}</td></tr>${inv.discount > 0 ? `<tr><td>ডিসকাউন্ট:</td><td class="rec-right">-৳${inv.discount}</td></tr>` : ''}<tr><td class="rec-grand">নিট বিল:</td><td class="rec-right rec-grand">৳${inv.netTotal}</td></tr><tr><td>জমা:</td><td class="rec-right">৳${inv.paid}</td></tr><tr><td>আজকের বাকি:</td><td class="rec-right">৳${inv.due}</td></tr><tr><td><b>সর্বমোট বাকি:</b></td><td class="rec-right"><b>৳${inv.totalCustomerDue}</b></td></tr></table>${campHtml}<div class="rec-center" style="margin-top:6px;"><b>${iceDB.settings.receiptFooter}</b></div><div class="thermal-bottom-feed"><div>.</div><div>- - - - - - - - - -</div></div>`;
+    setTimeout(() => { window.print(); setTimeout(() => { area.innerHTML = ''; }, 700); }, 150);
+  };
+
+  // ৩. ডেলিভারিম্যান ও স্টাফ পিন ম্যানেজমেন্ট, ভ্যান চালান এবং লেজার
+  window.iceAddStaffUser = function() {
+    const name = document.getElementById('ice-new-staff-name')?.value.trim();
+    const pin = document.getElementById('ice-new-staff-pin')?.value.trim();
+    const route = document.getElementById('ice-new-staff-route')?.value.trim();
+    if (!name || pin.length < 4) return alert('নাম ও কমপক্ষে ৪ সংখ্যার পিন দিন!');
+    if (!Array.isArray(iceDB.staffUsers)) iceDB.staffUsers = [];
+    iceDB.staffUsers.push({ id: Date.now(), name, pin, route });
+    document.getElementById('ice-new-staff-name').value = '';
+    document.getElementById('ice-new-staff-pin').value = '';
+    document.getElementById('ice-new-staff-route').value = '';
+    iceSaveDB();
+  };
+  window.iceDeleteStaffUser = function(id) { iceDB.staffUsers = (iceDB.staffUsers || []).filter(s => s.id != id); iceSaveDB(); };
+
+  window.iceUpdateEvPreview = function() {
+    const prod = (iceDB.products || []).find(p => p.id == document.getElementById('ice-ev-product')?.value);
+    const c = parseInt(document.getElementById('ice-ev-carton')?.value) || 0;
+    const p = parseInt(document.getElementById('ice-ev-piece')?.value) || 0;
+    const box = document.getElementById('ice-ev-preview-box');
+    if (!prod || !box) return;
+    const totalPcs = (c * prod.ppc) + p;
+    box.innerHTML = `মোট পিস: <strong>${totalPcs} পিস</strong> | চালান বিক্রয়মূল্য: <strong style="color:#0369a1;">৳${(c * prod.sellCarton) + (p * prod.sellPiece)}</strong>`;
+  };
+
+  window.iceAddEnterpriseVanLoad = function() {
+    const date = document.getElementById('ice-ev-date')?.value || iceTodayStr();
+    const vanMan = document.getElementById('ice-ev-man')?.value;
+    const routeName = document.getElementById('ice-ev-route')?.value || 'সাধারণ রুট';
+    const prod = (iceDB.products || []).find(p => p.id == document.getElementById('ice-ev-product')?.value);
+    const cartons = parseInt(document.getElementById('ice-ev-carton')?.value) || 0;
+    const pieces = parseInt(document.getElementById('ice-ev-piece')?.value) || 0;
+    if (!vanMan || !prod || (cartons * prod.ppc + pieces) <= 0) return alert('সঠিক ডেলিভারিম্যান ও পরিমাণ দিন!');
+    if (!Array.isArray(iceDB.vanLoads)) iceDB.vanLoads = [];
+    iceDB.vanLoads.unshift({ id: 'CH-' + Date.now().toString().slice(-5), date, vanMan, routeName, productId: prod.id, productName: prod.name, ppc: prod.ppc, cartons, pieces, loadPieces: (cartons * prod.ppc) + pieces, challanValue: (cartons * prod.sellCarton) + (pieces * prod.sellPiece), driverConfirmed: false, returnPieces: 0, ownerReceivedReturn: false, finalSettled: false });
+    document.getElementById('ice-ev-carton').value = 0;
+    document.getElementById('ice-ev-piece').value = 0;
+    iceSaveDB();
+  };
+
+  window.iceForceDeleteEvChallan = function(id) {
+    if (!confirm('এই চালানটি ডিলিট করতে চান?')) return;
+    iceDB.vanLoads = (iceDB.vanLoads || []).filter(v => String(v.id) !== String(id));
+    iceSaveDB();
+  };
+
+  window.iceClearAllChallans = function() {
+    if (!confirm('সকল চালান খালি করতে চান?')) return;
+    iceDB.vanLoads = [];
+    iceSaveDB();
+  };
+
+  window.iceRenderEvChallanTable = function() {
+    const tbody = document.getElementById('ice-ev-challan-tbody');
+    if (!tbody) return;
+    const fDate = document.getElementById('ice-ev-date')?.value || '';
+    const list = (iceDB.vanLoads || []).filter(v => !fDate || v.date === fDate);
+    tbody.innerHTML = list.map(v => `<tr><td><strong>🚐 ${v.vanMan}</strong><br><small>${v.date}</small></td><td><strong>${v.productName}</strong></td><td>${v.loadPieces} পি (৳${v.challanValue || 0})</td><td>${v.returnPieces || 0} পি</td><td><button type="button" class="btn btn-danger btn-sm" onclick="iceForceDeleteEvChallan('${v.id}')">🗑️</button></td></tr>`).join('') || '<tr><td colspan="5" style="text-align:center;">কোনো চালান নেই।</td></tr>';
+  };
+
+  // ৪. প্রোডাক্ট, দোকানদার, ড্যামেজ, ফ্রিজ, খরচ, পারচেস ও ক্যাম্পেইন সেভ ফাংশনসমূহ
+  window.iceSaveProduct = function() {
+    const id = document.getElementById('ice-edit-prod-id')?.value;
+    const name = document.getElementById('ice-prod-name')?.value.trim();
+    const ppc = parseInt(document.getElementById('ice-prod-ppc')?.value) || 24;
+    const buyCarton = parseFloat(document.getElementById('ice-prod-buy-carton')?.value) || 0;
+    const sellCarton = parseFloat(document.getElementById('ice-prod-sell-carton')?.value) || 0;
+    const sellPiece = parseFloat(document.getElementById('ice-prod-sell-piece')?.value) || 0;
+    const stockPieces = parseInt(document.getElementById('ice-prod-stock-pieces')?.value) || 0;
+    const expiryDate = document.getElementById('ice-prod-expiry')?.value || '';
+    if (!name) return alert('নাম লিখুন!');
+    if (id) Object.assign(iceDB.products.find(p => p.id == id), { name, ppc, buyCarton, sellCarton, sellPiece, stockPieces, expiryDate });
+    else iceDB.products.push({ id: Date.now(), name, ppc, buyCarton, sellCarton, sellPiece, stockPieces, expiryDate });
+    document.getElementById('ice-edit-prod-id').value = ''; document.getElementById('ice-prod-name').value = '';
+    iceSaveDB();
+  };
+
+  window.iceSaveCustomer = function() {
+    const id = document.getElementById('ice-edit-cust-id')?.value;
+    const name = document.getElementById('ice-cust-name')?.value.trim();
+    const phone = document.getElementById('ice-cust-phone')?.value.trim();
+    const route = document.getElementById('ice-cust-route')?.value.trim();
+    const address = document.getElementById('ice-cust-address')?.value.trim();
+    const due = parseFloat(document.getElementById('ice-cust-due')?.value) || 0;
+    if (!name) return alert('দোকানদারের নাম লিখুন!');
+    if (id) Object.assign(iceDB.customers.find(c => c.id == id), { name, phone, route, address, due });
+    else iceDB.customers.push({ id: Date.now(), name, phone, route, address, due, campaignSpend: 0 });
+    ['ice-edit-cust-id', 'ice-cust-name', 'ice-cust-phone', 'ice-cust-route', 'ice-cust-address'].forEach(i => document.getElementById(i).value = '');
+    document.getElementById('ice-cust-due').value = 0;
+    iceSaveDB();
+  };
+
+  window.iceCollectCustomerDue = function() {
+    const id = parseInt(document.getElementById('ice-due-cust-select')?.value);
+    const amt = parseFloat(document.getElementById('ice-due-collect-amount')?.value) || 0;
+    const c = (iceDB.customers || []).find(x => x.id === id);
+    if (!c || amt <= 0) return alert('সঠিক টাকা লিখুন!');
+    c.due = (Number(c.due) || 0) - amt;
+    document.getElementById('ice-due-collect-amount').value = 0;
+    iceSaveDB();
+    alert('✅ বাকি জমা হয়েছে!');
+  };
+
+  window.iceAddOfferRule = function() {
+    iceDB.offers.push({ id: Date.now(), productId: parseInt(document.getElementById('ice-offer-product')?.value), minCarton: parseInt(document.getElementById('ice-offer-min-carton')?.value) || 1, freePieces: parseInt(document.getElementById('ice-offer-free-pieces')?.value) || 1 });
+    iceSaveDB();
+  };
+
+  window.iceAddCampaignRule = function() {
+    const name = document.getElementById('ice-camp-name')?.value.trim();
+    const target = parseFloat(document.getElementById('ice-camp-target')?.value) || 0;
+    const rewardType = document.getElementById('ice-camp-reward-type')?.value;
+    const prodId = parseInt(document.getElementById('ice-camp-prod-id')?.value);
+    const rewardVal = parseFloat(document.getElementById('ice-camp-reward-val')?.value) || 0;
+    const reward = document.getElementById('ice-camp-reward')?.value.trim() || (rewardType === 'product' ? `${rewardVal} পিস ফ্রি` : `৳${rewardVal} নগদ`);
+    if (!name || target <= 0) return;
+    iceDB.campaigns.push({ id: Date.now(), name, target, reward, rewardType, productId: prodId, rewardVal });
+    iceSaveDB();
+  };
+
+  // ৫. পূর্ণাঙ্গ UI রিফ্রেশ (ডেলিভারিম্যান ও পিনসহ সব টেবিল দেখানো)
+  window.iceRefreshAllUI = function() {
+    if (!window.iceDB) return;
+    document.getElementById('ice-header-company-name').innerText = iceDB.settings.companyName || 'আইসক্রিম ডিস্ট্রিবিউশন';
+    if (document.getElementById('ice-set-company-name')) document.getElementById('ice-set-company-name').value = iceDB.settings.companyName || '';
+    if (document.getElementById('ice-set-company-info')) document.getElementById('ice-set-company-info').value = iceDB.settings.companyInfo || '';
+    if (document.getElementById('ice-set-receipt-footer')) document.getElementById('ice-set-receipt-footer').value = iceDB.settings.receiptFooter || '';
+    if (document.getElementById('ice-set-owner-pin')) document.getElementById('ice-set-owner-pin').value = iceDB.settings.ownerPin || '1234';
+    if (document.getElementById('ice-set-staff-pin')) document.getElementById('ice-set-staff-pin').value = iceDB.settings.staffPin || '0000';
+
+    const prodOpts = (iceDB.products || []).map(p => `<option value="${p.id}">${p.name} (৳${p.sellCarton}/কা | ৳${p.sellPiece}/পি)</option>`).join('');
+    ['ice-pos-product', 'ice-ev-product', 'ice-pur-product', 'ice-offer-product', 'ice-camp-prod-id', 'ice-dmg-product'].forEach(id => {
+      const el = document.getElementById(id);
+      if (el) { const pv = el.value; el.innerHTML = prodOpts; if (pv) el.value = pv; }
+    });
+
+    const routes = [...new Set([...(iceDB.customers || []).map(c => c.route), ...(iceDB.staffUsers || []).map(s => s.route)].filter(Boolean))];
+    const routeOpts = '<option value="">সকল রুট / এলাকা</option>' + routes.map(r => `<option value="${r}">${r}</option>`).join('');
+    ['ice-pos-route-filter', 'ice-filter-cust-route'].forEach(id => {
+      const el = document.getElementById(id);
+      if (el) { const pv = el.value; el.innerHTML = routeOpts; if (pv) el.value = pv; }
+    });
+    const evRoute = document.getElementById('ice-ev-route');
+    if (evRoute) evRoute.innerHTML = routes.map(r => `<option value="${r}">${r}</option>`).join('') || '<option value="সাধারণ রুট">সাধারণ রুট</option>';
+
+    const staffOpts = (iceDB.staffUsers || []).map(s => `<option value="${s.name}">🚐 ${s.name}</option>`).join('');
+    ['ice-ev-man', 'ice-ev-settle-man', 'ice-dm-due-pay-man', 'ice-sl-man-filter'].forEach(id => {
+      const el = document.getElementById(id);
+      if (el) { const pv = el.value; el.innerHTML = staffOpts; if (pv) el.value = pv; }
+    });
+    const posDeliv = document.getElementById('ice-pos-deliveryman');
+    if (posDeliv) posDeliv.innerHTML = '<option value="সরাসরি কাউন্টার">সরাসরি কাউন্টার</option>' + staffOpts;
+
+    const custOpts = (iceDB.customers || []).map(c => `<option value="${c.id}">${c.name} (${c.route || ''})</option>`).join('');
+    ['ice-due-cust-select', 'ice-frz-customer'].forEach(id => { const el = document.getElementById(id); if (el) el.innerHTML = custOpts; });
+    iceFilterPosCustomersByRoute();
+
+    // ডেলিভারিম্যান ও স্টাফ পিন টেবিল
+    const stBody = document.getElementById('ice-staff-users-tbody');
+    if (stBody) {
+      stBody.innerHTML = (iceDB.staffUsers || []).map(s => `<tr><td><strong>🚐 ${s.name}</strong></td><td><span class="ice-badge ib-purple">${s.pin}</span></td><td>${s.route || 'সব রুট'}</td><td><button type="button" class="btn btn-danger btn-sm" onclick="iceDeleteStaffUser(${s.id})">🗑️</button></td></tr>`).join('');
+    }
+
+    // প্রোডাক্ট টেবিল
+    const pBody = document.getElementById('ice-product-list-body');
+    if (pBody) {
+      pBody.innerHTML = (iceDB.products || []).map(p => `<tr><td><strong>${p.name}</strong></td><td>${p.ppc} পি</td><td>৳${p.sellCarton} / ৳${p.sellPiece}</td><td><span class="ice-badge ib-green">${Math.floor(p.stockPieces / p.ppc)}কা ${p.stockPieces % p.ppc}পি (${p.stockPieces}পি)</span></td><td>${p.expiryDate || '-'}</td><td><button type="button" class="btn btn-danger btn-sm" onclick="iceDB.products=iceDB.products.filter(x=>x.id!==${p.id}); iceSaveDB();">🗑️</button></td></tr>`).join('');
+    }
+
+    // দোকানদার টেবিল
+    const fRoute = document.getElementById('ice-filter-cust-route')?.value || '';
+    const cBody = document.getElementById('ice-customer-list-body');
+    if (cBody) {
+      cBody.innerHTML = (iceDB.customers || []).filter(c => !fRoute || c.route === fRoute).map(c => {
+        const per = iceGetCustomerPeriodSpend(c.id);
+        const camp = iceGetCustomerCampaignInfo(c.campaignSpend || 0);
+        return `<tr><td><strong>${c.name}</strong> <span class="ice-badge ib-purple">${c.route || ''}</span><br><small>${c.phone || ''}</small></td><td>সপ্তাহ: ৳${per.weekly}<br>মাস: ৳${per.monthly}</td><td>৳${c.campaignSpend || 0} <span class="ice-badge ib-blue">${camp.current ? camp.current.name : 'চলমান'}</span></td><td style="color:#dc2626; font-weight:bold;">৳${c.due || 0}</td><td>-</td><td>${c.id != 1 ? `<button type="button" class="btn btn-danger btn-sm" onclick="iceDB.customers=iceDB.customers.filter(x=>x.id!==${c.id}); iceSaveDB();">🗑️</button>` : '-'}</td></tr>`;
+      }).join('');
+    }
+
+    // অফার ও ক্যাম্পেইন টেবিল
+    if (document.getElementById('ice-offer-rules-body')) {
+      document.getElementById('ice-offer-rules-body').innerHTML = (iceDB.offers || []).map(o => {
+        const pr = (iceDB.products || []).find(p => p.id == o.productId);
+        return `<tr><td>${pr ? pr.name : '-'}</td><td>${o.minCarton} কার্টন</td><td>${o.freePieces} পিস ফ্রি</td><td><button type="button" class="btn btn-danger btn-sm" onclick="iceDB.offers=iceDB.offers.filter(x=>x.id!==${o.id}); iceSaveDB();">×</button></td></tr>`;
+      }).join('');
+    }
+    if (document.getElementById('ice-campaign-rules-body')) {
+      document.getElementById('ice-campaign-rules-body').innerHTML = (iceDB.campaigns || []).map(c => `<tr><td><strong>${c.name}</strong></td><td>৳${c.target}</td><td>${c.reward}</td><td><button type="button" class="btn btn-danger btn-sm" onclick="iceDB.campaigns=iceDB.campaigns.filter(x=>x.id!==${c.id}); iceSaveDB();">×</button></td></tr>`).join('');
+    }
+
+    // সেল হিস্ট্রি ও রিপোর্ট
+    const sBody = document.getElementById('ice-sales-history-body');
+    if (sBody) {
+      sBody.innerHTML = (iceDB.sales || []).map(s => {
+        const itemsTxt = (s.items || []).map(i => `${i.productName} (${i.cartons}কা ${i.pieces}পি)`).join(', ');
+        const safeJson = JSON.stringify(s).replace(/'/g, "&#39;");
+        const gpsBtn = (s.gpsLocation && s.gpsLocation.lat) ? `<button type="button" class="btn btn-success btn-sm" onclick="iceOpenSaleLocationMap(${s.gpsLocation.lat}, ${s.gpsLocation.lng})">📍 Map</button>` : '';
+        return `<tr><td><strong>#${s.id}</strong></td><td>${s.date}</td><td><strong>${s.customerName}</strong><br><small>🚐 ${s.deliveryMan || ''}</small></td><td>${itemsTxt}</td><td>${s.payMethod || 'Cash'}</td><td><strong>৳${s.netTotal}</strong></td><td style="color:#16a34a;">৳${s.paid}</td><td style="color:#dc2626;">৳${s.due}</td><td style="white-space:nowrap;"><button type="button" class="btn btn-primary btn-sm" onclick='iceOpenReceiptModal(${safeJson})'>🖨️</button> <button type="button" class="btn btn-warning btn-sm" onclick="iceEditSale('${s.id}')">✏️</button> <button type="button" class="btn btn-danger btn-sm" onclick="iceDeleteSale('${s.id}')">🗑️</button> ${gpsBtn}</td></tr>`;
+      }).join('') || '<tr><td colspan="9" style="text-align:center;">কোনো সেল রেকর্ড নেই।</td></tr>';
+    }
+
+    iceRenderEvChallanTable();
+    iceUpdateEvPreview();
+    if (typeof iceUpdatePosProductPreview === 'function') iceUpdatePosProductPreview();
+  };
+
+  // শুরুতে সব তারিখ বসানো ও ক্লাউড থেকে ডাটা টেনে আনা
+  ['ice-pos-date', 'ice-pur-date', 'ice-due-collect-date', 'ice-ev-date', 'ice-ev-settle-date', 'ice-dm-due-pay-date', 'ice-dmg-date', 'ice-exp-date'].forEach(id => {
+    const el = document.getElementById(id);
+    if (el && !el.value) el.value = iceTodayStr();
+  });
+
+  window.iceRefreshAllUI();
+  pullFullIceCreamFromCloud();
+})();
+</script>
 
 </body>
 </html>
