@@ -26647,6 +26647,363 @@ setTimeout(function initIceCreamModuleFinal() {
   }, 2400);
 })();
 </script>
+<!-- ==================== ডেলিভারিম্যান মোবাইল-ফ্রেন্ডলি আপগ্রেড (শুধু Staff মোডের জন্য) ==================== -->
+<style>
+  /* শুধুমাত্র ডেলিভারিম্যান মোডে (body.ice-staff-only-mode) মোবাইল অ্যাপের মতো সহজ ও বড় ডিজাইন */
+  body.ice-staff-only-mode {
+    background: #f1f5f9 !important;
+    padding-bottom: 78px !important; /* নিচের ফিক্সড মেনুবারের জায়গা */
+  }
+  body.ice-staff-only-mode .container {
+    padding: 0 8px !important;
+    margin: 8px auto !important;
+    max-width: 100% !important;
+  }
+  body.ice-staff-only-mode #icecream-tab .ice-header {
+    padding: 10px 12px !important;
+    border-radius: 8px !important;
+  }
+  body.ice-staff-only-mode #icecream-tab .ice-header h2 {
+    font-size: 16px !important;
+  }
+
+  /* উপরের সাব-নেভিগেশন লুকিয়ে নিচে মোবাইল অ্যাপের মতো বড় ফিক্সড নেভিগেশন বার */
+  body.ice-staff-only-mode #icecream-tab .ice-subnav {
+    display: none !important;
+  }
+  #ice-mobile-bottom-nav {
+    display: none;
+  }
+  body.ice-staff-only-mode #ice-mobile-bottom-nav {
+    display: grid !important;
+    grid-template-columns: repeat(4, 1fr);
+    position: fixed;
+    bottom: 0;
+    left: 0;
+    right: 0;
+    background: #0f172a;
+    border-top: 2px solid #0284c7;
+    z-index: 99990;
+    box-shadow: 0 -4px 12px rgba(0,0,0,0.25);
+  }
+  #ice-mobile-bottom-nav button {
+    background: none;
+    border: none;
+    color: #cbd5e1;
+    padding: 9px 4px;
+    font-size: 11.5px;
+    font-weight: 700;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 3px;
+    cursor: pointer;
+  }
+  #ice-mobile-bottom-nav button.active {
+    background: #0284c7;
+    color: #ffffff;
+  }
+  #ice-mobile-bottom-nav button span.m-ico {
+    font-size: 18px;
+    line-height: 1;
+  }
+
+  /* মোবাইলে বড় ও সহজে চাপ দেওয়ার মতো ইনপুট ও বাটন */
+  body.ice-staff-only-mode #icecream-tab input,
+  body.ice-staff-only-mode #icecream-tab select {
+    padding: 11px 12px !important;
+    font-size: 16px !important; /* মোবাইলে অটো-জুম বন্ধ রাখবে */
+    border-radius: 8px !important;
+    border: 1.5px solid #94a3b8 !important;
+  }
+  body.ice-staff-only-mode #icecream-tab .btn {
+    padding: 11px 14px !important;
+    font-size: 14px !important;
+    border-radius: 8px !important;
+  }
+  body.ice-staff-only-mode #icecream-tab .btn-sm {
+    padding: 7px 10px !important;
+    font-size: 12.5px !important;
+  }
+
+  /* কার্টন ও পিসের জন্য বড় + / - স্টেপার বাটন */
+  .ice-stepper-wrap {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+  }
+  .ice-stepper-btn {
+    width: 42px;
+    height: 42px;
+    border: none;
+    border-radius: 8px;
+    font-size: 20px;
+    font-weight: 800;
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+  }
+  .ice-stepper-minus { background: #fee2e2; color: #b91c1c; }
+  .ice-stepper-plus { background: #dcfce7; color: #15803d; }
+
+  /* মোবাইলে টেবিল যেন ভেঙে না যায় সেজন্য মসৃণ স্ক্রল */
+  body.ice-staff-only-mode #icecream-tab table {
+    min-width: 520px;
+    font-size: 13px !important;
+  }
+  body.ice-staff-only-mode #icecream-tab th,
+  body.ice-staff-only-mode #icecream-tab td {
+    padding: 9px 7px !important;
+  }
+
+  /* সব ফিচার ড্রয়ার পপ-আপ (মোবাইলে বাকি সব ট্যাব খোলার জন্য) */
+  #ice-mobile-more-drawer {
+    display: none;
+    position: fixed;
+    inset: 0;
+    background: rgba(15, 23, 42, 0.75);
+    z-index: 99995;
+    align-items: flex-end;
+  }
+  #ice-mobile-more-drawer.open {
+    display: flex;
+  }
+  .ice-drawer-sheet {
+    background: #ffffff;
+    width: 100%;
+    border-radius: 16px 16px 0 0;
+    padding: 16px;
+    max-height: 82vh;
+    overflow-y: auto;
+  }
+  .ice-drawer-grid {
+    display: grid;
+    grid-template-columns: repeat(2, 1fr);
+    gap: 10px;
+    margin-top: 12px;
+  }
+  .ice-drawer-grid button {
+    background: #f8fafc;
+    border: 1.5px solid #cbd5e1;
+    border-radius: 10px;
+    padding: 14px 10px;
+    font-size: 13.5px;
+    font-weight: 700;
+    color: #0f172a;
+    text-align: center;
+    cursor: pointer;
+  }
+</style>
+
+<script>
+(function initDeliverymanMobileFriendlyUI() {
+  // ১. ডেলিভারিম্যানের জন্য একনজরে আজকের ক্যাশ ও সেল সামারি বার + সব ফিচারের নিচের মেনু তৈরি
+  function setupStaffMobileEnhancements() {
+    const iceTab = document.getElementById('icecream-tab');
+    if (!iceTab) return;
+
+    // ক. ডেলিভারিম্যানের আজকের লাইভ ক্যাশ ও সেল সামারি কার্ড (বিলিং স্ক্রিনের উপরে)
+    const posSub = document.getElementById('ice-pos');
+    if (posSub && !document.getElementById('ice-staff-mobile-summary')) {
+      const sumBox = document.createElement('div');
+      sumBox.id = 'ice-staff-mobile-summary';
+      sumBox.style.cssText = 'display:none; background:linear-gradient(135deg, #0369a1, #0284c7); color:#fff; padding:10px 12px; border-radius:10px; margin-bottom:10px; box-shadow:0 3px 10px rgba(2,132,199,0.25);';
+      sumBox.innerHTML = `
+        <div style="display:grid; grid-template-columns: repeat(3, 1fr); gap:8px; text-align:center;">
+          <div style="background:rgba(255,255,255,0.14); padding:6px; border-radius:7px;">
+            <div style="font-size:11px; opacity:0.9;">আজকের সেল</div>
+            <div style="font-size:16px; font-weight:800;" id="m-staff-today-sale">৳ 0</div>
+          </div>
+          <div style="background:rgba(255,255,255,0.14); padding:6px; border-radius:7px;">
+            <div style="font-size:11px; opacity:0.9;">হাতে নগদ ক্যাশ</div>
+            <div style="font-size:16px; font-weight:800; color:#fde047;" id="m-staff-today-cash">৳ 0</div>
+          </div>
+          <div style="background:rgba(255,255,255,0.14); padding:6px; border-radius:7px;">
+            <div style="font-size:11px; opacity:0.9;">আজকের বাকি</div>
+            <div style="font-size:16px; font-weight:800; color:#fecaca;" id="m-staff-today-due">৳ 0</div>
+          </div>
+        </div>
+      `;
+      posSub.insertBefore(sumBox, posSub.firstChild);
+    }
+
+    // খ. কার্টন ও পিস ইনপুট ঘরে বড় '+' এবং '-' বাটন যুক্ত করা (শুধুমাত্র Staff মোডে দৃশ্যমান হবে)
+    ['ice-pos-carton', 'ice-pos-piece'].forEach(inpId => {
+      const inp = document.getElementById(inpId);
+      if (!inp || inp.parentElement.classList.contains('ice-stepper-wrap')) return;
+
+      const wrap = document.createElement('div');
+      wrap.className = 'ice-stepper-wrap';
+      inp.parentElement.insertBefore(wrap, inp);
+
+      const minusBtn = document.createElement('button');
+      minusBtn.type = 'button';
+      minusBtn.className = 'ice-stepper-btn ice-stepper-minus ice-staff-stepper';
+      minusBtn.innerText = '−';
+      minusBtn.onclick = function() {
+        const cur = parseInt(inp.value, 10) || 0;
+        inp.value = Math.max(0, cur - 1);
+        if (typeof iceUpdatePosProductPreview === 'function') iceUpdatePosProductPreview();
+      };
+
+      const plusBtn = document.createElement('button');
+      plusBtn.type = 'button';
+      plusBtn.className = 'ice-stepper-btn ice-stepper-plus ice-staff-stepper';
+      plusBtn.innerText = '+';
+      plusBtn.onclick = function() {
+        const cur = parseInt(inp.value, 10) || 0;
+        inp.value = cur + 1;
+        if (typeof iceUpdatePosProductPreview === 'function') iceUpdatePosProductPreview();
+      };
+
+      inp.style.textAlign = 'center';
+      inp.style.fontWeight = 'bold';
+      wrap.appendChild(minusBtn);
+      wrap.appendChild(inp);
+      wrap.appendChild(plusBtn);
+    });
+
+    // গ. দোকানদার দ্রুত খোঁজার জন্য সার্চ বক্স (লম্বা তালিকা স্ক্রল না করে নাম/নম্বর লিখলেই সিলেক্ট হবে)
+    const custSelect = document.getElementById('ice-pos-customer');
+    if (custSelect && !document.getElementById('ice-staff-quick-cust-search')) {
+      const searchInp = document.createElement('input');
+      searchInp.id = 'ice-staff-quick-cust-search';
+      searchInp.type = 'text';
+      searchInp.placeholder = '🔍 দোকানের নাম বা মোবাইল লিখে খুঁজুন...';
+      searchInp.style.cssText = 'margin-bottom:6px; background:#fffbeb; border-color:#f59e0b !important;';
+      searchInp.oninput = function() {
+        const q = this.value.toLowerCase().trim();
+        const routeVal = document.getElementById('ice-pos-route-filter')?.value || '';
+        const list = (iceDB.customers || []).filter(c => {
+          if (routeVal && (c.route || '') !== routeVal) return false;
+          if (!q) return true;
+          return (c.name || '').toLowerCase().includes(q) || (c.phone || '').includes(q);
+        });
+        custSelect.innerHTML = list.map(c =>
+          `<option value="${c.id}">${c.name}${c.route ? ' [' + c.route + ']' : ''}${c.phone ? ' (' + c.phone + ')' : ''}</option>`
+        ).join('') || '<option value="">কোনো দোকান পাওয়া যায়নি</option>';
+        if (typeof iceUpdateCustomerCampaignStatus === 'function') iceUpdateCustomerCampaignStatus();
+      };
+      custSelect.parentElement.insertBefore(searchInp, custSelect);
+    }
+
+    // ঘ. মোবাইলের নিচে অ্যাপ-স্টাইল ফিক্সড নেভিগেশন বার ও "সব ফিচার" ড্রয়ার তৈরি
+    if (!document.getElementById('ice-mobile-bottom-nav')) {
+      const bottomNav = document.createElement('div');
+      bottomNav.id = 'ice-mobile-bottom-nav';
+      bottomNav.innerHTML = `
+        <button type="button" class="active" id="mnav-pos" onclick="iceMobileNavGo('ice-pos', this)">
+          <span class="m-ico">🛒</span><span>বিল করুন</span>
+        </button>
+        <button type="button" id="mnav-sales" onclick="iceMobileNavGo('ice-sales-history', this)">
+          <span class="m-ico">📜</span><span>সেল লিস্ট</span>
+        </button>
+        <button type="button" id="mnav-cust" onclick="iceMobileNavGo('ice-customers', this)">
+          <span class="m-ico">🏪</span><span>দোকান ও বাকি</span>
+        </button>
+        <button type="button" id="mnav-more" onclick="document.getElementById('ice-mobile-more-drawer').classList.add('open')">
+          <span class="m-ico">📂</span><span>সব ফিচার</span>
+        </button>
+      `;
+      document.body.appendChild(bottomNav);
+    }
+
+    if (!document.getElementById('ice-mobile-more-drawer')) {
+      const drawer = document.createElement('div');
+      drawer.id = 'ice-mobile-more-drawer';
+      drawer.onclick = function(e) { if (e.target === drawer) drawer.classList.remove('open'); };
+      drawer.innerHTML = `
+        <div class="ice-drawer-sheet">
+          <div style="display:flex; justify-content:space-between; align-items:center; border-bottom:1px solid #e2e8f0; padding-bottom:8px;">
+            <strong style="font-size:16px; color:#0f172a;">📂 সকল আইসক্রিম ফিচার</strong>
+            <button type="button" class="btn btn-danger btn-sm" onclick="document.getElementById('ice-mobile-more-drawer').classList.remove('open')">✕ বন্ধ</button>
+          </div>
+          <div class="ice-drawer-grid">
+            <button type="button" onclick="iceMobileNavGo('ice-pos', document.getElementById('mnav-pos'))">🛒 POS বিলিং ও চালান</button>
+            <button type="button" onclick="iceMobileNavGo('ice-sales-history', document.getElementById('mnav-sales'))">📜 আজকের সেল লিস্ট</button>
+            <button type="button" onclick="iceMobileNavGo('ice-customers', document.getElementById('mnav-cust'))">🏪 দোকানদার ও বাকি আদায়</button>
+            <button type="button" onclick="iceMobileNavGo('ice-van-route', document.getElementById('mnav-more'))">🚐 ভ্যান চালান ও লেজার</button>
+            <button type="button" onclick="iceMobileNavGo('ice-damage', document.getElementById('mnav-more'))">🫠 ড্যামেজ ও রিটার্ন</button>
+            <button type="button" onclick="iceMobileNavGo('ice-freezer', document.getElementById('mnav-more'))">❄️ ডিপ ফ্রিজ ট্র্যাকার</button>
+            <button type="button" onclick="iceMobileNavGo('ice-expenses', document.getElementById('mnav-more'))">💸 দৈনিক খরচ</button>
+            <button type="button" onclick="iceMobileNavGo('ice-products', document.getElementById('mnav-more'))">📦 প্রোডাক্ট ও স্টক</button>
+          </div>
+        </div>
+      `;
+      document.body.appendChild(drawer);
+    }
+  }
+
+  window.iceMobileNavGo = function(subTabId, btnEl) {
+    document.getElementById('ice-mobile-more-drawer')?.classList.remove('open');
+    document.querySelectorAll('#ice-mobile-bottom-nav button').forEach(b => b.classList.remove('active'));
+    if (btnEl) btnEl.classList.add('active');
+    if (typeof iceSwitchSubTab === 'function') {
+      iceSwitchSubTab(subTabId, null);
+    }
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  // ২. রোল অনুযায়ী শুধু Staff মোডে মোবাইল UI দেখানো, Owner মোডে লুকিয়ে রাখা
+  function syncStaffMobileVisibility() {
+    const isStaff = (typeof iceUserRole !== 'undefined' && iceUserRole === 'staff');
+    const sumBox = document.getElementById('ice-staff-mobile-summary');
+    const quickSearch = document.getElementById('ice-staff-quick-cust-search');
+
+    if (sumBox) sumBox.style.display = isStaff ? 'block' : 'none';
+    if (quickSearch) quickSearch.style.display = isStaff ? 'block' : 'none';
+
+    document.querySelectorAll('.ice-staff-stepper').forEach(btn => {
+      btn.style.display = isStaff ? 'flex' : 'none';
+    });
+
+    if (isStaff && typeof window.iceDB !== 'undefined') {
+      const today = (typeof iceTodayStr === 'function') ? iceTodayStr() : new Date().toISOString().split('T')[0];
+      const myName = (typeof iceActiveStaff !== 'undefined' && iceActiveStaff) ? iceActiveStaff.name : '';
+      const mySales = (iceDB.sales || []).filter(s => s.date === today && s.deliveryMan === myName);
+
+      let saleSum = 0, cashSum = 0, dueSum = 0;
+      mySales.forEach(s => {
+        saleSum += Number(s.netTotal) || 0;
+        dueSum += Number(s.due) || 0;
+        if ((s.payMethod || 'Cash') === 'Cash') cashSum += Number(s.paid) || 0;
+      });
+      (iceDB.dueCollections || []).filter(d => d.date === today && d.collectedBy === myName).forEach(d => {
+        if ((d.method || 'Cash') === 'Cash') cashSum += Number(d.paid) || 0;
+      });
+
+      const elSale = document.getElementById('m-staff-today-sale');
+      const elCash = document.getElementById('m-staff-today-cash');
+      const elDue = document.getElementById('m-staff-today-due');
+      if (elSale) elSale.innerText = '৳ ' + saleSum;
+      if (elCash) elCash.innerText = '৳ ' + cashSum;
+      if (elDue) elDue.innerText = '৳ ' + dueSum;
+    }
+  }
+
+  setTimeout(function() {
+    setupStaffMobileEnhancements();
+    syncStaffMobileVisibility();
+
+    if (typeof window.iceRefreshAllUI === 'function') {
+      const prevRefresh = window.iceRefreshAllUI;
+      window.iceRefreshAllUI = function() {
+        prevRefresh();
+        syncStaffMobileVisibility();
+      };
+    }
+    if (typeof window.iceApplyRolePermissions === 'function') {
+      const prevRole = window.iceApplyRolePermissions;
+      window.iceApplyRolePermissions = function(role) {
+        prevRole(role);
+        syncStaffMobileVisibility();
+      };
+    }
+  }, 1700);
+})();
+</script>
 
 </body>
 </html>
