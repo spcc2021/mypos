@@ -26101,6 +26101,53 @@ setTimeout(function initIceCreamModuleFinal() {
   }, 1500);
 })();
 </script>
+<!-- ==================== আইসক্রিম ফিক্স: চালান ক্লোজের সময় ঘাটতি পিস মূল স্টক থেকে মাইনাস ==================== -->
+<script>
+(function deductVanShortageFromMainStockOnClose() {
+  if (typeof window.iceDB === 'undefined') return;
+
+  const prevFinalizeVanChallan = window.iceFinalizeVanChallanDay;
+  window.iceFinalizeVanChallanDay = function(date, vanMan) {
+    const loadsBefore = (iceDB.vanLoads || []).filter(v => v.date === date && v.vanMan === vanMan);
+    if (loadsBefore.length === 0) return;
+
+    // আগেই ক্লোজ হয়ে থাকলে আর চালাবে না
+    if (loadsBefore.every(l => l.finalSettled)) {
+      if (typeof prevFinalizeVanChallan === 'function') prevFinalizeVanChallan(date, vanMan);
+      return;
+    }
+
+    // মূল ক্লোজ ফাংশন চালানো (যেখানে ঘাটতি পিস ও টাকা হিসাব হয়ে সেভ হয়)
+    if (typeof prevFinalizeVanChallan === 'function') {
+      prevFinalizeVanChallan(date, vanMan);
+    }
+
+    // ক্লোজ সফল হয়েছে কি না তা যাচাই করে ঘাটতি পিসগুলো মূল স্টক থেকে মাইনাস করা
+    const loadsAfter = (iceDB.vanLoads || []).filter(v => v.date === date && v.vanMan === vanMan);
+    const isNowSettled = loadsAfter.length > 0 && loadsAfter.every(l => l.finalSettled);
+
+    if (isNowSettled) {
+      let deductedSummary = [];
+      loadsAfter.forEach(l => {
+        const shortPcs = Number(l.itemShortagePcs) || 0;
+        if (shortPcs > 0 && !l.shortageStockDeducted) {
+          const prod = (iceDB.products || []).find(p => Number(p.id) === Number(l.productId));
+          if (prod) {
+            prod.stockPieces = Math.max(0, (Number(prod.stockPieces) || 0) - shortPcs);
+            l.shortageStockDeducted = true;
+            deductedSummary.push(`${l.productName}: -${shortPcs} পিস`);
+          }
+        }
+      });
+
+      if (deductedSummary.length > 0) {
+        iceSaveDB();
+        alert(`📦 স্টক সমন্বয় সম্পন্ন:\nঘাটতি হওয়া নিচের পণ্যগুলো মূল গোডাউন স্টক থেকে মাইনাস করা হয়েছে:\n\n• ${deductedSummary.join('\n• ')}`);
+      }
+    }
+  };
+})();
+</script>
 
 </body>
 </html>
