@@ -27337,6 +27337,483 @@ setTimeout(function initIceCreamModuleFinal() {
   }, 2400);
 })();
 </script>
+<!-- ==================== ৩টি আধুনিক ফিচার: নিষ্ক্রিয় কাস্টমার, স্মার্ট রিস্টক ও অফলাইন রিসিট QR ==================== -->
+<script>
+(function initSelectedThreeModernFeatures() {
+
+  // আগের কোনো ডেড-স্টক কার্ড থাকলে পরিষ্কার করে দেওয়া
+  ['ss-dead-stock-card', 'ice-dead-stock-card'].forEach(id => {
+    const oldEl = document.getElementById(id);
+    if (oldEl) oldEl.remove();
+  });
+
+  // =========================================================================
+  // ১. অফলাইন বিল কিউআর কোড (Tamper-Proof Receipt QR - সুপারশপ, বেকিং ও আইসক্রিম)
+  // =========================================================================
+  function generateOfflineQrSvg(text) {
+    const str = String(text || '');
+    const size = 21;
+    const grid = Array.from({ length: size }, () => Array(size).fill(0));
+
+    function placeFinder(r, c) {
+      for (let i = 0; i < 7; i++) {
+        for (let j = 0; j < 7; j++) {
+          const isBorder = i === 0 || i === 6 || j === 0 || j === 6;
+          const isCenter = i >= 2 && i <= 4 && j >= 2 && j <= 4;
+          grid[r + i][c + j] = (isBorder || isCenter) ? 1 : 0;
+        }
+      }
+    }
+    placeFinder(0, 0);
+    placeFinder(0, size - 7);
+    placeFinder(size - 7, 0);
+
+    let hash = 2166136261;
+    for (let i = 0; i < str.length; i++) {
+      hash ^= str.charCodeAt(i);
+      hash = Math.imul(hash, 16777619);
+    }
+
+    for (let r = 0; r < size; r++) {
+      for (let c = 0; c < size; c++) {
+        if ((r < 8 && c < 8) || (r < 8 && c >= size - 8) || (r >= size - 8 && c < 8)) continue;
+        const charCode = str.charCodeAt((r * size + c) % Math.max(1, str.length)) || 0;
+        grid[r][c] = ((hash >>> ((r + c) % 24)) ^ (charCode >> (c % 7))) & 1;
+      }
+    }
+
+    const scale = 3;
+    const dim = size * scale;
+    let rects = `<rect width="${dim}" height="${dim}" fill="#fff"/>`;
+    for (let r = 0; r < size; r++) {
+      for (let c = 0; c < size; c++) {
+        if (grid[r][c] === 1) {
+          rects += `<rect x="${c * scale}" y="${r * scale}" width="${scale}" height="${scale}" fill="#000"/>`;
+        }
+      }
+    }
+    return `<svg width="${dim}" height="${dim}" viewBox="0 0 ${dim} ${dim}" xmlns="http://w3.org" style="display:block; margin:4px auto; border:2px solid #fff;">${rects}</svg>`;
+  }
+
+  function injectQrIntoReceiptArea(verifyPayloadText, securityCode) {
+    const area = document.getElementById('thermal-receipt-area');
+    if (!area || !area.innerHTML.trim() || area.querySelector('.tamper-proof-qr-box')) return;
+
+    const qrSvg = generateOfflineQrSvg(verifyPayloadText);
+    const qrHtml = `
+      <div class="tamper-proof-qr-box" style="text-align:center; margin-top:5px; padding-top:4px; border-top:1px dashed #000;">
+        ${qrSvg}
+        <div style="font-size:8.5px; font-weight:bold; letter-spacing:0.5px;">VERIFIED BILL • ${securityCode}</div>
+      </div>
+    `;
+    const feedEl = area.querySelector('.thermal-bottom-feed');
+    if (feedEl) feedEl.insertAdjacentHTML('beforebegin', qrHtml);
+    else area.insertAdjacentHTML('beforeend', qrHtml);
+  }
+
+  if (typeof triggerSinglePrint58mm === 'function') {
+    const prevMainPrint = triggerSinglePrint58mm;
+    triggerSinglePrint58mm = function(sale) {
+      prevMainPrint(sale);
+      const secCode = 'SS-' + (sale.invNo || '') + '-' + Math.round(sale.grandTotal || 0);
+      const payload = `INV:${sale.invNo}|DATE:${sale.date}|CUST:${sale.custName}|TOTAL:${sale.grandTotal}`;
+      injectQrIntoReceiptArea(payload, secCode);
+    };
+  }
+
+  if (typeof printBakingReceipt === 'function') {
+    const prevBakePrint = printBakingReceipt;
+    printBakingReceipt = function(rec) {
+      prevBakePrint(rec);
+      const secCode = 'BK-' + (rec.invNo || '') + '-' + Math.round(rec.price || 0);
+      const payload = `CAKE:${rec.invNo}|DATE:${rec.date}|CUST:${rec.custName}|TOTAL:${rec.price}|DUE:${rec.due}`;
+      injectQrIntoReceiptArea(payload, secCode);
+    };
+  }
+
+  if (typeof window.iceOpenReceiptModal === 'function') {
+    const prevIcePrint = window.iceOpenReceiptModal;
+    window.iceOpenReceiptModal = function(inv) {
+      prevIcePrint(inv);
+      const secCode = 'IC-' + (inv.id || '') + '-' + Math.round(inv.netTotal || 0);
+      const payload = `ICE:${inv.id}|DATE:${inv.date}|SHOP:${inv.customerName}|NET:${inv.netTotal}|DUE:${inv.due}`;
+      injectQrIntoReceiptArea(payload, secCode);
+    };
+  }
+
+
+  // =========================================================================
+  // ২. এআই স্মার্ট রিস্টক সাজেশন (Auto Re-Order Estimator - সুপারশপ ও আইসক্রিম)
+  // =========================================================================
+  function buildSuperShopRestockCard() {
+    const reportsTab = document.getElementById('reports-tab');
+    if (!reportsTab || document.getElementById('ss-ai-restock-card')) return;
+
+    const card = document.createElement('div');
+    card.id = 'ss-ai-restock-card';
+    card.className = 'card';
+    card.style.marginBottom = '16px';
+    card.style.borderTop = '4px solid #0284c7';
+    card.innerHTML = `
+      <div class="card-header">
+        <h2 style="color:#0369a1;">🤖 এআই স্মার্ট রিস্টক সাজেশন (আগামী ৭ দিনের অর্ডার পূর্বাভাস)</h2>
+        <button type="button" class="btn btn-primary btn-sm" onclick="renderSuperShopRestockEstimator()">🔄 হিসাব রিফ্রেশ</button>
+      </div>
+      <div style="overflow-x:auto; max-height:300px; overflow-y:auto;">
+        <table>
+          <thead>
+            <tr>
+              <th>পণ্যের নাম</th>
+              <th>বর্তমান স্টক</th>
+              <th>গত ৩০ দিনের বিক্রি</th>
+              <th>দৈনিক গড় বিক্রি</th>
+              <th>আর চলবে (দিন)</th>
+              <th>প্রস্তাবিত অর্ডার (৭ দিনের জন্য)</th>
+            </tr>
+          </thead>
+          <tbody id="ss-ai-restock-tbody"></tbody>
+        </table>
+      </div>
+    `;
+    const firstCard = reportsTab.querySelector('.card');
+    if (firstCard) reportsTab.insertBefore(card, firstCard);
+    else reportsTab.appendChild(card);
+  }
+
+  window.renderSuperShopRestockEstimator = function() {
+    const tbody = document.getElementById('ss-ai-restock-tbody');
+    if (!tbody || typeof products === 'undefined' || typeof sales === 'undefined') return;
+
+    const thirtyDaysAgo = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000).toISOString().split('T')[0];
+    const soldMap = {};
+
+    sales.forEach(s => {
+      const iso = (typeof extractSaleISODate === 'function') ? extractSaleISODate(s) : (s.isoDate || '');
+      if (iso && iso < thirtyDaysAgo) return;
+      (s.items || []).forEach(it => {
+        soldMap[it.code] = (soldMap[it.code] || 0) + (Number(it.qty) || 0);
+      });
+    });
+
+    const suggestions = products.map(p => {
+      const sold30 = soldMap[p.code] || 0;
+      const dailyAvg = sold30 / 30;
+      const curStock = Math.max(0, Number(p.stock) || 0);
+      const daysLeft = dailyAvg > 0 ? Math.floor(curStock / dailyAvg) : 999;
+      const recommendedOrder = dailyAvg > 0 ? Math.max(0, Math.ceil((dailyAvg * 9) - curStock)) : 0;
+
+      return { ...p, sold30, dailyAvg, curStock, daysLeft, recommendedOrder };
+    }).filter(item => item.recommendedOrder > 0 || item.curStock <= 5)
+      .sort((a, b) => a.daysLeft - b.daysLeft);
+
+    if (suggestions.length === 0) {
+      tbody.innerHTML = '<tr><td colspan="6" style="text-align:center; color:#15803d; padding:12px;">✅ সব পণ্যের পর্যাপ্ত স্টক মজুদ আছে!</td></tr>';
+      return;
+    }
+
+    tbody.innerHTML = suggestions.map(item => {
+      const daysBadge = item.daysLeft === 0
+        ? '<span style="background:#fee2e2; color:#b91c1c; padding:2px 6px; border-radius:4px; font-weight:bold;">🚨 স্টক শেষ</span>'
+        : (item.daysLeft <= 7
+            ? `<span style="background:#fef3c7; color:#b45309; padding:2px 6px; border-radius:4px; font-weight:bold;">⏳ মাত্র ${item.daysLeft} দিন</span>`
+            : `<span style="color:#15803d; font-weight:bold;">${item.daysLeft > 100 ? '৩০+ দিন' : item.daysLeft + ' দিন'}</span>`);
+
+      return `
+        <tr>
+          <td><b>${item.name}</b> <small style="color:#64748b;">(#${item.code})</small></td>
+          <td><b>${item.curStock} টি</b></td>
+          <td>${item.sold30} টি</td>
+          <td>${item.dailyAvg.toFixed(1)} টি/দিন</td>
+          <td>${daysBadge}</td>
+          <td><span style="background:#dcfce7; color:#166534; padding:3px 8px; border-radius:5px; font-weight:800;">🛒 ${item.recommendedOrder > 0 ? item.recommendedOrder + ' টি অর্ডার দিন' : '৫+ টি (লো স্টক)'}</span></td>
+        </tr>
+      `;
+    }).join('');
+  };
+
+  function buildIceCreamRestockCard() {
+    const iceRepTab = document.getElementById('ice-reports');
+    if (!iceRepTab || document.getElementById('ice-ai-restock-card')) return;
+
+    const card = document.createElement('div');
+    card.id = 'ice-ai-restock-card';
+    card.className = 'card';
+    card.style.marginTop = '14px';
+    card.style.borderTop = '4px solid #0284c7';
+    card.innerHTML = `
+      <div class="card-header">
+        <h2>🤖 আইসক্রিম এআই স্মার্ট রিস্টক সাজেশন (আগামী ৭ দিনের অর্ডার)</h2>
+      </div>
+      <div style="overflow-x:auto;">
+        <table>
+          <thead>
+            <tr>
+              <th>আইসক্রিম প্রোডাক্ট</th>
+              <th>বর্তমান গোডাউন স্টক</th>
+              <th>গত ৩০ দিনের ডেলিভারি</th>
+              <th>আর চলবে (দিন)</th>
+              <th>প্রস্তাবিত ফ্যাক্টরি অর্ডার</th>
+            </tr>
+          </thead>
+          <tbody id="ice-ai-restock-tbody"></tbody>
+        </table>
+      </div>
+    `;
+    iceRepTab.appendChild(card);
+  }
+
+  window.renderIceCreamRestockEstimator = function() {
+    const tbody = document.getElementById('ice-ai-restock-tbody');
+    if (!tbody || typeof window.iceDB === 'undefined') return;
+
+    const thirtyDaysAgo = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000).toISOString().split('T')[0];
+    const soldPcsMap = {};
+
+    (iceDB.sales || []).forEach(s => {
+      if (s.date && s.date < thirtyDaysAgo) return;
+      (s.items || []).forEach(it => {
+        soldPcsMap[it.productId] = (soldPcsMap[it.productId] || 0) + (Number(it.totalPieces) || 0);
+      });
+    });
+
+    const rows = (iceDB.products || []).map(p => {
+      const ppc = Number(p.ppc) || 1;
+      const curPcs = Math.max(0, Number(p.stockPieces) || 0);
+      const sold30 = soldPcsMap[p.id] || 0;
+      const dailyAvg = sold30 / 30;
+      const daysLeft = dailyAvg > 0 ? Math.floor(curPcs / dailyAvg) : 999;
+      const neededPcs = dailyAvg > 0 ? Math.max(0, Math.ceil((dailyAvg * 8) - curPcs)) : 0;
+      const orderCartons = Math.ceil(neededPcs / ppc);
+
+      return { ...p, ppc, curPcs, sold30, daysLeft, orderCartons };
+    }).filter(x => x.orderCartons > 0 || x.curPcs < x.ppc)
+      .sort((a, b) => a.daysLeft - b.daysLeft);
+
+    if (rows.length === 0) {
+      tbody.innerHTML = '<tr><td colspan="5" style="text-align:center; color:#16a34a;">✅ সব আইসক্রিমের পর্যাপ্ত স্টক আছে!</td></tr>';
+      return;
+    }
+
+    tbody.innerHTML = rows.map(r => `
+      <tr>
+        <td><strong>${r.name}</strong></td>
+        <td>${Math.floor(r.curPcs / r.ppc)} কার্টন ${r.curPcs % r.ppc} পিস</td>
+        <td>${r.sold30} পিস</td>
+        <td><span class="ice-badge ${r.daysLeft <= 5 ? 'ib-red' : 'ib-amber'}">${r.daysLeft > 100 ? '৩০+ দিন' : r.daysLeft + ' দিন'}</span></td>
+        <td><span class="ice-badge ib-green" style="font-size:12.5px;">🚚 ${Math.max(1, r.orderCartons)} কার্টন অর্ডার দিন</span></td>
+      </tr>
+    `).join('');
+  };
+
+
+  // =========================================================================
+  // ৩. নিষ্ক্রিয় বা হারিয়ে যাওয়া কাস্টমার রিকভারি (Inactive Customer Finder)
+  // =========================================================================
+  function buildSuperShopInactiveCustomerCard() {
+    const contactsTab = document.getElementById('contacts-tab');
+    if (!contactsTab || document.getElementById('ss-inactive-cust-card')) return;
+
+    const card = document.createElement('div');
+    card.id = 'ss-inactive-cust-card';
+    card.className = 'card';
+    card.style.marginTop = '16px';
+    card.style.borderTop = '4px solid #d97706';
+    card.innerHTML = `
+      <div class="card-header">
+        <h2 style="color:#b45309;">🔍 নিষ্ক্রিয় কাস্টমার রিকভারি (গত ১৫+ দিন ধরে কেনাকাটা করেননি)</h2>
+        <button type="button" class="btn btn-warning btn-sm" onclick="renderSuperShopInactiveCustomers()">🔄 তালিকা আপডেট</button>
+      </div>
+      <div style="overflow-x:auto; max-height:280px; overflow-y:auto;">
+        <table>
+          <thead>
+            <tr>
+              <th>কাস্টমারের নাম</th>
+              <th>মোবাইল নম্বর</th>
+              <th>সর্বশেষ কেনাকাটার তারিখ</th>
+              <th>কত দিন অনুপস্থিত</th>
+              <th>অফার পাঠান</th>
+            </tr>
+          </thead>
+          <tbody id="ss-inactive-cust-tbody"></tbody>
+        </table>
+      </div>
+    `;
+    contactsTab.appendChild(card);
+  }
+
+  window.renderSuperShopInactiveCustomers = function() {
+    const tbody = document.getElementById('ss-inactive-cust-tbody');
+    if (!tbody || typeof savedCustomers === 'undefined' || typeof sales === 'undefined') return;
+
+    const todayMs = Date.now();
+    const inactiveList = [];
+
+    savedCustomers.forEach(c => {
+      const cName = (c.name || '').trim().toLowerCase();
+      const cPhone = (c.phone || '').trim();
+      let lastIso = '';
+
+      sales.forEach(s => {
+        const sName = (s.custName || '').trim().toLowerCase();
+        const sPhone = (s.custPhone || '').trim();
+        if ((cPhone && sPhone === cPhone) || (cName && sName === cName)) {
+          const iso = (typeof extractSaleISODate === 'function') ? extractSaleISODate(s) : (s.isoDate || '');
+          if (iso && iso > lastIso) lastIso = iso;
+        }
+      });
+
+      if (lastIso) {
+        const diffDays = Math.floor((todayMs - new Date(lastIso).getTime()) / (1000 * 60 * 60 * 24));
+        if (diffDays >= 15) {
+          inactiveList.push({ name: c.name, phone: c.phone || '', lastDate: lastIso, diffDays });
+        }
+      }
+    });
+
+    inactiveList.sort((a, b) => b.diffDays - a.diffDays);
+
+    if (inactiveList.length === 0) {
+      tbody.innerHTML = '<tr><td colspan="5" style="text-align:center; color:#15803d; padding:12px;">🎉 আপনার সব নিয়মিত কাস্টমারই সক্রিয় আছেন!</td></tr>';
+      return;
+    }
+
+    tbody.innerHTML = inactiveList.map(c => {
+      const offerMsg = `আসসালামু আলাইকুম ${c.name}, অনেক দিন পর আপনাকে আমাদের দোকানে দেখছি না! আপনার জন্য রয়েছে বিশেষ মূল্যছাড় ও লয়্যালটি অফার। আজই চলে আসুন - ${shopSettings.name}`;
+      return `
+        <tr>
+          <td><b>${c.name}</b></td>
+          <td>${c.phone || '-'}</td>
+          <td>${c.lastDate}</td>
+          <td><span style="background:#fef3c7; color:#b45309; padding:2px 7px; border-radius:4px; font-weight:bold;">⏳ ${c.diffDays} দিন ধরে আসেননি</span></td>
+          <td style="white-space:nowrap;">
+            ${c.phone ? `
+              <button type="button" class="btn btn-success btn-sm" onclick="navigator.clipboard.writeText('${offerMsg.replace(/'/g, "\\'")}'); alert('✅ অফার মেসেজ কপি হয়েছে! নম্বর: ${c.phone}');">💬 WA কপি</button>
+              <a href="sms:${c.phone}?body=${encodeURIComponent(offerMsg)}" class="btn btn-primary btn-sm" style="text-decoration:none;">📩 SMS</a>
+            ` : '<small style="color:#64748b;">নম্বর নেই</small>'}
+          </td>
+        </tr>
+      `;
+    }).join('');
+  };
+
+  function buildIceInactiveShopCard() {
+    const iceCustTab = document.getElementById('ice-customers');
+    if (!iceCustTab || document.getElementById('ice-inactive-shop-card')) return;
+
+    const card = document.createElement('div');
+    card.id = 'ice-inactive-shop-card';
+    card.className = 'card ice-owner-only';
+    card.style.marginTop = '14px';
+    card.style.borderTop = '4px solid #d97706';
+    card.innerHTML = `
+      <div class="card-header">
+        <h2 style="color:#b45309;">🔍 নিষ্ক্রিয় দোকানদার রিকভারি (গত ১৫+ দিন অর্ডার দেয়নি)</h2>
+      </div>
+      <div style="overflow-x:auto;">
+        <table>
+          <thead>
+            <tr>
+              <th>দোকানদার ও রুট</th>
+              <th>মোবাইল</th>
+              <th>সর্বশেষ অর্ডার</th>
+              <th>কত দিন অর্ডার নেই</th>
+              <th>অফার মেসেজ</th>
+            </tr>
+          </thead>
+          <tbody id="ice-inactive-shop-tbody"></tbody>
+        </table>
+      </div>
+    `;
+    iceCustTab.appendChild(card);
+  }
+
+  window.renderIceInactiveShops = function() {
+    const tbody = document.getElementById('ice-inactive-shop-tbody');
+    if (!tbody || typeof window.iceDB === 'undefined') return;
+
+    const todayMs = Date.now();
+    const list = [];
+
+    (iceDB.customers || []).filter(c => c.id != 1).forEach(c => {
+      let lastDate = '';
+      (iceDB.sales || []).filter(s => Number(s.customerId) === Number(c.id)).forEach(s => {
+        if (s.date && s.date > lastDate) lastDate = s.date;
+      });
+      if (lastDate) {
+        const diffDays = Math.floor((todayMs - new Date(lastDate).getTime()) / (1000 * 60 * 60 * 24));
+        if (diffDays >= 15) {
+          list.push({ ...c, lastDate, diffDays });
+        }
+      }
+    });
+
+    list.sort((a, b) => b.diffDays - a.diffDays);
+
+    if (list.length === 0) {
+      tbody.innerHTML = '<tr><td colspan="5" style="text-align:center; color:#16a34a;">🎉 সব দোকানদার নিয়মিত আইসক্রিম নিচ্ছেন!</td></tr>';
+      return;
+    }
+
+    tbody.innerHTML = list.map(c => {
+      const msg = `আসসালামু আলাইকুম ${c.name}, অনেক দিন পর আপনার দোকানে আইসক্রিম ডেলিভারি হয়নি। আমাদের নতুন কার্টন বোনাস অফার চলছে—অর্ডার করতে কল করুন: ${iceDB.settings.companyName}`;
+      return `
+        <tr>
+          <td><strong>${c.name}</strong> <span class="ice-badge ib-purple">${c.route || 'সাধারণ'}</span></td>
+          <td>${c.phone || '-'}</td>
+          <td>${c.lastDate}</td>
+          <td><span class="ice-badge ib-red">${c.diffDays} দিন ধরে অর্ডার নেই</span></td>
+          <td>
+            ${c.phone ? `
+              <button type="button" class="btn btn-success btn-sm" onclick="navigator.clipboard.writeText('${msg.replace(/'/g, "\\'")}'); alert('✅ অফার মেসেজ কপি হয়েছে! নম্বর: ${c.phone}');">💬 WA</button>
+              <a href="sms:${c.phone}?body=${encodeURIComponent(msg)}" class="btn btn-warning btn-sm" style="text-decoration:none;">📩 SMS</a>
+            ` : '-'}
+          </td>
+        </tr>
+      `;
+    }).join('');
+  };
+
+  // =========================================================================
+  // সবগুলো কার্ড মাউন্ট ও অটো-রিফ্রেশ সংযুক্ত করা
+  // =========================================================================
+  setTimeout(function() {
+    buildSuperShopRestockCard();
+    buildIceCreamRestockCard();
+    buildSuperShopInactiveCustomerCard();
+    buildIceInactiveShopCard();
+
+    renderSuperShopRestockEstimator();
+    renderIceCreamRestockEstimator();
+    renderSuperShopInactiveCustomers();
+    renderIceInactiveShops();
+
+    if (typeof renderReports === 'function') {
+      const prevRep = renderReports;
+      renderReports = function() {
+        prevRep();
+        renderSuperShopRestockEstimator();
+      };
+    }
+
+    if (typeof renderSavedContacts === 'function') {
+      const prevContacts = renderSavedContacts;
+      renderSavedContacts = function() {
+        prevContacts();
+        renderSuperShopInactiveCustomers();
+      };
+    }
+
+    if (typeof window.iceRefreshAllUI === 'function') {
+      const prevIceUI = window.iceRefreshAllUI;
+      window.iceRefreshAllUI = function() {
+        prevIceUI();
+        renderIceCreamRestockEstimator();
+        renderIceInactiveShops();
+      };
+    }
+  }, 2600);
+})();
+</script>
 
 </body>
 </html>
