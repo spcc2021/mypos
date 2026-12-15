@@ -25077,6 +25077,311 @@ setTimeout(function initIceCreamModuleFinal() {
   }, 2000);
 })();
 </script>
+<!-- ==================== আইসক্রিম ফিক্স: ফেরত মাল ও ঘাটতির একক স্বচ্ছ ফর্ম ==================== -->
+<script>
+(function fixIceCreamReturnAndShortageUnifiedForm() {
+  if (typeof window.iceDB === 'undefined') return;
+
+  // ১. ঘাটতির টাকা ধরার ফাংশন ফিক্স (যাতে ফেরত মাল কোনোভাবেই মুছে না যায়)
+  window.iceApplyUnifiedShortageAndReturn = function(date, vanMan) {
+    const loads = (iceDB.vanLoads || []).filter(v => v.date === date && v.vanMan === vanMan);
+    if (loads.length === 0) return;
+
+    const rows = document.querySelectorAll('#ice-unified-ret-short-tbody tr');
+    let totalShortagePcs = 0;
+    let totalShortageTaka = 0;
+
+    for (const tr of rows) {
+      const cid = tr.dataset.challanId;
+      const ppc = parseInt(tr.dataset.ppc, 10) || 1;
+      const maxLoad = parseInt(tr.dataset.load, 10) || 0;
+      const expected = parseInt(tr.dataset.expected, 10) || 0;
+      const unitPrice = parseFloat(tr.dataset.unitPrice) || 0;
+
+      const retC = parseInt(tr.querySelector('.u-ret-c')?.value, 10) || 0;
+      const retP = parseInt(tr.querySelector('.u-ret-p')?.value, 10) || 0;
+      const totalRet = (retC * ppc) + retP;
+
+      if (totalRet < 0 || totalRet > maxLoad) {
+        alert(`⚠️ ভুল হিসাব! ফেরত মাল (${totalRet} পিস) সকালের চালান লোডের (${maxLoad} পিস) চেয়ে বেশি হতে পারবে না!`);
+        return;
+      }
+
+      const shortPcs = Math.max(0, expected - totalRet);
+      const customFineInput = tr.querySelector('.u-short-tk');
+      const shortTk = customFineInput ? (parseFloat(customFineInput.value) || 0) : Math.round(shortPcs * unitPrice);
+
+      const loadObj = loads.find(l => String(l.id) === String(cid));
+      if (loadObj) {
+        loadObj.returnPieces = totalRet;
+        loadObj.hasCustomReturn = true;
+        loadObj.ownerReceivedReturn = true;
+        loadObj.itemShortagePcs = shortPcs;
+        loadObj.itemShortageTk = shortTk;
+      }
+
+      totalShortagePcs += shortPcs;
+      totalShortageTaka += shortTk;
+    }
+
+    // ঘাটতি জরিমানা আলাদা অ্যারেতেও সিঙ্ক রাখা (ফেরত মাল অক্ষত রেখে)
+    iceDB.vanPenalties = (iceDB.vanPenalties || []).filter(p => !(p.date === date && p.vanMan === vanMan));
+    if (totalShortageTaka > 0) {
+      iceDB.vanPenalties.push({
+        id: 'PEN-' + Date.now().toString().slice(-5),
+        date: date,
+        vanMan: vanMan,
+        shortagePcs: totalShortagePcs,
+        amount: Math.round(totalShortageTaka)
+      });
+    }
+
+    iceSaveDB();
+    alert(`✅ ফেরত মাল ও ঘাটতির হিসাব সফলভাবে আপডেট হয়েছে!\n• মোট ঘাটতি: ${totalShortagePcs} পিস\n• মোট ঘাটতি টাকা: ৳${Math.round(totalShortageTaka)}`);
+  };
+
+  // ২. সারিতে ফেরত কার্টন/পিস বদলালে সাথে সাথে ঘাটতি পিস ও সম্ভাব্য ঘাটতি টাকা অটো-হিসাব করা
+  window.iceOnUnifiedRowInput = function(el, autoCalcMoney) {
+    const tr = el.closest('tr');
+    if (!tr) return;
+    const ppc = parseInt(tr.dataset.ppc, 10) || 1;
+    const expected = parseInt(tr.dataset.expected, 10) || 0;
+    const unitPrice = parseFloat(tr.dataset.unitPrice) || 0;
+
+    const retC = parseInt(tr.querySelector('.u-ret-c')?.value, 10) || 0;
+    const retP = parseInt(tr.querySelector('.u-ret-p')?.value, 10) || 0;
+    const totalRet = (retC * ppc) + retP;
+    const shortPcs = Math.max(0, expected - totalRet);
+
+    const shortPcsEl = tr.querySelector('.u-short-pcs-badge');
+    const shortTkInp = tr.querySelector('.u-short-tk');
+
+    if (shortPcsEl) {
+      shortPcsEl.innerHTML = shortPcs > 0
+        ? `<span class="ice-badge ib-red">${shortPcs} পিস ঘাটতি</span>`
+        : `<span class="ice-badge ib-green">✓ ঘাটতি নেই</span>`;
+    }
+
+    if (autoCalcMoney && shortTkInp) {
+      shortTkInp.value = Math.round(shortPcs * unitPrice);
+    }
+  };
+
+  // ৩. দিনশেষে পূর্ণাঙ্গ চালান হিসাব সেকশনে "ফেরত মাল ও ঘাটতির একক স্বচ্ছ ফর্ম" বসানো
+  window.iceRenderVanFinalSettlement = function() {
+    const box = document.getElementById('ice-ev-settlement-summary');
+    const dateEl = document.getElementById('ice-ev-settle-date');
+    const manEl = document.getElementById('ice-ev-settle-man');
+    if (!box || !dateEl || !manEl) return;
+
+    const date = dateEl.value || iceTodayStr();
+    const vanMan = manEl.value;
+    if (!vanMan) {
+      box.innerHTML = '<div style="color:#64748b; padding:10px;">উপরে ডেলিভারিম্যান সিলেক্ট করুন।</div>';
+      return;
+    }
+
+    const loads = (iceDB.vanLoads || []).filter(v => v.date === date && v.vanMan === vanMan);
+    if (loads.length === 0) {
+      box.innerHTML = `<div style="color:#64748b; padding:10px;">${date} তারিখে <strong>${vanMan}</strong>-এর নামে কোনো চালান লোড পাওয়া যায়নি।</div>`;
+      return;
+    }
+
+    const daySales = (iceDB.sales || []).filter(s => s.date === date && s.deliveryMan === vanMan);
+    const isAllSettled = loads.every(l => l.finalSettled);
+
+    let totalLoadPcs = 0, totalSoldRegPcs = 0, totalSoldBonusPcs = 0;
+    let totalReturnPcs = 0, totalReturnTk = 0, totalChallanTk = 0;
+    let totalShortagePcs = 0, totalShortageTk = 0;
+
+    const existingPenalty = (iceDB.vanPenalties || []).find(p => p.date === date && p.vanMan === vanMan);
+
+    const unifiedRowsHtml = loads.map(l => {
+      let pSoldReg = 0, pSoldBonus = 0, pSoldTk = 0;
+      daySales.forEach(s => {
+        (s.items || []).forEach(i => {
+          if (Number(i.productId) === Number(l.productId)) {
+            pSoldReg += (Number(i.cartons) * Number(i.ppc)) + Number(i.pieces);
+            pSoldBonus += (Number(i.bonus) || 0);
+            pSoldTk += Number(i.lineTotal) || 0;
+          }
+        });
+      });
+
+      const ppc = Number(l.ppc) || 1;
+      const loadPcs = Number(l.loadPieces) || 0;
+      const challanVal = Number(l.challanValue) || 0;
+      const unitSellPrice = loadPcs > 0 ? (challanVal / loadPcs) : 0;
+
+      const expectedRemain = Math.max(0, loadPcs - (pSoldReg + pSoldBonus));
+      // আগে সেভ করা ফেরত থাকলে সেটিই দেখাবে, কখনোই মুছবে না
+      const savedRetPcs = (l.hasCustomReturn === true || l.ownerReceivedReturn === true)
+        ? (Number(l.returnPieces) || 0)
+        : ((Number(l.returnPieces) > 0) ? Number(l.returnPieces) : expectedRemain);
+
+      const retC = Math.floor(savedRetPcs / ppc);
+      const retP = savedRetPcs % ppc;
+      const shortPcs = Math.max(0, expectedRemain - savedRetPcs);
+
+      // আইটেম অনুযায়ী সংরক্ষিত ঘাটতি টাকা অথবা স্বয়ংক্রিয় হিসাব
+      const itemFineTk = (l.itemShortageTk !== undefined)
+        ? Number(l.itemShortageTk)
+        : Math.round(shortPcs * unitSellPrice);
+
+      totalLoadPcs += loadPcs;
+      totalSoldRegPcs += pSoldReg;
+      totalSoldBonusPcs += pSoldBonus;
+      totalReturnPcs += savedRetPcs;
+      totalReturnTk += Math.round(savedRetPcs * unitSellPrice);
+      totalChallanTk += challanVal;
+      totalShortagePcs += shortPcs;
+      totalShortageTk += itemFineTk;
+
+      return `
+        <tr data-challan-id="${l.id}" data-ppc="${ppc}" data-expected="${expectedRemain}" data-load="${loadPcs}" data-unit-price="${unitSellPrice}">
+          <td>
+            <strong>${l.productName}</strong><br>
+            <small style="color:#64748b;">লোড: ${loadPcs} পি (৳${challanVal}) | সেল: ${pSoldReg}+${pSoldBonus} ফ্রি</small>
+          </td>
+          <td>
+            <span class="ice-badge ib-blue">${Math.floor(expectedRemain / ppc)} কা ${expectedRemain % ppc} পি</span><br>
+            <small>(মোট ${expectedRemain} পিস)</small>
+          </td>
+          <td>
+            <input type="number" class="u-ret-c" value="${retC}" min="0" ${isAllSettled ? 'disabled' : ''} oninput="iceOnUnifiedRowInput(this, true)" style="width:75px; text-align:center; font-weight:bold;">
+          </td>
+          <td>
+            <input type="number" class="u-ret-p" value="${retP}" min="0" ${isAllSettled ? 'disabled' : ''} oninput="iceOnUnifiedRowInput(this, true)" style="width:75px; text-align:center; font-weight:bold;">
+          </td>
+          <td class="u-short-pcs-badge">
+            ${shortPcs > 0 ? `<span class="ice-badge ib-red">${shortPcs} পিস ঘাটতি</span>` : `<span class="ice-badge ib-green">✓ ঘাটতি নেই</span>`}
+          </td>
+          <td>
+            <input type="number" class="u-short-tk" value="${itemFineTk}" min="0" ${isAllSettled ? 'disabled' : ''} style="width:95px; text-align:right; font-weight:bold; color:#b91c1c; border-color:#fca5a5;">
+          </td>
+        </tr>
+      `;
+    }).join('');
+
+    // যদি পেনাল্টি অ্যারেতে ম্যানুয়াল কোনো অ্যামাউন্ট থাকে তা সমন্বয় করা
+    const finalPenaltyTk = existingPenalty ? Math.max(totalShortageTk, Number(existingPenalty.amount) || 0) : totalShortageTk;
+
+    let totalBillTk = 0, cashCollectedTk = 0, digitalCollectedTk = 0, newShopDueTk = 0;
+    daySales.forEach(s => {
+      totalBillTk += Number(s.netTotal) || 0;
+      newShopDueTk += Number(s.due) || 0;
+      if ((s.payMethod || 'Cash') === 'Cash') cashCollectedTk += Number(s.paid) || 0;
+      else digitalCollectedTk += Number(s.paid) || 0;
+    });
+
+    let prevDueCashCol = 0;
+    (iceDB.dueCollections || []).filter(d => d.date === date && d.collectedBy === vanMan).forEach(d => {
+      if ((d.method || 'Cash') === 'Cash') prevDueCashCol += Number(d.paid) || 0;
+    });
+
+    const dmEntries = (iceDB.deliverymanLedger || []).filter(e => e.vanMan === vanMan);
+    const prevDmDueBalance = dmEntries.reduce((sum, e) => sum + (Number(e.debit) || 0) - (Number(e.credit) || 0), 0);
+
+    const totalPayableCash = cashCollectedTk + prevDueCashCol + finalPenaltyTk;
+
+    box.innerHTML = `
+      <!-- ১. স্বচ্ছ সামারি কার্ড -->
+      <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap:12px; margin-bottom:14px;">
+        <div style="background:#f0f9ff; border:1px solid #bae6fd; border-left:5px solid #0284c7; padding:12px; border-radius:8px;">
+          <div style="font-size:12px; font-weight:bold; color:#0369a1;">১. মালের স্বচ্ছ হিসাব</div>
+          <div style="font-size:13.5px; margin-top:5px; line-height:1.6;">
+            • সকালের চালান লোড: <b>${totalLoadPcs} পিস</b> (৳${totalChallanTk})<br>
+            • মোট বিক্রি + বোনাস: <b>${totalSoldRegPcs + totalSoldBonusPcs} পিস</b><br>
+            • ভালো ফেরত এসেছে: <b style="color:#15803d;">${totalReturnPcs} পিস</b> (৳${totalReturnTk})<br>
+            • মালের ঘাটতি: <b style="color:${totalShortagePcs > 0 ? '#dc2626' : '#16a34a'};">${totalShortagePcs} পিস</b>
+          </div>
+        </div>
+
+        <div style="background:#f8fafc; border:1px solid #cbd5e1; border-left:5px solid #6d28d9; padding:12px; border-radius:8px;">
+          <div style="font-size:12px; font-weight:bold; color:#5b21b6;">২. বিক্রয় ও আদায় হিসাব</div>
+          <div style="font-size:13.5px; margin-top:5px; line-height:1.6;">
+            • আজকের মোট বিল: <b>৳${totalBillTk}</b><br>
+            • দোকানে বাকি (-): <b style="color:#dc2626;">৳${newShopDueTk}</b><br>
+            • বিকাশ/নগদ জমা (-): <b style="color:#0284c7;">৳${digitalCollectedTk}</b><br>
+            • পুরোনো বাকি আদায় (+): <b style="color:#16a34a;">৳${prevDueCashCol}</b>
+          </div>
+        </div>
+
+        <div style="background:#f0fdf4; border:2px solid #16a34a; padding:12px; border-radius:8px;">
+          <div style="font-size:12px; font-weight:bold; color:#166534;">৩. অফিসে জমাযোগ্য নিট ক্যাশ</div>
+          <div style="font-size:24px; font-weight:800; color:#15803d; margin:4px 0;">৳ ${totalPayableCash}</div>
+          <div style="font-size:12px; color:#334155; line-height:1.5;">
+            (নগদ সেল ৳${cashCollectedTk} + আদায় ৳${prevDueCashCol} + ঘাটতি ৳${finalPenaltyTk})<br>
+            📕 পূর্বের ব্যক্তিগত বকেয়া: <b style="color:#dc2626;">৳${prevDmDueBalance}</b>
+          </div>
+        </div>
+      </div>
+
+      <!-- ২. একই ফর্মে ফেরত আসা মালের বিবরণ ও ঘাটতি হিসাব টেবিল -->
+      <div style="background:#fffbeb; border:1px solid #f59e0b; border-radius:8px; padding:12px; margin-bottom:14px;">
+        <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:8px;">
+          <strong style="color:#92400e; font-size:14px;">📋 ফেরত আসা মালের বিবরণ ও ঘাটতি হিসাব ফর্ম (ফেরত ও ঘাটতি একসাথে সেভ হবে)</strong>
+          ${!isAllSettled ? `<button type="button" class="btn btn-warning btn-sm" style="font-weight:bold;" onclick="iceApplyUnifiedShortageAndReturn('${date}', '${vanMan}')">💾 ফেরত মাল ও ঘাটতির টাকা সেভ করুন</button>` : ''}
+        </div>
+        <div style="overflow-x:auto;">
+          <table style="background:#fff; margin:0;">
+            <thead>
+              <tr>
+                <th>আইসক্রিম প্রোডাক্ট</th>
+                <th>ফেরত আসার কথা</th>
+                <th>ফেরত কার্টন</th>
+                <th>ফেরত পিস</th>
+                <th>ঘাটতি পরিমাণ</th>
+                <th>ঘাটতির টাকা (৳)</th>
+              </tr>
+            </thead>
+            <tbody id="ice-unified-ret-short-tbody">${unifiedRowsHtml}</tbody>
+          </table>
+        </div>
+      </div>
+
+      <!-- ৩. দিনশেষে নগদ জমা গ্রহণ ও চালান ক্লোজ -->
+      ${!isAllSettled ? `
+        <div style="background:#eff6ff; border:2px solid #2563eb; padding:14px; border-radius:8px;">
+          <div style="font-weight:800; color:#1e3a8a; font-size:14px; margin-bottom:10px;">💵 দিনশেষে নগদ টাকা বুঝে নিন ও চালান ক্লোজ করুন</div>
+          <div class="ice-grid-3">
+            <div>
+              <label style="font-size:12px; font-weight:bold;">অফিসে জমাযোগ্য ক্যাশ (৳)</label>
+              <input type="number" id="ice-settle-expected-cash" value="${totalPayableCash}" readonly style="background:#e2e8f0; font-weight:bold; font-size:15px;">
+            </div>
+            <div>
+              <label style="font-size:12px; font-weight:bold;">ডেলিভারিম্যান বাস্তবে নগদ দিল (৳)</label>
+              <input type="number" id="ice-settle-actual-cash" value="${totalPayableCash}" min="0" style="font-weight:bold; font-size:15px; border-color:#16a34a;" oninput="icePreviewSettleShortfall()">
+            </div>
+            <div>
+              <label style="font-size:12px; font-weight:bold;">কম জমা (ডেলিভারিম্যানের বাকি হবে ৳)</label>
+              <input type="number" id="ice-settle-shortfall-due" value="0" readonly style="background:#fee2e2; color:#991b1b; font-weight:bold; font-size:15px;">
+            </div>
+          </div>
+          <div style="margin-top:12px; display:flex; gap:10px; flex-wrap:wrap;">
+            <button type="button" class="btn btn-success" style="padding:10px 20px; font-size:14px;" onclick="iceFinalizeVanChallanDay('${date}', '${vanMan}')">🔒 নগদ জমা নিন ও চালান ক্লোজ করুন</button>
+            <button type="button" class="btn btn-sm" style="background:#0f172a; color:#fff; padding:10px 14px;" onclick="icePrintVanChallanReceipt()">🖨️ চালান হিসাব প্রিন্ট</button>
+          </div>
+        </div>
+      ` : `
+        <div style="background:#dcfce7; border:1px solid #16a34a; padding:12px 15px; border-radius:8px; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;">
+          <div style="font-size:14px; color:#166534;">
+            ✔️ <strong>এই চালানটি ক্লোজ করা হয়েছে!</strong> | জমাযোগ্য ছিল: <b>৳${loads[0].settledExpectedCash ?? totalPayableCash}</b> | বাস্তবে জমা: <b>৳${loads[0].settledActualCash ?? totalPayableCash}</b>
+            ${(loads[0].settledShortfall || 0) > 0 ? ` | <span class="ice-badge ib-red">লেজারে বাকি যোগ: ৳${loads[0].settledShortfall}</span>` : ''}
+          </div>
+          <button type="button" class="btn btn-sm" style="background:#0f172a; color:#fff;" onclick="icePrintVanChallanReceipt()">🖨️ চালান শিট প্রিন্ট</button>
+        </div>
+      `}
+    `;
+  };
+
+  setTimeout(function() {
+    if (typeof window.iceRenderVanFinalSettlement === 'function') {
+      window.iceRenderVanFinalSettlement();
+    }
+  }, 2100);
+})();
+</script>
 
 </body>
 </html>
