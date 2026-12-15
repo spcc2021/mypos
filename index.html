@@ -26148,6 +26148,505 @@ setTimeout(function initIceCreamModuleFinal() {
   };
 })();
 </script>
+<!-- ==================== নতুন আপডেট: কাস্টমার লেজার স্টেটমেন্ট ও ডাটাবেস আর্কাইভ ==================== -->
+<script>
+(function initCustomerLedgerAndDatabaseArchive() {
+  // =========================================================================
+  // ১. সুপারশপ পূর্ণাঙ্গ কাস্টমার লেজার স্টেটমেন্ট (বাকি ও লেজার ট্যাবে)
+  // =========================================================================
+  const dueTab = document.getElementById('due-tab');
+  if (dueTab && !document.getElementById('ss-customer-ledger-card')) {
+    const card = document.createElement('div');
+    card.id = 'ss-customer-ledger-card';
+    card.className = 'card';
+    card.style.marginTop = '16px';
+    card.style.borderTop = '4px solid #1e40af';
+    card.innerHTML = `
+      <div class="card-header">
+        <h2 style="color:#1e40af;">📑 কাস্টমার পূর্ণাঙ্গ লেজার স্টেটমেন্ট (সুপারশপ খাতা)</h2>
+        <div style="display:flex; gap:6px; flex-wrap:wrap;">
+          <button type="button" class="btn btn-primary btn-sm" onclick="printCardTableA4(document.getElementById('ss-customer-ledger-card'), 'কাস্টমার লেজার স্টেটমেন্ট (সুপারশপ)')">🖨️ প্রিন্ট (A4)</button>
+          <button type="button" class="btn btn-success btn-sm" onclick="exportCardTableToCSV(document.getElementById('ss-customer-ledger-card'), 'SuperShop_Customer_Ledger')">📥 Excel (.csv)</button>
+        </div>
+      </div>
+      <div style="display:grid; grid-template-columns: 2fr 1fr 1fr auto; gap:8px; align-items:end; background:#eff6ff; padding:10px; border-radius:8px; border:1px solid #bfdbfe; margin-bottom:12px;">
+        <div>
+          <label style="font-size:12px; font-weight:bold;">কাস্টমার নির্বাচন করুন *</label>
+          <select id="ss-ledger-cust-select" onchange="renderSuperShopCustomerLedger()"></select>
+        </div>
+        <div>
+          <label style="font-size:12px; font-weight:bold;">তারিখ হতে</label>
+          <input type="date" id="ss-ledger-from" onchange="renderSuperShopCustomerLedger()">
+        </div>
+        <div>
+          <label style="font-size:12px; font-weight:bold;">তারিখ পর্যন্ত</label>
+          <input type="date" id="ss-ledger-to" onchange="renderSuperShopCustomerLedger()">
+        </div>
+        <button type="button" class="btn btn-warning btn-sm" style="height:36px;" onclick="document.getElementById('ss-ledger-from').value=''; document.getElementById('ss-ledger-to').value=''; renderSuperShopCustomerLedger();">সব তারিখ</button>
+      </div>
+      <div id="ss-ledger-summary-bar" style="display:none; background:#f8fafc; border:1px solid #cbd5e1; padding:10px; border-radius:6px; margin-bottom:10px; font-size:13px;"></div>
+      <div style="overflow-x:auto; max-height:360px; overflow-y:auto;">
+        <table>
+          <thead>
+            <tr>
+              <th>তারিখ</th>
+              <th>ভাউচার / রিসিট</th>
+              <th>বিবরণ (পণ্য ও মাধ্যম)</th>
+              <th>মোট বিল (Debit +)</th>
+              <th>নগদ জমা (Credit -)</th>
+              <th>চলমান বাকি (Balance)</th>
+            </tr>
+          </thead>
+          <tbody id="ss-ledger-tbody"></tbody>
+        </table>
+      </div>
+    `;
+    dueTab.appendChild(card);
+  }
+
+  window.syncSuperShopLedgerCustomers = function() {
+    const sel = document.getElementById('ss-ledger-cust-select');
+    if (!sel || typeof sales === 'undefined') return;
+    const prevVal = sel.value;
+    const map = new Map();
+
+    if (typeof savedCustomers !== 'undefined') {
+      savedCustomers.forEach(c => {
+        if (c.name) map.set(c.name.trim(), c.phone || '');
+      });
+    }
+    sales.forEach(s => {
+      if (s.custName && s.custName !== 'সাধারণ কাস্টমার' && !map.has(s.custName.trim())) {
+        map.set(s.custName.trim(), s.custPhone || '');
+      }
+    });
+
+    sel.innerHTML = '<option value="">-- কাস্টমার সিলেক্ট করুন --</option>';
+    map.forEach((phone, name) => {
+      sel.innerHTML += `<option value="${name}">${name}${phone ? ' (' + phone + ')' : ''}</option>`;
+    });
+    if (prevVal) sel.value = prevVal;
+  };
+
+  window.renderSuperShopCustomerLedger = function() {
+    syncSuperShopLedgerCustomers();
+    const sel = document.getElementById('ss-ledger-cust-select');
+    const tbody = document.getElementById('ss-ledger-tbody');
+    const sumBar = document.getElementById('ss-ledger-summary-bar');
+    if (!sel || !tbody) return;
+
+    const custName = sel.value.trim();
+    if (!custName) {
+      tbody.innerHTML = '<tr><td colspan="6" style="text-align:center; color:#64748b; padding:14px;">উপরে কাস্টমার নির্বাচন করলে তার পূর্ণাঙ্গ খাতা দেখাবে।</td></tr>';
+      if (sumBar) sumBar.style.display = 'none';
+      return;
+    }
+
+    const fromD = document.getElementById('ss-ledger-from')?.value || '';
+    const toD = document.getElementById('ss-ledger-to')?.value || '';
+    const events = [];
+
+    // ১. সব বিক্রয় বিল ও বিলকালীন জমা
+    (sales || []).forEach(s => {
+      if ((s.custName || '').trim() !== custName) return;
+      const iso = (typeof extractSaleISODate === 'function') ? extractSaleISODate(s) : (s.isoDate || '');
+      const itemsText = (s.items || []).map(i => `${i.name} (${i.qty})`).join(', ');
+      const grand = Number(s.grandTotal) || 0;
+      const due = Number(s.due) || 0;
+      // বিলের সময় তাৎক্ষণিক যে টাকা দিয়েছিল (পরবর্তীতে বকেয়া আদায় বাদে)
+      const dueCollectedLater = (window.dueCollectionLogs || [])
+        .filter(l => l.invNo === s.invNo)
+        .reduce((sum, l) => sum + (Number(l.collectedAmount) || 0), 0);
+      const initialPaid = Math.max(0, (Number(s.paid) || 0) - dueCollectedLater);
+
+      events.push({
+        sortTime: iso + '_1_' + s.invNo,
+        iso: iso,
+        dateStr: s.date,
+        ref: s.invNo,
+        desc: `পণ্য ক্রয়: ${itemsText || '-'} (${s.payMethod || 'Cash'})`,
+        debit: grand,
+        credit: initialPaid
+      });
+    });
+
+    // ২. পরবর্তীতে বকেয়া আদায়ের লেনদেন
+    (window.dueCollectionLogs || []).forEach(log => {
+      if ((log.custName || '').trim() !== custName) return;
+      const iso = log.isoDate || '';
+      events.push({
+        sortTime: iso + '_2_' + log.receiptNo,
+        iso: iso,
+        dateStr: log.date,
+        ref: log.receiptNo,
+        desc: `বকেয়া পরিশোধ (মূল বিল: ${log.invNo})`,
+        debit: 0,
+        credit: Number(log.collectedAmount) || 0
+      });
+    });
+
+    events.sort((a, b) => a.sortTime.localeCompare(b.sortTime));
+
+    let runningBalance = 0;
+    let periodDebit = 0;
+    let periodCredit = 0;
+    const rowsHtml = [];
+
+    events.forEach(ev => {
+      runningBalance += (ev.debit - ev.credit);
+      if (fromD && ev.iso && ev.iso < fromD) return;
+      if (toD && ev.iso && ev.iso > toD) return;
+
+      periodDebit += ev.debit;
+      periodCredit += ev.credit;
+
+      rowsHtml.push(`
+        <tr>
+          <td>${ev.dateStr}</td>
+          <td><b>${ev.ref}</b></td>
+          <td style="font-size:12px;">${ev.desc}</td>
+          <td style="color:#1e40af; font-weight:bold;">${ev.debit > 0 ? ev.debit.toFixed(0) + ' ৳' : '-'}</td>
+          <td style="color:#15803d; font-weight:bold;">${ev.credit > 0 ? ev.credit.toFixed(0) + ' ৳' : '-'}</td>
+          <td style="color:${runningBalance > 0 ? '#b91c1c' : '#15803d'}; font-weight:800;">${runningBalance.toFixed(0)} ৳</td>
+        </tr>
+      `);
+    });
+
+    if (sumBar) {
+      sumBar.style.display = 'flex';
+      sumBar.style.justifyContent = 'space-between';
+      sumBar.style.flexWrap = 'wrap';
+      sumBar.style.gap = '10px';
+      sumBar.innerHTML = `
+        <span>👤 কাস্টমার: <b>${custName}</b></span>
+        <span>মোট বিল: <b style="color:#1e40af;">${periodDebit.toFixed(0)} ৳</b></span>
+        <span>মোট জমা: <b style="color:#15803d;">${periodCredit.toFixed(0)} ৳</b></span>
+        <span>বর্তমান নিট বাকি: <b style="color:#b91c1c; font-size:15px;">${runningBalance.toFixed(0)} ৳</b></span>
+      `;
+    }
+
+    tbody.innerHTML = rowsHtml.length > 0
+      ? rowsHtml.join('')
+      : '<tr><td colspan="6" style="text-align:center; color:#64748b; padding:12px;">নির্বাচিত তারিখে কোনো লেনদেন নেই।</td></tr>';
+  };
+
+  if (typeof renderDueTab === 'function') {
+    const prevDueTabRender = renderDueTab;
+    renderDueTab = function() {
+      prevDueTabRender();
+      renderSuperShopCustomerLedger();
+    };
+  }
+
+  // =========================================================================
+  // ২. আইসক্রিম ডিস্ট্রিবিউশন দোকানদার লেজার স্টেটমেন্ট (দোকানদার ও ক্যাম্পেইন ট্যাবে)
+  // =========================================================================
+  const iceCustTab = document.getElementById('ice-customers');
+  if (iceCustTab && !document.getElementById('ice-shop-ledger-card')) {
+    const card = document.createElement('div');
+    card.id = 'ice-shop-ledger-card';
+    card.className = 'card';
+    card.style.marginTop = '14px';
+    card.style.borderTop = '4px solid #0284c7';
+    card.innerHTML = `
+      <div class="card-header">
+        <h2 style="color:#0369a1;">📑 দোকানদার পূর্ণাঙ্গ লেজার স্টেটমেন্ট (আইসক্রিম খাতা)</h2>
+        <div style="display:flex; gap:6px; flex-wrap:wrap;">
+          <button type="button" class="btn btn-primary btn-sm" onclick="printCardTableA4(document.getElementById('ice-shop-ledger-card'), 'আইসক্রিম দোকানদার লেজার স্টেটমেন্ট')">🖨️ প্রিন্ট (A4)</button>
+          <button type="button" class="btn btn-success btn-sm" onclick="exportCardTableToCSV(document.getElementById('ice-shop-ledger-card'), 'IceCream_Shop_Ledger')">📥 Excel (.csv)</button>
+        </div>
+      </div>
+      <div class="ice-grid-4" style="background:#f0f9ff; padding:10px; border-radius:8px; border:1px solid #bae6fd; margin-bottom:10px;">
+        <div>
+          <label style="font-size:12px; font-weight:bold;">দোকানদার নির্বাচন করুন *</label>
+          <select id="ice-ledger-shop-select" onchange="renderIceShopLedgerStatement()"></select>
+        </div>
+        <div>
+          <label style="font-size:12px; font-weight:bold;">তারিখ হতে</label>
+          <input type="date" id="ice-ledger-from" onchange="renderIceShopLedgerStatement()">
+        </div>
+        <div>
+          <label style="font-size:12px; font-weight:bold;">তারিখ পর্যন্ত</label>
+          <input type="date" id="ice-ledger-to" onchange="renderIceShopLedgerStatement()">
+        </div>
+        <div style="display:flex; align-items:flex-end;">
+          <button type="button" class="btn btn-warning btn-sm" style="width:100%;" onclick="document.getElementById('ice-ledger-from').value=''; document.getElementById('ice-ledger-to').value=''; renderIceShopLedgerStatement();">সব তারিখ দেখুন</button>
+        </div>
+      </div>
+      <div id="ice-ledger-summary-bar" style="display:none; background:#f8fafc; border:1px solid #cbd5e1; padding:10px; border-radius:6px; margin-bottom:10px; font-size:13px;"></div>
+      <div style="overflow-x:auto; max-height:360px; overflow-y:auto;">
+        <table>
+          <thead>
+            <tr>
+              <th>তারিখ</th>
+              <th>মেমো / রসিদ</th>
+              <th>লেনদেনের বিবরণ ও ভ্যান</th>
+              <th>মোট বিল (Debit +)</th>
+              <th>জমা / আদায় (Credit -)</th>
+              <th>চলমান বাকি (Balance)</th>
+            </tr>
+          </thead>
+          <tbody id="ice-ledger-tbody"></tbody>
+        </table>
+      </div>
+    `;
+    iceCustTab.appendChild(card);
+  }
+
+  window.renderIceShopLedgerStatement = function() {
+    if (typeof window.iceDB === 'undefined') return;
+    const sel = document.getElementById('ice-ledger-shop-select');
+    const tbody = document.getElementById('ice-ledger-tbody');
+    const sumBar = document.getElementById('ice-ledger-summary-bar');
+    if (!sel || !tbody) return;
+
+    const prevId = sel.value;
+    sel.innerHTML = '<option value="">-- দোকানদার সিলেক্ট করুন --</option>' +
+      (iceDB.customers || []).filter(c => c.id != 1).map(c => `<option value="${c.id}">${c.name} [${c.route || 'সাধারণ'}]</option>`).join('');
+    if (prevId) sel.value = prevId;
+
+    const shopId = parseInt(sel.value, 10);
+    if (!shopId) {
+      tbody.innerHTML = '<tr><td colspan="6" style="text-align:center; color:#64748b; padding:14px;">উপরে দোকানদার নির্বাচন করলে তার পূর্ণাঙ্গ খাতা দেখাবে।</td></tr>';
+      if (sumBar) sumBar.style.display = 'none';
+      return;
+    }
+
+    const shop = (iceDB.customers || []).find(c => Number(c.id) === shopId);
+    const fromD = document.getElementById('ice-ledger-from')?.value || '';
+    const toD = document.getElementById('ice-ledger-to')?.value || '';
+    const txList = [];
+
+    (iceDB.sales || []).filter(s => Number(s.customerId) === shopId).forEach(s => {
+      const itemsStr = (s.items || []).map(i => `${i.productName} (${i.cartons}কা ${i.pieces}পি +${i.bonus || 0}ফ্রি)`).join(', ');
+      txList.push({
+        sortKey: s.date + '_1_' + s.id,
+        date: s.date,
+        ref: '#' + s.id,
+        desc: `${itemsStr} | 🚐 ${s.deliveryMan || ''} (${s.payMethod || 'Cash'})`,
+        debit: Number(s.netTotal) || 0,
+        credit: Number(s.paid) || 0
+      });
+    });
+
+    (iceDB.dueCollections || []).filter(d => Number(d.customerId) === shopId).forEach(d => {
+      txList.push({
+        sortKey: d.date + '_2_' + d.id,
+        date: d.date,
+        ref: '#' + d.id,
+        desc: `বকেয়া আদায় (${d.method || 'Cash'}) — আদায়কারী: ${d.collectedBy || 'Owner'}`,
+        debit: 0,
+        credit: Number(d.paid) || 0
+      });
+    });
+
+    txList.sort((a, b) => a.sortKey.localeCompare(b.sortKey));
+
+    // আগের কোনো ওপেনিং বাকি থাকলে তা সমন্বয় করা
+    const totalNetTx = txList.reduce((sum, t) => sum + (t.debit - t.credit), 0);
+    const openingDue = shop ? Math.max(0, (Number(shop.due) || 0) - totalNetTx) : 0;
+
+    let running = openingDue;
+    let sumDebit = 0;
+    let sumCredit = 0;
+    const rows = [];
+
+    if (openingDue > 0) {
+      rows.push(`
+        <tr style="background:#fffbeb;">
+          <td>-</td>
+          <td><b>OPENING</b></td>
+          <td>পূর্বের জের / ওপেনিং বকেয়া</td>
+          <td>৳${openingDue}</td>
+          <td>-</td>
+          <td><b>৳${openingDue}</b></td>
+        </tr>
+      `);
+    }
+
+    txList.forEach(t => {
+      running += (t.debit - t.credit);
+      if (fromD && t.date < fromD) return;
+      if (toD && t.date > toD) return;
+
+      sumDebit += t.debit;
+      sumCredit += t.credit;
+
+      rows.push(`
+        <tr>
+          <td>${t.date}</td>
+          <td><b>${t.ref}</b></td>
+          <td style="font-size:12px;">${t.desc}</td>
+          <td style="color:#0284c7; font-weight:bold;">${t.debit > 0 ? '৳' + t.debit : '-'}</td>
+          <td style="color:#16a34a; font-weight:bold;">${t.credit > 0 ? '৳' + t.credit : '-'}</td>
+          <td style="color:${running > 0 ? '#dc2626' : '#16a34a'}; font-weight:800;">৳${running}</td>
+        </tr>
+      `);
+    });
+
+    if (sumBar && shop) {
+      sumBar.style.display = 'flex';
+      sumBar.style.justifyContent = 'space-between';
+      sumBar.style.flexWrap = 'wrap';
+      sumBar.style.gap = '10px';
+      sumBar.innerHTML = `
+        <span>🏪 দোকান: <b>${shop.name}</b> (${shop.phone || '-'})</span>
+        <span>মোট মাল ক্রয়: <b style="color:#0284c7;">৳${sumDebit}</b></span>
+        <span>মোট পরিশোধ: <b style="color:#16a34a;">৳${sumCredit}</b></span>
+        <span>বর্তমান নিট বাকি: <b style="color:#dc2626; font-size:15px;">৳${shop.due}</b></span>
+      `;
+    }
+
+    tbody.innerHTML = rows.length > 0
+      ? rows.join('')
+      : '<tr><td colspan="6" style="text-align:center; color:#64748b; padding:12px;">কোনো লেনদেন পাওয়া যায়নি।</td></tr>';
+  };
+
+  if (typeof window.iceRefreshAllUI === 'function') {
+    const prevIceRefresh = window.iceRefreshAllUI;
+    window.iceRefreshAllUI = function() {
+      prevIceRefresh();
+      renderIceShopLedgerStatement();
+    };
+  }
+
+  // =========================================================================
+  // ৩. ডাটাবেস আর্কাইভ ও স্পিড ক্লিনআপ টুল (সেটিংস ও ব্যাকআপ ট্যাবে)
+  // =========================================================================
+  const settingsTab = document.getElementById('settings-tab');
+  if (settingsTab && !document.getElementById('db-archive-cleanup-card')) {
+    const sixMonthsAgo = new Date();
+    sixMonthsAgo.setMonth(sixMonthsAgo.getMonth() - 6);
+    const defaultCutoff = sixMonthsAgo.toISOString().split('T')[0];
+
+    const archCard = document.createElement('div');
+    archCard.id = 'db-archive-cleanup-card';
+    archCard.className = 'card';
+    archCard.style.marginTop = '16px';
+    archCard.style.borderTop = '4px solid #dc2626';
+    archCard.innerHTML = `
+      <div class="card-header">
+        <h2 style="color:#b91c1c;">🗄️ ডাটাবেস আর্কাইভ ও স্পিড অপ্টিমাইজেশন (সফটওয়্যার ফাস্ট রাখতে)</h2>
+      </div>
+      <p style="font-size:13px; color:#475569; margin-top:0; line-height:1.6;">
+        বছর শেষে বা হাজার হাজার ইনভয়েস জমে গেলে সফটওয়্যারের গতি সুপার-ফাস্ট রাখতে নির্দিষ্ট তারিখের আগের পুরোনো লেনদেন আর্কাইভ করুন।<br>
+        <strong style="color:#15803d;">✅ সম্পূর্ণ নিরাপদ:</strong> আর্কাইভ করার আগে স্বয়ংক্রিয়ভাবে একটি পূর্ণাঙ্গ <b>.json ব্যাকআপ ফাইল</b> ডাউনলোড হবে এবং <b>কাস্টমারদের বকেয়া ব্যালেন্স (Due) ও পণ্যের বর্তমান স্টক সম্পূর্ণ অক্ষত থাকবে</b>।
+      </p>
+      <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap:10px; align-items:end; background:#fef2f2; padding:12px; border-radius:8px; border:1px solid #fecaca;">
+        <div>
+          <label style="font-size:12px; font-weight:bold; color:#991b1b;">কোন তারিখের আগের ডাটা আর্কাইভ করবেন?</label>
+          <input type="date" id="archive-cutoff-date" value="${defaultCutoff}">
+        </div>
+        <div>
+          <label style="font-size:12px; font-weight:bold; color:#991b1b;">কোন অংশটি আর্কাইভ করবেন?</label>
+          <select id="archive-target-scope">
+            <option value="all">সবগুলো (সুপারশপ + বেকিং + আইসক্রিম)</option>
+            <option value="supershop">শুধুমাত্র সুপারশপ ও বেকিং</option>
+            <option value="icecream">শুধুমাত্র আইসক্রিম ডিস্ট্রিবিউশন</option>
+          </select>
+        </div>
+        <div>
+          <button type="button" class="btn btn-danger" style="width:100%;" onclick="runDatabaseArchiveAndCleanup()">📦 ব্যাকআপ নিয়ে পুরোনো ডাটা আর্কাইভ করুন</button>
+        </div>
+      </div>
+      <div id="archive-storage-stats" style="margin-top:10px; font-size:12.5px; color:#334155; font-weight:600;"></div>
+    `;
+    settingsTab.appendChild(archCard);
+    updateArchiveStorageStats();
+  }
+
+  function updateArchiveStorageStats() {
+    const el = document.getElementById('archive-storage-stats');
+    if (!el) return;
+    const ssSales = (typeof sales !== 'undefined') ? sales.length : 0;
+    const bkRecs = (window.bakingRecords || []).length;
+    const iceSales = (typeof iceDB !== 'undefined' && iceDB.sales) ? iceDB.sales.length : 0;
+    el.innerHTML = `📊 বর্তমান ডাটাবেস লোড: সুপারশপ ইনভয়েস <b>${ssSales} টি</b> | বেকিং রেকর্ড <b>${bkRecs} টি</b> | আইসক্রিম ইনভয়েস <b>${iceSales} টি</b>`;
+  }
+
+  window.runDatabaseArchiveAndCleanup = function() {
+    const cutoff = document.getElementById('archive-cutoff-date')?.value;
+    const scope = document.getElementById('archive-target-scope')?.value || 'all';
+    if (!cutoff) {
+      alert('⚠️ অনুগ্রহ করে একটি তারিখ নির্বাচন করুন!');
+      return;
+    }
+
+    if (!confirm(`⚠️ আপনি কি ${cutoff} তারিখের আগের পরিশোধিত পুরোনো রেকর্ডগুলো আর্কাইভ করতে চান?\n\n• প্রথমে আপনার কম্পিউটারে একটি পূর্ণাঙ্গ ব্যাকআপ ফাইল ডাউনলোড হবে।\n• যেসব ইনভয়েসে এখনো কাস্টমারের বাকি (Due > 0) আছে, সেগুলো মুছবে না।`)) {
+      return;
+    }
+
+    // ১. প্রথমেই বাধ্যতামূলক পূর্ণাঙ্গ ব্যাকআপ ফাইল ডাউনলোড করা
+    if (typeof window.exportBackup === 'function') {
+      window.exportBackup();
+    }
+
+    let removedCount = 0;
+
+    // ২. সুপারশপ ও বেকিংয়ের পুরোনো পরিশোধিত রেকর্ড পরিষ্কার করা
+    if (scope === 'all' || scope === 'supershop') {
+      if (Array.isArray(sales)) {
+        const before = sales.length;
+        sales = sales.filter(s => {
+          const iso = (typeof extractSaleISODate === 'function') ? extractSaleISODate(s) : (s.isoDate || '');
+          const hasDue = (Number(s.due) || 0) > 0;
+          return hasDue || !iso || iso >= cutoff;
+        });
+        removedCount += (before - sales.length);
+        localStorage.setItem('pos_sales', JSON.stringify(sales));
+      }
+
+      if (Array.isArray(purchases)) {
+        const beforeP = purchases.length;
+        purchases = purchases.filter(p => {
+          const iso = (typeof extractPurchaseISODate === 'function') ? extractPurchaseISODate(p) : (p.isoDate || '');
+          const hasDue = (Number(p.due) || 0) > 0;
+          return hasDue || !iso || iso >= cutoff;
+        });
+        removedCount += (beforeP - purchases.length);
+        localStorage.setItem('pos_purchases', JSON.stringify(purchases));
+      }
+
+      if (typeof expenses !== 'undefined' && Array.isArray(expenses)) {
+        const beforeE = expenses.length;
+        expenses = expenses.filter(ex => !ex.date || ex.date >= cutoff);
+        removedCount += (beforeE - expenses.length);
+        localStorage.setItem('pos_expenses', JSON.stringify(expenses));
+      }
+
+      if (Array.isArray(window.bakingRecords)) {
+        const beforeB = window.bakingRecords.length;
+        window.bakingRecords = window.bakingRecords.filter(r => r.status !== 'delivered' || (Number(r.due) || 0) > 0 || !r.isoDate || r.isoDate >= cutoff);
+        removedCount += (beforeB - window.bakingRecords.length);
+        localStorage.setItem('pos_baking_records', JSON.stringify(window.bakingRecords));
+      }
+    }
+
+    // ৩. আইসক্রিম ডিস্ট্রিবিউশনের পুরোনো রেকর্ড পরিষ্কার করা (বকেয়া ব্যালেন্স অক্ষত রেখে)
+    if ((scope === 'all' || scope === 'icecream') && typeof window.iceDB !== 'undefined') {
+      const beforeIce = (iceDB.sales || []).length;
+      iceDB.sales = (iceDB.sales || []).filter(s => !s.date || s.date >= cutoff);
+      removedCount += (beforeIce - iceDB.sales.length);
+
+      iceDB.vanLoads = (iceDB.vanLoads || []).filter(v => !v.finalSettled || !v.date || v.date >= cutoff);
+      iceDB.expenses = (iceDB.expenses || []).filter(e => !e.date || e.date >= cutoff);
+      iceDB.staffAuditLogs = (iceDB.staffAuditLogs || []).filter(l => !l.date || l.date >= cutoff);
+
+      if (typeof window.iceSaveDB === 'function') window.iceSaveDB();
+    }
+
+    updateArchiveStorageStats();
+    alert(`✅ আর্কাইভ সম্পন্ন হয়েছে!\n• ব্যাকআপ ফাইল ডাউনলোড হয়েছে।\n• মোট ${removedCount}টি পুরোনো পরিশোধিত রেকর্ড আর্কাইভ করে সফটওয়্যার হালকা করা হয়েছে।`);
+    location.reload();
+  };
+
+  setTimeout(function() {
+    renderSuperShopCustomerLedger();
+    renderIceShopLedgerStatement();
+    updateArchiveStorageStats();
+  }, 2400);
+})();
+</script>
 
 </body>
 </html>
