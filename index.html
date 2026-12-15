@@ -25934,6 +25934,173 @@ setTimeout(function initIceCreamModuleFinal() {
   }, 2200);
 })();
 </script>
+<!-- ==================== অল-ইন-ওয়ান ব্যাকআপ ও ডেলিভারিম্যান অনলাইন ক্লিনআপ ==================== -->
+<script>
+(function applyUnifiedBackupAndCleanStaffUI() {
+  // ১. ডেলিভারিম্যান মোড থেকে অপ্রয়োজনীয় ম্যানুয়াল ফাইল লোড/এক্সপোর্ট বাটন সম্পূর্ণ সরিয়ে দেওয়া
+  function removeManualStaffFileButtons() {
+    const btnImport = document.getElementById('ice-btn-staff-import-load');
+    if (btnImport) btnImport.remove();
+
+    const btnExport = document.getElementById('ice-btn-staff-export-day');
+    if (btnExport) btnExport.remove();
+
+    // চালান কার্ডের ভেতরে থাকা "দিনশেষে হিসাব ও অবিক্রিত ফেরত মালিককে পাঠান" বাটনটিও সরানো
+    const challanCard = document.getElementById('ice-staff-own-challan-card');
+    if (challanCard) {
+      challanCard.querySelectorAll('button[onclick*="iceExportDeliverymanDailyData"]').forEach(b => b.remove());
+      // যদি সকালের চালান না থাকে তবে অনলাইন নির্দেশনা দেখানো
+      if (challanCard.innerHTML.includes('সকালের চালান লোড')) {
+        challanCard.innerHTML = `
+          <div class="card-header" style="color:#6b21a8;"><h2>🚐 আমার আজকের ভ্যান চালান</h2></div>
+          <div style="color:#b45309; font-weight:bold; font-size:13px;">⏳ আজ আপনার নামে এখনো কোনো চালান এন্ট্রি করা হয়নি। মালিক চালান এন্ট্রি দিলেই এখানে স্বয়ংক্রিয়ভাবে চলে আসবে।</div>
+        `;
+      }
+    }
+  }
+
+  // রোল পরিবর্তন বা স্ক্রিন রিফ্রেশ হলেই বাটনগুলো হাইড/রিমুভ রাখা
+  const prevApplyRole = window.iceApplyRolePermissions;
+  window.iceApplyRolePermissions = function(role) {
+    if (typeof prevApplyRole === 'function') prevApplyRole(role);
+    removeManualStaffFileButtons();
+  };
+
+  const prevRenderStaffCard = window.iceRenderStaffVanChallanCard;
+  window.iceRenderStaffVanChallanCard = function() {
+    if (typeof prevRenderStaffCard === 'function') prevRenderStaffCard();
+    removeManualStaffFileButtons();
+  };
+
+  // ২. আইসক্রিম ডাটার জন্য ব্রাউজারের গভীর মেমোরিতে (IndexedDB) অফলাইন অটো-ভল্ট
+  const ICE_IDB_NAME = "IceCream_Offline_Vault_V1";
+  const ICE_STORE = "ice_vault_store";
+
+  function openIceVaultDB() {
+    return new Promise((resolve, reject) => {
+      const req = indexedDB.open(ICE_IDB_NAME, 1);
+      req.onupgradeneeded = (e) => {
+        const db = e.target.result;
+        if (!db.objectStoreNames.contains(ICE_STORE)) {
+          db.createObjectStore(ICE_STORE);
+        }
+      };
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => reject(req.error);
+    });
+  }
+
+  async function saveIceToIndexedDBVault() {
+    if (typeof window.iceDB === 'undefined') return;
+    try {
+      const db = await openIceVaultDB();
+      const tx = db.transaction(ICE_STORE, "readwrite");
+      tx.objectStore(ICE_STORE).put({
+        data: JSON.stringify(window.iceDB),
+        savedAt: Date.now()
+      }, "latest_ice_master");
+    } catch (e) {}
+  }
+
+  async function restoreIceFromIndexedDBVaultIfEmpty() {
+    const keyName = (typeof ICE_DB_KEY !== 'undefined') ? ICE_DB_KEY : 'icecream_enterprise_pos_v3';
+    const localRaw = localStorage.getItem(keyName);
+    if (localRaw) return; // লোকাল ডাটা থাকলে ভল্ট থেকে ওভাররাইট করবে না
+
+    try {
+      const db = await openIceVaultDB();
+      const record = await new Promise((resolve) => {
+        const tx = db.transaction(ICE_STORE, "readonly");
+        const req = tx.objectStore(ICE_STORE).get("latest_ice_master");
+        req.onsuccess = () => resolve(req.result || null);
+        req.onerror = () => resolve(null);
+      });
+
+      if (record && record.data) {
+        localStorage.setItem(keyName, record.data);
+        window.iceDB = JSON.parse(record.data);
+        if (typeof window.iceRefreshAllUI === 'function') window.iceRefreshAllUI();
+      }
+    } catch (e) {}
+  }
+
+  // আইসক্রিম ডাটা সেভ হলেই অফলাইন IndexedDB ভল্টেও অটো সেভ হবে
+  if (typeof window.iceSaveDB === 'function') {
+    const prevIceSave = window.iceSaveDB;
+    window.iceSaveDB = function() {
+      prevIceSave();
+      saveIceToIndexedDBVault();
+    };
+  }
+
+  // ৩. ৩-ইন-১ মাস্টার ব্যাকআপ ও রিস্টোর (সুপারশপ + বেকিং + আইসক্রিম একসাথে)
+  const prevBuildMasterObj = window.buildCompleteMasterBackupObject;
+  window.buildCompleteMasterBackupObject = function(typeLabel) {
+    const baseObj = (typeof prevBuildMasterObj === 'function')
+      ? prevBuildMasterObj(typeLabel)
+      : { backupDate: new Date().toLocaleString('bn-BD') };
+
+    const iceKey = (typeof ICE_DB_KEY !== 'undefined') ? ICE_DB_KEY : 'icecream_enterprise_pos_v3';
+    baseObj.backupVersion = '3.0-AllInOne-Master';
+    baseObj.icecreamFullDB = (typeof window.iceDB !== 'undefined')
+      ? window.iceDB
+      : (JSON.parse(localStorage.getItem(iceKey)) || null);
+
+    return baseObj;
+  };
+
+  window.exportBackup = function() {
+    const masterData = window.buildCompleteMasterBackupObject('All-In-One-Manual-Download');
+    const blob = new Blob([JSON.stringify(masterData, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'All_In_One_POS_Master_Backup_' + new Date().toISOString().slice(0, 10) + '.json';
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+
+    const todayIso = new Date().toISOString().split('T')[0];
+    localStorage.setItem('pos_last_backup_iso', todayIso);
+    localStorage.setItem('pos_last_backup_datetime', new Date().toLocaleString('bn-BD'));
+    if (typeof updateLastBackupStatusUI === 'function') updateLastBackupStatusUI();
+  };
+
+  const prevImportBackup = window.importBackup;
+  window.importBackup = function(e) {
+    const file = e.target.files[0];
+    if (!file) return;
+
+    const reader = new FileReader();
+    reader.onload = function(evt) {
+      try {
+        const data = JSON.parse(evt.target.result);
+        // ফাইলে আইসক্রিমের ডাটা থাকলে সেটিও রিস্টোর করা
+        if (data && data.icecreamFullDB) {
+          const iceKey = (typeof ICE_DB_KEY !== 'undefined') ? ICE_DB_KEY : 'icecream_enterprise_pos_v3';
+          localStorage.setItem(iceKey, JSON.stringify(data.icecreamFullDB));
+          window.iceDB = data.icecreamFullDB;
+          saveIceToIndexedDBVault();
+        }
+      } catch (err) {}
+    };
+    reader.readAsText(file);
+
+    // মূল সুপারশপ ও বেকিং রিস্টোর চালানো
+    if (typeof prevImportBackup === 'function') {
+      prevImportBackup(e);
+    }
+  };
+
+  // পেজ লোড হওয়ার সাথে সাথে সবগুলো সক্রিয় করা
+  setTimeout(function() {
+    removeManualStaffFileButtons();
+    restoreIceFromIndexedDBVaultIfEmpty();
+    saveIceToIndexedDBVault();
+  }, 1500);
+})();
+</script>
 
 </body>
 </html>
