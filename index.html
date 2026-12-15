@@ -27004,6 +27004,339 @@ setTimeout(function initIceCreamModuleFinal() {
   }, 1700);
 })();
 </script>
+<!-- ==================== ডেলিভারিম্যান মোবাইল UI ও চালান কনফার্ম বাটন ফিক্স ==================== -->
+<style>
+  /* ডেলিভারিম্যান মোডে শুধু দরকারি ৩টি নিচের মেনু থাকবে, বাড়তি সব মেনু ও ড্রয়ার বন্ধ */
+  body.ice-staff-only-mode {
+    background: #f1f5f9 !important;
+    padding-bottom: 76px !important;
+  }
+  body.ice-staff-only-mode .container {
+    padding: 0 8px !important;
+    margin: 8px auto !important;
+    max-width: 100% !important;
+  }
+  body.ice-staff-only-mode #icecream-tab .ice-subnav,
+  body.ice-staff-only-mode #ice-mobile-more-drawer,
+  body.ice-staff-only-mode #mnav-more {
+    display: none !important;
+  }
+
+  #ice-mobile-bottom-nav { display: none; }
+  body.ice-staff-only-mode #ice-mobile-bottom-nav {
+    display: grid !important;
+    grid-template-columns: repeat(3, 1fr) !important;
+    position: fixed;
+    bottom: 0;
+    left: 0;
+    right: 0;
+    background: #0f172a;
+    border-top: 2px solid #0284c7;
+    z-index: 99990;
+    box-shadow: 0 -4px 12px rgba(0,0,0,0.25);
+  }
+  #ice-mobile-bottom-nav button {
+    background: none;
+    border: none;
+    color: #cbd5e1;
+    padding: 10px 4px;
+    font-size: 12.5px;
+    font-weight: 700;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 3px;
+    cursor: pointer;
+  }
+  #ice-mobile-bottom-nav button.active {
+    background: #0284c7;
+    color: #ffffff;
+  }
+  #ice-mobile-bottom-nav button span.m-ico {
+    font-size: 19px;
+    line-height: 1;
+  }
+
+  /* মোবাইলে বড় ও সহজ ইনপুট ও + / - স্টেপার বাটন */
+  body.ice-staff-only-mode #icecream-tab input,
+  body.ice-staff-only-mode #icecream-tab select {
+    padding: 11px 12px !important;
+    font-size: 16px !important;
+    border-radius: 8px !important;
+    border: 1.5px solid #94a3b8 !important;
+  }
+  body.ice-staff-only-mode #icecream-tab .btn {
+    padding: 11px 14px !important;
+    font-size: 14px !important;
+    border-radius: 8px !important;
+  }
+  .ice-stepper-wrap { display: flex; align-items: center; gap: 4px; }
+  .ice-stepper-btn {
+    width: 42px; height: 42px; border: none; border-radius: 8px;
+    font-size: 20px; font-weight: 800; cursor: pointer;
+    display: flex; align-items: center; justify-content: center; flex-shrink: 0;
+  }
+  .ice-stepper-minus { background: #fee2e2; color: #b91c1c; }
+  .ice-stepper-plus { background: #dcfce7; color: #15803d; }
+
+  body.ice-staff-only-mode #icecream-tab table { min-width: 480px; font-size: 13px !important; }
+</style>
+
+<script>
+(function fixStaffChallanConfirmAndCleanMobileUI() {
+  // ১. ডেলিভারিম্যানের সকালের চালান ও "✅ আমি সকল মাল বুঝে পেলাম" বাটন নিশ্চিত করা
+  window.iceRenderStaffVanChallanCard = function() {
+    const card = document.getElementById('ice-staff-own-challan-card');
+    if (!card) return;
+
+    if (typeof iceUserRole === 'undefined' || iceUserRole !== 'staff') {
+      card.style.display = 'none';
+      return;
+    }
+
+    card.style.display = 'block';
+    const vanMan = (typeof iceActiveStaff !== 'undefined' && iceActiveStaff) ? iceActiveStaff.name : '';
+    const date = document.getElementById('ice-pos-date')?.value || (typeof iceTodayStr === 'function' ? iceTodayStr() : new Date().toISOString().split('T')[0]);
+    const myLoads = (iceDB.vanLoads || []).filter(v => v.date === date && v.vanMan === vanMan);
+
+    if (myLoads.length === 0) {
+      card.innerHTML = `
+        <div class="card-header" style="color:#6b21a8;"><h2>🚐 আমার আজকের ভ্যান চালান (${date})</h2></div>
+        <div style="color:#b45309; font-weight:bold; font-size:13.5px; padding:4px 0;">
+          ⏳ আজ (${vanMan}) আপনার নামে এখনো কোনো চালান এন্ট্রি করা হয়নি। মালিক চালান এন্ট্রি দিলেই এখানে স্বয়ংক্রিয়ভাবে চলে আসবে।
+        </div>
+      `;
+      return;
+    }
+
+    const stockMap = (typeof iceGetDeliverymanRemainingStockMap === 'function')
+      ? iceGetDeliverymanRemainingStockMap(date, vanMan)
+      : {};
+    const isConfirmed = myLoads.every(l => l.driverConfirmed === true);
+    const isAllClosed = myLoads.every(l => l.finalSettled === true || l.ownerReceivedReturn === true);
+
+    let totalChallanVal = 0;
+    let totalLoadPcs = 0;
+
+    const rowsHtml = myLoads.map(l => {
+      totalChallanVal += Number(l.challanValue) || 0;
+      totalLoadPcs += Number(l.loadPieces) || 0;
+      const st = stockMap[l.productId] || { loaded: l.loadPieces, sold: 0, returned: l.returnPieces || 0, available: isAllClosed ? 0 : l.loadPieces };
+      const loadC = Math.floor(l.loadPieces / l.ppc);
+      const loadP = l.loadPieces % l.ppc;
+
+      return `
+        <tr>
+          <td><strong>${l.productName}</strong></td>
+          <td><strong>${loadC} কা ${loadP} পি</strong> (${l.loadPieces} পি)<br><small style="color:#0284c7;">মূল্য: ৳${l.challanValue || 0}</small></td>
+          <td style="color:#16a34a;"><strong>${st.sold} পি</strong></td>
+          <td><span class="ice-badge ${st.available > 0 ? 'ib-blue' : 'ib-green'}">${st.available} পি</span></td>
+        </tr>
+      `;
+    }).join('');
+
+    let statusBannerHtml = '';
+    if (isAllClosed) {
+      statusBannerHtml = `
+        <div style="background:#fee2e2; border:1.5px solid #dc2626; padding:10px 12px; border-radius:8px; margin-bottom:10px; color:#991b1b; font-weight:800; font-size:13.5px;">
+          🔒 আজকের চালান হিসাব ও ফেরত মাল মালিকের কাছে বুঝিয়ে দেওয়া হয়েছে। হাতে অবশিষ্ট ০ পিস।
+        </div>
+      `;
+    } else if (!isConfirmed) {
+      statusBannerHtml = `
+        <div style="background:#fef3c7; border:2px solid #f59e0b; padding:12px; border-radius:8px; margin-bottom:10px;">
+          <div style="font-weight:800; color:#92400e; font-size:14px; margin-bottom:6px;">
+            🔔 সকালের চালান কনফার্ম করুন (মোট: ${totalLoadPcs} পিস | মূল্য: ৳${totalChallanVal})
+          </div>
+          <p style="margin:0 0 10px 0; font-size:12.5px; color:#78350f;">
+            নিচের তালিকার সব কার্টন ও পিস গুনে মিলিয়ে নিয়ে নিচের সবুজ বাটনে চাপ দিন (কনফার্ম না করলে বিল করা যাবে না):
+          </p>
+          <button type="button" class="btn btn-success" style="width:100%; justify-content:center; padding:12px; font-size:15px; font-weight:800;" onclick="iceConfirmDriverReceivedLoad('${date}', '${vanMan}')">
+            ✅ আমি সকল মাল বুঝে পেলাম (Confirm Load)
+          </button>
+        </div>
+      `;
+    } else {
+      statusBannerHtml = `
+        <div style="background:#dcfce7; border:1.5px solid #16a34a; padding:9px 12px; border-radius:8px; margin-bottom:10px; color:#166534; font-weight:700; font-size:13px;">
+          ✅ সকালের চালান বুঝে নেওয়া কনফার্ম করা হয়েছে (মোট লোড: ${totalLoadPcs} পিস | মূল্য: ৳${totalChallanVal})
+        </div>
+      `;
+    }
+
+    card.innerHTML = `
+      <div class="card-header" style="color:#6b21a8;">
+        <h2>🚐 আমার আজকের ভ্যান চালান (${vanMan} | ${date})</h2>
+      </div>
+      ${statusBannerHtml}
+      <div style="overflow-x:auto;">
+        <table style="background:#fff; margin:0;">
+          <thead>
+            <tr>
+              <th>আইসক্রিম প্রোডাক্ট</th>
+              <th>চালান লোড</th>
+              <th>বিক্রি (ফ্রিসহ)</th>
+              <th>হাতে অবশিষ্ট</th>
+            </tr>
+          </thead>
+          <tbody>${rowsHtml}</tbody>
+        </table>
+      </div>
+    `;
+  };
+
+  // ২. মোবাইল UI সেটআপ (শুধু ৩টি দরকারি ট্যাব: বিল করুন, সেল লিস্ট, দোকান ও বাকি)
+  function setupCleanStaffMobileUI() {
+    const posSub = document.getElementById('ice-pos');
+    if (posSub && !document.getElementById('ice-staff-mobile-summary')) {
+      const sumBox = document.createElement('div');
+      sumBox.id = 'ice-staff-mobile-summary';
+      sumBox.style.cssText = 'display:none; background:linear-gradient(135deg, #0369a1, #0284c7); color:#fff; padding:10px 12px; border-radius:10px; margin-bottom:10px;';
+      sumBox.innerHTML = `
+        <div style="display:grid; grid-template-columns: repeat(3, 1fr); gap:8px; text-align:center;">
+          <div style="background:rgba(255,255,255,0.14); padding:6px; border-radius:7px;">
+            <div style="font-size:11px;">আজকের সেল</div>
+            <div style="font-size:16px; font-weight:800;" id="m-staff-today-sale">৳ 0</div>
+          </div>
+          <div style="background:rgba(255,255,255,0.14); padding:6px; border-radius:7px;">
+            <div style="font-size:11px;">হাতে নগদ ক্যাশ</div>
+            <div style="font-size:16px; font-weight:800; color:#fde047;" id="m-staff-today-cash">৳ 0</div>
+          </div>
+          <div style="background:rgba(255,255,255,0.14); padding:6px; border-radius:7px;">
+            <div style="font-size:11px;">আজকের বাকি</div>
+            <div style="font-size:16px; font-weight:800; color:#fecaca;" id="m-staff-today-due">৳ 0</div>
+          </div>
+        </div>
+      `;
+      posSub.insertBefore(sumBox, posSub.firstChild);
+    }
+
+    // কার্টন ও পিসে বড় + / - বাটন
+    ['ice-pos-carton', 'ice-pos-piece'].forEach(inpId => {
+      const inp = document.getElementById(inpId);
+      if (!inp || inp.parentElement.classList.contains('ice-stepper-wrap')) return;
+      const wrap = document.createElement('div');
+      wrap.className = 'ice-stepper-wrap';
+      inp.parentElement.insertBefore(wrap, inp);
+
+      const minusBtn = document.createElement('button');
+      minusBtn.type = 'button';
+      minusBtn.className = 'ice-stepper-btn ice-stepper-minus ice-staff-stepper';
+      minusBtn.innerText = '−';
+      minusBtn.onclick = function() {
+        inp.value = Math.max(0, (parseInt(inp.value, 10) || 0) - 1);
+        if (typeof iceUpdatePosProductPreview === 'function') iceUpdatePosProductPreview();
+      };
+
+      const plusBtn = document.createElement('button');
+      plusBtn.type = 'button';
+      plusBtn.className = 'ice-stepper-btn ice-stepper-plus ice-staff-stepper';
+      plusBtn.innerText = '+';
+      plusBtn.onclick = function() {
+        inp.value = (parseInt(inp.value, 10) || 0) + 1;
+        if (typeof iceUpdatePosProductPreview === 'function') iceUpdatePosProductPreview();
+      };
+
+      inp.style.textAlign = 'center';
+      inp.style.fontWeight = 'bold';
+      wrap.appendChild(minusBtn);
+      wrap.appendChild(inp);
+      wrap.appendChild(plusBtn);
+    });
+
+    // নিচের ফিক্সড মেনুবারে শুধু ৩টি দরকারি ট্যাব রাখা ('সব ফিচার' ড্রয়ার মুছে ফেলা)
+    const oldDrawer = document.getElementById('ice-mobile-more-drawer');
+    if (oldDrawer) oldDrawer.remove();
+
+    let bottomNav = document.getElementById('ice-mobile-bottom-nav');
+    if (!bottomNav) {
+      bottomNav = document.createElement('div');
+      bottomNav.id = 'ice-mobile-bottom-nav';
+      document.body.appendChild(bottomNav);
+    }
+    bottomNav.innerHTML = `
+      <button type="button" class="active" id="mnav-pos" onclick="iceMobileNavGo('ice-pos', this)">
+        <span class="m-ico">🛒</span><span>বিল করুন</span>
+      </button>
+      <button type="button" id="mnav-sales" onclick="iceMobileNavGo('ice-sales-history', this)">
+        <span class="m-ico">📜</span><span>সেল লিস্ট</span>
+      </button>
+      <button type="button" id="mnav-cust" onclick="iceMobileNavGo('ice-customers', this)">
+        <span class="m-ico">🏪</span><span>দোকান ও বাকি</span>
+      </button>
+    `;
+  }
+
+  window.iceMobileNavGo = function(subTabId, btnEl) {
+    document.querySelectorAll('#ice-mobile-bottom-nav button').forEach(b => b.classList.remove('active'));
+    if (btnEl) btnEl.classList.add('active');
+    if (typeof iceSwitchSubTab === 'function') iceSwitchSubTab(subTabId, null);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  function syncStaffOnlyState() {
+    const isStaff = (typeof iceUserRole !== 'undefined' && iceUserRole === 'staff');
+    const sumBox = document.getElementById('ice-staff-mobile-summary');
+    if (sumBox) sumBox.style.display = isStaff ? 'block' : 'none';
+
+    document.querySelectorAll('.ice-staff-stepper').forEach(btn => {
+      btn.style.display = isStaff ? 'flex' : 'none';
+    });
+
+    // ডেলিভারিম্যান ভুলবশত অন্য কোনো ট্যাবে থাকলে তাকে বিলিং ট্যাবে ফিরিয়ে আনা
+    if (isStaff) {
+      const activeSub = document.querySelector('#icecream-tab .ice-subtab.active');
+      const allowedTabs = ['ice-pos', 'ice-sales-history', 'ice-customers'];
+      if (activeSub && !allowedTabs.includes(activeSub.id)) {
+        iceMobileNavGo('ice-pos', document.getElementById('mnav-pos'));
+      }
+
+      const today = (typeof iceTodayStr === 'function') ? iceTodayStr() : new Date().toISOString().split('T')[0];
+      const myName = (typeof iceActiveStaff !== 'undefined' && iceActiveStaff) ? iceActiveStaff.name : '';
+      const mySales = (iceDB.sales || []).filter(s => s.date === today && s.deliveryMan === myName);
+
+      let saleSum = 0, cashSum = 0, dueSum = 0;
+      mySales.forEach(s => {
+        saleSum += Number(s.netTotal) || 0;
+        dueSum += Number(s.due) || 0;
+        if ((s.payMethod || 'Cash') === 'Cash') cashSum += Number(s.paid) || 0;
+      });
+      (iceDB.dueCollections || []).filter(d => d.date === today && d.collectedBy === myName).forEach(d => {
+        if ((d.method || 'Cash') === 'Cash') cashSum += Number(d.paid) || 0;
+      });
+
+      const elSale = document.getElementById('m-staff-today-sale');
+      const elCash = document.getElementById('m-staff-today-cash');
+      const elDue = document.getElementById('m-staff-today-due');
+      if (elSale) elSale.innerText = '৳ ' + saleSum;
+      if (elCash) elCash.innerText = '৳ ' + cashSum;
+      if (elDue) elDue.innerText = '৳ ' + dueSum;
+    }
+
+    window.iceRenderStaffVanChallanCard();
+  }
+
+  setTimeout(function() {
+    setupCleanStaffMobileUI();
+    syncStaffOnlyState();
+
+    if (typeof window.iceRefreshAllUI === 'function') {
+      const prevRefresh = window.iceRefreshAllUI;
+      window.iceRefreshAllUI = function() {
+        prevRefresh();
+        syncStaffOnlyState();
+      };
+    }
+    if (typeof window.iceApplyRolePermissions === 'function') {
+      const prevRole = window.iceApplyRolePermissions;
+      window.iceApplyRolePermissions = function(role) {
+        prevRole(role);
+        syncStaffOnlyState();
+      };
+    }
+  }, 2400);
+})();
+</script>
 
 </body>
 </html>
