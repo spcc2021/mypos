@@ -29228,6 +29228,136 @@ setTimeout(function initIceCreamModuleFinal() {
   }, true);
 })();
 </script>
+<!-- ==================== ডেলিভারিম্যান মোবাইল মোড: লাইভ "আজকের আয়" ও টার্গেট উৎসাহ কার্ড ==================== -->
+<script>
+(function addStaffLiveEarningsAndTargetMotivator() {
+  function renderStaffMobileEarningsCard() {
+    const sumBox = document.getElementById('ice-staff-mobile-summary');
+    if (!sumBox || typeof window.iceDB === 'undefined') return;
+
+    const isStaff = (typeof iceUserRole !== 'undefined' && iceUserRole === 'staff');
+    if (!isStaff) {
+      sumBox.style.display = 'none';
+      return;
+    }
+
+    sumBox.style.display = 'block';
+    const grid = sumBox.firstElementChild;
+    if (!grid) return;
+
+    // মোবাইলে ২x২ সুন্দর গ্রিড লেআউট করা যাতে ৪টি বক্সই স্পষ্ট দেখা যায়
+    grid.style.gridTemplateColumns = 'repeat(2, 1fr)';
+    grid.style.gap = '8px';
+
+    // ৪র্থ বক্স: "💰 আজকের আয়" না থাকলে তৈরি করা
+    let earnCard = document.getElementById('m-staff-earn-box');
+    if (!earnCard) {
+      earnCard = document.createElement('div');
+      earnCard.id = 'm-staff-earn-box';
+      earnCard.style.cssText = 'background:rgba(22, 163, 74, 0.35); border:1.5px solid #86efac; padding:6px 8px; border-radius:7px;';
+      earnCard.innerHTML = `
+        <div style="font-size:11px; color:#dcfce7; font-weight:bold;">💰 আজকের আয়</div>
+        <div style="font-size:17px; font-weight:800; color:#86efac;" id="m-staff-today-earn">৳ 0</div>
+        <div style="font-size:10px; color:#f0fdf4; margin-top:2px;" id="m-staff-earn-detail">ফিক্সড + কমিশন</div>
+      `;
+      grid.appendChild(earnCard);
+    }
+
+    // নিচে উৎসাহমূলক টার্গেট বার তৈরি ("আর কত টাকা বেচলে কত টাকা আয় হবে")
+    let motivBar = document.getElementById('m-staff-target-motivator');
+    if (!motivBar) {
+      motivBar = document.createElement('div');
+      motivBar.id = 'm-staff-target-motivator';
+      motivBar.style.cssText = 'margin-top:8px; background:rgba(15, 23, 42, 0.55); border:1px dashed #fde047; color:#fef08a; padding:7px 10px; border-radius:7px; font-size:12px; font-weight:700; text-align:center; line-height:1.45;';
+      sumBox.appendChild(motivBar);
+    }
+
+    // আজকের তারিখ ও ডেলিভারিম্যানের নাম বের করা
+    const today = (typeof iceTodayStr === 'function') ? iceTodayStr() : new Date().toISOString().split('T')[0];
+    const myName = (typeof iceActiveStaff !== 'undefined' && iceActiveStaff) ? iceActiveStaff.name : '';
+    if (!myName) return;
+
+    // আজকের মোট বিক্রি হিসাব করা
+    const myTodaySales = (iceDB.sales || []).filter(s => !s.pendingApproval && s.date === today && s.deliveryMan === myName);
+    const todaySaleTotal = Math.round(myTodaySales.reduce((sum, s) => sum + (Number(s.netTotal) || 0), 0));
+
+    // সেটিংস থেকে ফিক্সড স্যালারি ও দৈনিক কমিশন স্ল্যাব নেওয়া
+    const cfg = iceDB.salaryCommConfig || { dailySlabs: [], staffPayModes: {} };
+    const payRule = (cfg.staffPayModes && cfg.staffPayModes[myName]) || { mode: 'commission_only', dailyFixedTk: 0 };
+    const fixedSalaryTk = (payRule.mode === 'fixed_plus_comm') ? Math.round(Number(payRule.dailyFixedTk) || 0) : 0;
+
+    // স্ল্যাবগুলো ছোট থেকে বড় সাজানো
+    const ascSlabs = [...(cfg.dailySlabs || [])].sort((a, b) => Number(a.minSale) - Number(b.minSale));
+
+    let currentPct = 0;
+    let nextSlab = null;
+
+    for (let i = 0; i < ascSlabs.length; i++) {
+      const s = ascSlabs[i];
+      if (todaySaleTotal >= Number(s.minSale)) {
+        currentPct = Number(s.percent) || 0;
+      } else if (!nextSlab) {
+        nextSlab = s;
+      }
+    }
+
+    const currentCommTk = Math.round((todaySaleTotal * currentPct) / 100);
+    const totalTodayEarn = fixedSalaryTk + currentCommTk;
+
+    // আয়ের বক্স আপডেট করা
+    const earnValEl = document.getElementById('m-staff-today-earn');
+    const earnDetEl = document.getElementById('m-staff-earn-detail');
+    if (earnValEl) earnValEl.innerText = '৳ ' + totalTodayEarn;
+    if (earnDetEl) {
+      if (fixedSalaryTk > 0) {
+        earnDetEl.innerText = `ফিক্সড: ৳${fixedSalaryTk} + কমিশন (${currentPct}%): ৳${currentCommTk}`;
+      } else {
+        earnDetEl.innerText = `কমিশন (${currentPct}%): ৳${currentCommTk}`;
+      }
+    }
+
+    // উৎসাহমূলক টার্গেট বার আপডেট করা ("আর কত টাকা বেচলে কত টাকা আয় হবে")
+    if (ascSlabs.length === 0) {
+      motivBar.style.display = 'none';
+    } else if (nextSlab) {
+      motivBar.style.display = 'block';
+      const targetSale = Number(nextSlab.minSale);
+      const nextPct = Number(nextSlab.percent);
+      const neededMoreSale = Math.max(0, targetSale - todaySaleTotal);
+      const projectedComm = Math.round((targetSale * nextPct) / 100);
+      const projectedTotalEarn = fixedSalaryTk + projectedComm;
+
+      motivBar.innerHTML =
+        `🚀 আর মাত্র <span style="color:#ffffff; background:#dc2626; padding:1px 6px; border-radius:4px;">৳${neededMoreSale}</span> বিক্রি করলে (${nextPct}% হারে) আজকের মোট আয় হবে <span style="color:#86efac; font-size:13.5px;">৳${projectedTotalEarn}</span>!`;
+    } else {
+      motivBar.style.display = 'block';
+      motivBar.innerHTML =
+        `🎉 দারুণ! আপনি আজকের সর্বোচ্চ <b>${currentPct}%</b> কমিশন স্ল্যাবে আছেন — আরও বেশি বিক্রি করলেই আয় আরও বাড়বে!`;
+    }
+  }
+
+  // UI রিফ্রেশ ও বিল সেভের সাথে সাথে লাইভ আপডেট রাখা
+  setTimeout(function() {
+    renderStaffMobileEarningsCard();
+
+    if (typeof window.iceRefreshAllUI === 'function') {
+      const prevRefresh = window.iceRefreshAllUI;
+      window.iceRefreshAllUI = function() {
+        prevRefresh();
+        renderStaffMobileEarningsCard();
+      };
+    }
+
+    if (typeof window.iceApplyRolePermissions === 'function') {
+      const prevRole = window.iceApplyRolePermissions;
+      window.iceApplyRolePermissions = function(role) {
+        prevRole(role);
+        renderStaffMobileEarningsCard();
+      };
+    }
+  }, 2600);
+})();
+</script>
 
 </body>
 </html>
