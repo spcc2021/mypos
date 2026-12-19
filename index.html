@@ -28695,6 +28695,339 @@ setTimeout(function initIceCreamModuleFinal() {
   }, 2200);
 })();
 </script>
+<!-- ==================== আইসক্রিম আপডেট: স্যালারি-কমিশন, পারফরম্যান্স ও দৈনিক হিসাবে এডিট ও ডিলিট বাটন ==================== -->
+<script>
+(function addEditDeleteToAllSalesmanReportsAndSalary() {
+  if (typeof window.iceDB === 'undefined') return;
+
+  if (!iceDB.manualSalaryOverrides) {
+    iceDB.manualSalaryOverrides = {}; // Key: "YYYY-MM-DD__StaffName" -> { fixedTk, commTk, deductTk }
+  }
+
+  // ১. ক্যালকুলেশন ইঞ্জিন আপগ্রেড (যাতে ম্যানুয়াল এডিট করা স্যালারি ও কর্তন অগ্রাধিকার পায়)
+  const baseCalcBreakdown = window.iceCalculateSalesmanEarningBreakdown;
+  window.iceCalculateSalesmanEarningBreakdown = function(vanMan, fromDate, toDate) {
+    const res = (typeof baseCalcBreakdown === 'function')
+      ? baseCalcBreakdown(vanMan, fromDate, toDate)
+      : {
+          vanMan, payModeLabel: 'শুধু কমিশন', workingDays: 0, totalRangeSale: 0,
+          totalFixedSalaryTk: 0, totalDailyCommTk: 0, fullMonthSale: 0,
+          monthlyBonusTk: 0, monthlyBonusPct: 0, monthlyTargetTk: 0,
+          penaltyDeductionTk: 0, cashShortfallTk: 0, totalEarnedGross: 0,
+          totalDeduction: 0, netPayableSalary: 0
+        };
+
+    // নির্বাচিত তারিখের মধ্যে কোনো দিনের স্যালারি ম্যানুয়ালি এডিট করা থাকলে তা সমন্বয় করা
+    const overrides = iceDB.manualSalaryOverrides || {};
+    let hasOverrideInRange = false;
+    let customFixed = 0, customComm = 0, customDeduct = 0;
+
+    // নির্দিষ্ট ১ দিনের হিসাব হলে সরাসরি ওই দিনের ওভাররাইড দেখাবে
+    if (fromDate === toDate) {
+      const key = `${fromDate}__${vanMan}`;
+      if (overrides[key]) {
+        const ov = overrides[key];
+        res.totalFixedSalaryTk = Number(ov.fixedTk) || 0;
+        res.totalDailyCommTk = Number(ov.commTk) || 0;
+        res.totalDeduction = Number(ov.deductTk) || 0;
+        res.penaltyDeductionTk = Number(ov.deductTk) || 0;
+        res.cashShortfallTk = 0;
+        res.totalEarnedGross = res.totalFixedSalaryTk + res.totalDailyCommTk + (res.monthlyBonusTk || 0);
+        res.netPayableSalary = res.totalEarnedGross - res.totalDeduction;
+      }
+    } else {
+      // একাধিক দিনের রেঞ্জ হলে ওভাররাইড থাকা দিনগুলোর হিসাব সমন্বয় করা
+      Object.entries(overrides).forEach(([k, ov]) => {
+        const [dt, name] = k.split('__');
+        if (name === vanMan && dt >= fromDate && dt <= toDate) {
+          hasOverrideInRange = true;
+          const dayBase = (typeof baseCalcBreakdown === 'function') ? baseCalcBreakdown(vanMan, dt, dt) : null;
+          if (dayBase) {
+            res.totalFixedSalaryTk += ((Number(ov.fixedTk) || 0) - dayBase.totalFixedSalaryTk);
+            res.totalDailyCommTk += ((Number(ov.commTk) || 0) - dayBase.totalDailyCommTk);
+            res.totalDeduction += ((Number(ov.deductTk) || 0) - dayBase.totalDeduction);
+          }
+        }
+      });
+      if (hasOverrideInRange) {
+        res.totalEarnedGross = res.totalFixedSalaryTk + res.totalDailyCommTk + (res.monthlyBonusTk || 0);
+        res.netPayableSalary = res.totalEarnedGross - res.totalDeduction;
+      }
+    }
+
+    return res;
+  };
+
+  // =========================================================================
+  // ২. আজকের ডেলিভারিম্যান স্যালারি, কমিশন ও কর্তনের স্বচ্ছ হিসাবে এডিট ও ডিলিট
+  // =========================================================================
+  window.iceEditDailySalaryEntry = function(date, vanMan) {
+    const info = window.iceCalculateSalesmanEarningBreakdown(vanMan, date, date);
+
+    const newFixedStr = prompt(`✏️ [${vanMan} | ${date}]\n১. দৈনিক ফিক্সড বেতন (৳) লিখুন:`, info.totalFixedSalaryTk);
+    if (newFixedStr === null) return;
+    const newFixed = parseFloat(newFixedStr);
+    if (isNaN(newFixed) || newFixed < 0) return alert('⚠️ সঠিক টাকা লিখুন!');
+
+    const newCommStr = prompt(`২. আজকের টার্গেট কমিশন (৳) লিখুন:`, info.totalDailyCommTk);
+    if (newCommStr === null) return;
+    const newComm = parseFloat(newCommStr);
+    if (isNaN(newComm) || newComm < 0) return alert('⚠️ সঠিক টাকা লিখুন!');
+
+    const newDeductStr = prompt(`৩. আজকের মোট কর্তন / ঘাটতি (৳) লিখুন (কর্তন না থাকলে 0 দিন):`, info.totalDeduction);
+    if (newDeductStr === null) return;
+    const newDeduct = parseFloat(newDeductStr);
+    if (isNaN(newDeduct) || newDeduct < 0) return alert('⚠️ সঠিক টাকা লিখুন!');
+
+    const key = `${date}__${vanMan}`;
+    iceDB.manualSalaryOverrides[key] = {
+      fixedTk: Math.round(newFixed),
+      commTk: Math.round(newComm),
+      deductTk: Math.round(newDeduct)
+    };
+
+    // ঘাটতি/কর্তনের রেকর্ড ও লেজারে আগে থেকে পোস্ট করা স্যালারি থাকলে তাও আপডেট করা
+    iceDB.vanPenalties = (iceDB.vanPenalties || []).filter(p => !(p.date === date && p.vanMan === vanMan));
+    if (newDeduct > 0) {
+      iceDB.vanPenalties.push({
+        id: 'PEN-' + Date.now().toString().slice(-5),
+        date,
+        vanMan,
+        shortagePcs: 0,
+        amount: Math.round(newDeduct)
+      });
+    }
+
+    const totalNewEarned = Math.round(newFixed + newComm);
+    const existingLedgerSal = (iceDB.deliverymanLedger || []).find(e => e.type === 'salary_credit' && e.date === date && e.vanMan === vanMan);
+    if (existingLedgerSal) {
+      existingLedgerSal.credit = totalNewEarned;
+      existingLedgerSal.note = `💰 দৈনিক স্যালারি ও কমিশন (সংশোধিত - ${date})`;
+    }
+
+    iceSaveDB();
+    alert(`✅ "${vanMan}"-এর ${date} তারিখের স্যালারি ও কর্তন হিসাব সফলভাবে আপডেট হয়েছে!`);
+  };
+
+  window.iceDeleteDailySalaryEntry = function(date, vanMan) {
+    if (!confirm(`⚠️ আপনি কি নিশ্চিত "${vanMan}"-এর ${date} তারিখের স্যালারি, কমিশন ও কর্তনের এন্ট্রিটি ডিলিট করতে চান?\n(লেজারে যোগ করা স্যালারি ও ঘাটতি জরিমানাও মুছে যাবে)`)) {
+      return;
+    }
+
+    const key = `${date}__${vanMan}`;
+    if (iceDB.manualSalaryOverrides && iceDB.manualSalaryOverrides[key]) {
+      delete iceDB.manualSalaryOverrides[key];
+    }
+
+    // ওই দিনের লেজারের স্যালারি এন্ট্রি ও ঘাটতি জরিমানা মুছে ফেলা
+    iceDB.deliverymanLedger = (iceDB.deliverymanLedger || []).filter(e => !(e.type === 'salary_credit' && e.date === date && e.vanMan === vanMan));
+    iceDB.vanPenalties = (iceDB.vanPenalties || []).filter(p => !(p.date === date && p.vanMan === vanMan));
+
+    iceSaveDB();
+    alert(`🗑️ "${vanMan}"-এর ${date} তারিখের স্যালারি ও কর্তন হিসাব ডিলিট করা হয়েছে!`);
+  };
+
+  // দিনশেষে চালান সামারিতে এডিট ও ডিলিট বাটন যুক্ত করা
+  const prevRenderSettlementForBtns = window.iceRenderVanFinalSettlement;
+  window.iceRenderVanFinalSettlement = function() {
+    if (typeof prevRenderSettlementForBtns === 'function') prevRenderSettlementForBtns();
+
+    const box = document.getElementById('ice-ev-settlement-summary');
+    const dateEl = document.getElementById('ice-ev-settle-date');
+    const manEl = document.getElementById('ice-ev-settle-man');
+    if (!box || !dateEl || !manEl || !manEl.value) return;
+
+    const date = dateEl.value || iceTodayStr();
+    const vanMan = manEl.value;
+    const safeMan = vanMan.replace(/'/g, "\\'");
+
+    // স্যালারি কার্ডের হেডার খুঁজে সেখানে এডিট ও ডিলিট বাটন যোগ করা
+    const headers = box.querySelectorAll('strong');
+    headers.forEach(st => {
+      if (st.innerText.includes('আজকের ডেলিভারিম্যান স্যালারি, কমিশন ও কর্তনের স্বচ্ছ হিসাব')) {
+        const headerRow = st.parentElement;
+        if (headerRow && !headerRow.querySelector('.ice-daily-sal-actions')) {
+          const btnGroup = document.createElement('div');
+          btnGroup.className = 'ice-daily-sal-actions';
+          btnGroup.style.cssText = 'display:flex; gap:6px; align-items:center; flex-wrap:wrap;';
+          btnGroup.innerHTML = `
+            <button type="button" class="btn btn-warning btn-sm" onclick="iceEditDailySalaryEntry('${date}', '${safeMan}')" title="স্যালারি, কমিশন ও কর্তন এডিট করুন">✏️ এডিট</button>
+            <button type="button" class="btn btn-danger btn-sm" onclick="iceDeleteDailySalaryEntry('${date}', '${safeMan}')" title="আজকের স্যালারি ও কর্তন হিসাব ডিলিট করুন">🗑️ ডিলিট</button>
+          `;
+          headerRow.appendChild(btnGroup);
+        }
+      }
+    });
+  };
+
+
+  // =========================================================================
+  // ৩. ডেলিভারিম্যান মাসিক ও দৈনিক স্যালারি, কমিশন এবং কর্তন রিপোর্টে এডিট ও ডিলিট
+  // =========================================================================
+  window.iceEditFullReportStaffRow = function(vanMan, fromDate, toDate) {
+    // যদি ১ দিনের রিপোর্ট হয় তবে সরাসরি ওই দিনের স্যালারি ও কর্তন এডিট খুলবে
+    if (fromDate === toDate) {
+      window.iceEditDailySalaryEntry(fromDate, vanMan);
+      return;
+    }
+
+    const cfg = iceDB.salaryCommConfig || { staffPayModes: {} };
+    const curRule = (cfg.staffPayModes && cfg.staffPayModes[vanMan]) || { mode: 'commission_only', dailyFixedTk: 0 };
+
+    const choice = prompt(
+      `✏️ [${vanMan}] এডিট অপশন বেছে নিন:\n` +
+      `• "1" লিখুন — এই ডেলিভারিম্যানের ফিক্সড স্যালারি / কমিশন রেট পরিবর্তন করতে\n` +
+      `• "2" লিখুন — নির্দিষ্ট কোনো তারিখের স্যালারি বা কর্তন এডিট করতে`,
+      '1'
+    );
+    if (choice === null) return;
+
+    if (choice.trim() === '2') {
+      const targetDt = prompt('কোন তারিখের স্যালারি/কর্তন এডিট করবেন? (YYYY-MM-DD ফরম্যাটে লিখুন):', toDate);
+      if (targetDt && targetDt.trim()) {
+        window.iceEditDailySalaryEntry(targetDt.trim(), vanMan);
+      }
+      return;
+    }
+
+    const modeChoice = prompt(
+      `[${vanMan}] বেতন সিস্টেম নির্বাচন করুন:\n1 = শুধু কমিশন (Commission Only)\n2 = ফিক্সড স্যালারি + কমিশন`,
+      curRule.mode === 'fixed_plus_comm' ? '2' : '1'
+    );
+    if (modeChoice === null) return;
+
+    const newMode = (modeChoice.trim() === '2') ? 'fixed_plus_comm' : 'commission_only';
+    let newFixedTk = curRule.dailyFixedTk || 0;
+    if (newMode === 'fixed_plus_comm') {
+      const tkStr = prompt('দৈনিক ফিক্সড বেতন কত টাকা (৳)?', newFixedTk);
+      if (tkStr === null) return;
+      newFixedTk = parseFloat(tkStr) || 0;
+    } else {
+      newFixedTk = 0;
+    }
+
+    if (!iceDB.salaryCommConfig.staffPayModes) iceDB.salaryCommConfig.staffPayModes = {};
+    iceDB.salaryCommConfig.staffPayModes[vanMan] = { mode: newMode, dailyFixedTk: newFixedTk };
+    iceSaveDB();
+    alert(`✅ "${vanMan}"-এর স্যালারি ও কমিশন নিয়ম আপডেট হয়েছে!`);
+  };
+
+  window.iceDeleteFullReportStaffRow = function(vanMan, fromDate, toDate) {
+    if (!confirm(`⚠️ সতর্কতা: আপনি কি "${vanMan}"-এর ${fromDate} থেকে ${toDate} তারিখের সকল স্যালারি, কমিশন ও কর্তনের হিসাব ডিলিট করতে চান?`)) {
+      return;
+    }
+
+    // ওই সময়সীমার ম্যানুয়াল ওভাররাইড, লেজার স্যালারি ক্রেডিট ও ঘাটতি জরিমানা মুছে ফেলা
+    Object.keys(iceDB.manualSalaryOverrides || {}).forEach(k => {
+      const [dt, name] = k.split('__');
+      if (name === vanMan && dt >= fromDate && dt <= toDate) {
+        delete iceDB.manualSalaryOverrides[k];
+      }
+    });
+
+    iceDB.deliverymanLedger = (iceDB.deliverymanLedger || []).filter(e =>
+      !(e.type === 'salary_credit' && e.vanMan === vanMan && e.date >= fromDate && e.date <= toDate)
+    );
+    iceDB.vanPenalties = (iceDB.vanPenalties || []).filter(p =>
+      !(p.vanMan === vanMan && p.date >= fromDate && p.date <= toDate)
+    );
+
+    iceSaveDB();
+    alert(`🗑️ "${vanMan}"-এর নির্বাচিত সময়ের স্যালারি, কমিশন ও কর্তন হিসাব ডিলিট করা হয়েছে!`);
+  };
+
+  // রিপোর্ট টেবিলে অ্যাকশন কলাম ও এডিট/ডিলিট বাটন বসানো
+  const prevRenderFullReport = window.iceRenderFullSalaryCommReport;
+  window.iceRenderFullSalaryCommReport = function() {
+    const card = document.getElementById('ice-full-salary-comm-report-card');
+    const headRow = card?.querySelector('thead tr');
+    if (headRow && !headRow.innerHTML.includes('অ্যাকশন')) {
+      const th = document.createElement('th');
+      th.innerText = 'অ্যাকশন';
+      headRow.appendChild(th);
+    }
+
+    if (typeof prevRenderFullReport === 'function') prevRenderFullReport();
+
+    const tbody = document.getElementById('ice-fcomm-tbody');
+    if (!tbody) return;
+
+    const fromD = document.getElementById('ice-fcomm-from')?.value || '2000-01-01';
+    const toD = document.getElementById('ice-fcomm-to')?.value || '2099-12-31';
+
+    const rows = Array.from(tbody.rows);
+    rows.forEach((tr, idx) => {
+      // সর্বশেষ টোটাল রো হলে colspan ঠিক করে দেওয়া
+      if (idx === rows.length - 1 && tr.cells.length === 2) {
+        tr.cells[0].setAttribute('colspan', '7');
+        return;
+      }
+      if (tr.cells.length < 7) return;
+
+      const nameText = tr.cells[0]?.querySelector('strong')?.innerText.replace('🚐', '').trim() || '';
+      if (!nameText) return;
+
+      const safeMan = nameText.replace(/'/g, "\\'");
+      let actionTd = tr.cells[7] || tr.insertCell(7);
+      actionTd.style.whiteSpace = 'nowrap';
+      actionTd.innerHTML = `
+        <button type="button" class="btn btn-warning btn-sm" onclick="iceEditFullReportStaffRow('${safeMan}', '${fromD}', '${toD}')" title="স্যালারি ও কমিশন এডিট করুন">✏️ এডিট</button>
+        <button type="button" class="btn btn-danger btn-sm" onclick="iceDeleteFullReportStaffRow('${safeMan}', '${fromD}', '${toD}')" title="হিসাব ডিলিট করুন">🗑️ ডিলিট</button>
+      `;
+    });
+  };
+
+
+  // =========================================================================
+  // ৪. সেলসম্যান বিক্রয় পারফরম্যান্স রিপোর্টে এডিট ও ডিলিট বাটন নিশ্চিত করা
+  // =========================================================================
+  const prevRenderSalesmanPerf = window.iceRenderSalesmanLedger;
+  window.iceRenderSalesmanLedger = function() {
+    if (typeof prevRenderSalesmanPerf === 'function') prevRenderSalesmanPerf();
+
+    const container = document.getElementById('ice-salesman-ledger-content');
+    const table = container?.querySelector('table');
+    if (!table) return;
+
+    const headRow = table.querySelector('thead tr');
+    if (headRow && !headRow.innerHTML.includes('অ্যাকশন')) {
+      const th = document.createElement('th');
+      th.innerText = 'অ্যাকশন';
+      headRow.appendChild(th);
+    }
+
+    const tbody = table.querySelector('tbody');
+    if (!tbody) return;
+
+    Array.from(tbody.rows).forEach(tr => {
+      if (tr.cells.length < 7) return;
+      const memoText = tr.cells[0]?.innerText || '';
+      const match = memoText.match(/#([A-Za-z0-9-]+)/);
+      if (!match || !match[1]) return;
+
+      const saleId = match[1];
+      const saleObj = (iceDB.sales || []).find(s => String(s.id) === String(saleId));
+      if (!saleObj) return;
+
+      let actionTd = tr.cells[7] || tr.insertCell(7);
+      actionTd.style.whiteSpace = 'nowrap';
+      const safeJson = JSON.stringify(saleObj).replace(/'/g, "&#39;");
+
+      actionTd.innerHTML = `
+        <button type="button" class="btn btn-primary btn-sm" onclick='iceOpenReceiptModal(${safeJson})' title="রসিদ ভিউ">👁️ ভিউ</button>
+        <button type="button" class="btn btn-warning btn-sm" onclick="iceEditSale('${saleId}')" title="ইনভয়েস এডিট করুন">✏️ এডিট</button>
+        <button type="button" class="btn btn-danger btn-sm" onclick="iceDeleteSale('${saleId}')" title="ইনভয়েস ডিলিট করুন">🗑️ ডিলিট</button>
+      `;
+    });
+  };
+
+  setTimeout(function() {
+    if (typeof window.iceRenderFullSalaryCommReport === 'function') window.iceRenderFullSalaryCommReport();
+    if (typeof window.iceRenderSalesmanLedger === 'function') window.iceRenderSalesmanLedger();
+    if (typeof window.iceRenderVanFinalSettlement === 'function') window.iceRenderVanFinalSettlement();
+  }, 2400);
+})();
+</script>
 
 </body>
 </html>
