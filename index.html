@@ -28116,6 +28116,585 @@ setTimeout(function initIceCreamModuleFinal() {
   }, 1800);
 })();
 </script>
+<!-- ==================== আইসক্রিম আপডেট: রুট ফিক্স, স্যালারি-কমিশন স্ল্যাব ও লেজার সমন্বয় ==================== -->
+<script>
+(function initAdvancedSalesmanSalaryCommissionAndRouteFix() {
+  if (typeof window.iceDB === 'undefined') return;
+
+  // ১. ডিফল্ট স্যালারি, দৈনিক % স্ল্যাব ও মাসিক টার্গেট কনফিগারেশন
+  if (!iceDB.salaryCommConfig) {
+    iceDB.salaryCommConfig = {
+      dailySlabs: [
+        { minSale: 10000, percent: 5 },
+        { minSale: 12000, percent: 6 },
+        { minSale: 15000, percent: 7 }
+      ],
+      monthlyTargetTk: 300000,
+      monthlyBonusPercent: 2,
+      staffPayModes: {} // { "রহিম (ভ্যান-০১)": { mode: "commission_only" | "fixed_plus_comm", dailyFixedTk: 300 } }
+    };
+  }
+
+  // =========================================================================
+  // ২. রুট ফিল্টার স্থায়ী সমাধান (সিলেক্ট করলে শুধুমাত্র ওই রুটের দোকানই দেখাবে)
+  // =========================================================================
+  function getStrictlyFilteredCustomersByRoute() {
+    const routeEl = document.getElementById('ice-pos-route-filter');
+    const searchEl = document.getElementById('ice-staff-quick-cust-search');
+    const selectedRoute = routeEl ? String(routeEl.value || '').trim() : '';
+    const searchQuery = searchEl ? String(searchEl.value || '').toLowerCase().trim() : '';
+
+    return (iceDB.customers || []).filter(c => {
+      const custRoute = String(c.route || '').trim();
+      // কোনো নির্দিষ্ট রুট সিলেক্ট করা থাকলে অন্য রুটের বা 'কাউন্টার'-এর কোনো দোকান আসবে না
+      if (selectedRoute !== '' && custRoute !== selectedRoute) {
+        return false;
+      }
+      if (searchQuery !== '') {
+        const nameMatch = String(c.name || '').toLowerCase().includes(searchQuery);
+        const phoneMatch = String(c.phone || '').includes(searchQuery);
+        if (!nameMatch && !phoneMatch) return false;
+      }
+      return true;
+    });
+  }
+
+  window.iceFilterPosCustomersByRoute = function() {
+    const routeEl = document.getElementById('ice-pos-route-filter');
+    const custEl = document.getElementById('ice-pos-customer');
+    if (!routeEl || !custEl) return;
+
+    const selectedRoute = String(routeEl.value || '').trim();
+    const filtered = getStrictlyFilteredCustomersByRoute();
+    const prevCustId = custEl.value;
+
+    if (filtered.length === 0) {
+      custEl.innerHTML = `<option value="">❌ "${selectedRoute}" রুটে কোনো দোকান নেই</option>`;
+    } else {
+      custEl.innerHTML = filtered.map(c =>
+        `<option value="${c.id}">${c.name}${c.route ? ' [' + c.route + ']' : ''}${c.phone ? ' (' + c.phone + ')' : ''}</option>`
+      ).join('');
+      if (prevCustId && filtered.some(c => String(c.id) === String(prevCustId))) {
+        custEl.value = prevCustId;
+      }
+    }
+
+    if (typeof iceUpdateCustomerCampaignStatus === 'function') {
+      iceUpdateCustomerCampaignStatus();
+    }
+  };
+
+  // UI রিফ্রেশ বা ডেলিভারিম্যান সার্চ ইনপুটেও যেন রুট ফিল্টার না ভাঙে তা নিশ্চিত করা
+  const prevRefreshBeforeRouteLock = window.iceRefreshAllUI;
+  window.iceRefreshAllUI = function() {
+    const routeEl = document.getElementById('ice-pos-route-filter');
+    const savedRoute = routeEl ? routeEl.value : '';
+
+    if (typeof prevRefreshBeforeRouteLock === 'function') {
+      prevRefreshBeforeRouteLock();
+    }
+
+    if (routeEl) {
+      routeEl.value = savedRoute;
+      window.iceFilterPosCustomersByRoute();
+    }
+  };
+
+  // ডেলিভারিম্যানের কুইক সার্চ ইনপুটেও রুট ফিল্টার যুক্ত করা
+  function bindRouteAwareQuickSearch() {
+    const searchEl = document.getElementById('ice-staff-quick-cust-search');
+    if (searchEl && !searchEl.dataset.routeLocked) {
+      searchEl.dataset.routeLocked = '1';
+      searchEl.oninput = function() {
+        window.iceFilterPosCustomersByRoute();
+      };
+    }
+  }
+
+
+  // =========================================================================
+  // ৩. দৈনিক % টার্গেট স্ল্যাব, মাসিক বোনাস % ও ফিক্সড স্যালারি সেটিংস UI
+  // =========================================================================
+  function injectSalaryAndCommissionSettingsUI() {
+    const settingsTab = document.getElementById('ice-settings');
+    if (!settingsTab) return;
+
+    // পুরোনো সিম্পল কমিশন কার্ড থাকলে সরিয়ে নতুন পূর্ণাঙ্গ কার্ড বসানো
+    const oldSimpleCard = document.getElementById('ice-commission-settings-card');
+    if (oldSimpleCard) oldSimpleCard.remove();
+
+    if (document.getElementById('ice-adv-salary-comm-card')) return;
+
+    const card = document.createElement('div');
+    card.id = 'ice-adv-salary-comm-card';
+    card.className = 'card';
+    card.style.marginBottom = '14px';
+    card.style.borderTop = '4px solid #16a34a';
+    card.innerHTML = `
+      <div class="card-header">
+        <h2 style="color:#15803d;">🏅 ডেলিভারিম্যান স্যালারি, দৈনিক % স্ল্যাব ও মাসিক টার্গেট সেটিংস</h2>
+        <button type="button" class="btn btn-success btn-sm" onclick="iceSaveAdvSalaryCommConfig()">💾 সব সেটিংস সেভ করুন</button>
+      </div>
+
+      <div class="ice-grid-2">
+        <!-- বাম পাশ: দৈনিক বিক্রির টার্গেট স্ল্যাব (%) ও মাসিক বোনাস (%) -->
+        <div style="background:#f0fdf4; border:1px solid #bbf7d0; padding:12px; border-radius:8px;">
+          <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
+            <strong style="color:#166534; font-size:13.5px;">📈 ১. দৈনিক বিক্রয় টার্গেট ও কমিশন (%) স্ল্যাব</strong>
+            <button type="button" class="btn btn-primary btn-sm" onclick="iceAddDailyCommSlabRow()">➕ নতুন ধাপ</button>
+          </div>
+          <div id="ice-daily-slabs-list" style="display:flex; flex-direction:column; gap:6px; margin-bottom:12px;"></div>
+
+          <div style="border-top:1px dashed #86efac; padding-top:10px;">
+            <strong style="color:#166534; font-size:13.5px; display:block; margin-bottom:6px;">🏆 ২. মাসিক টার্গেট ও অতিরিক্ত বোনাস (%)</strong>
+            <div class="ice-grid-2">
+              <div>
+                <label style="font-size:12px; font-weight:bold;">মাসিক মোট সেল টার্গেট (৳)</label>
+                <input type="number" id="ice-cfg-monthly-target" min="0" placeholder="যেমন: 300000">
+              </div>
+              <div>
+                <label style="font-size:12px; font-weight:bold;">টার্গেট পূরণে অতিরিক্ত বোনাস (%)</label>
+                <input type="number" id="ice-cfg-monthly-bonus-pct" min="0" max="50" step="0.1" placeholder="যেমন: 1, 2 বা 3">
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- ডান পাশ: প্রতিটি ডেলিভারিম্যানের ফিক্সড স্যালারি ও কমিশন মোড নির্ধারণ -->
+        <div style="background:#eff6ff; border:1px solid #bfdbfe; padding:12px; border-radius:8px;">
+          <strong style="color:#1e40af; font-size:13.5px; display:block; margin-bottom:8px;">👷 ৩. ডেলিভারিম্যানের বেতন ধরন (ফিক্সড স্যালারি / কমিশন)</strong>
+          <div style="overflow-x:auto;">
+            <table style="background:#fff; margin:0;">
+              <thead>
+                <tr>
+                  <th>ডেলিভারিম্যান</th>
+                  <th>বেতন সিস্টেম</th>
+                  <th>দৈনিক ফিক্সড বেতন (৳)</th>
+                </tr>
+              </thead>
+              <tbody id="ice-staff-paymode-tbody"></tbody>
+            </table>
+          </div>
+          <small style="color:#475569; display:block; margin-top:6px;">* "ফিক্সড + কমিশন" দিলে সে যেদিন কাজ করবে সেদিন ফিক্সড বেতনের সাথে অর্জিত কমিশনও পাবে।</small>
+        </div>
+      </div>
+    `;
+
+    settingsTab.insertBefore(card, settingsTab.firstChild);
+    renderAdvSalaryCommSettingsUI();
+  }
+
+  function renderAdvSalaryCommSettingsUI() {
+    const cfg = iceDB.salaryCommConfig;
+    const slabsWrap = document.getElementById('ice-daily-slabs-list');
+    if (slabsWrap) {
+      slabsWrap.innerHTML = (cfg.dailySlabs || []).map((s, idx) => `
+        <div class="ice-comm-slab-item" style="display:grid; grid-template-columns: 1fr 1fr auto; gap:6px; align-items:center;">
+          <input type="number" class="slab-sale-inp" value="${s.minSale}" min="1" placeholder="সর্বনিম্ন দৈনিক সেল (৳)">
+          <input type="number" class="slab-pct-inp" value="${s.percent}" min="0" max="100" step="0.1" placeholder="কমিশন (%)">
+          <button type="button" class="btn btn-danger btn-sm" onclick="iceRemoveDailyCommSlabRow(${idx})">✕</button>
+        </div>
+      `).join('');
+    }
+
+    const mTargetInp = document.getElementById('ice-cfg-monthly-target');
+    const mBonusInp = document.getElementById('ice-cfg-monthly-bonus-pct');
+    if (mTargetInp) mTargetInp.value = cfg.monthlyTargetTk || 0;
+    if (mBonusInp) mBonusInp.value = cfg.monthlyBonusPercent || 0;
+
+    const payTbody = document.getElementById('ice-staff-paymode-tbody');
+    if (payTbody) {
+      const staffList = iceDB.staffUsers || [];
+      if (staffList.length === 0) {
+        payTbody.innerHTML = '<tr><td colspan="3" style="text-align:center; color:#64748b;">নিচে ডেলিভারিম্যান যোগ করুন</td></tr>';
+      } else {
+        payTbody.innerHTML = staffList.map(st => {
+          const modeObj = (cfg.staffPayModes && cfg.staffPayModes[st.name]) || { mode: 'commission_only', dailyFixedTk: 0 };
+          return `
+            <tr data-staff-name="${st.name}">
+              <td><strong>🚐 ${st.name}</strong></td>
+              <td>
+                <select class="st-pay-mode" onchange="this.closest('tr').querySelector('.st-fixed-tk').disabled = (this.value === 'commission_only')">
+                  <option value="commission_only" ${modeObj.mode === 'commission_only' ? 'selected' : ''}>শুধু কমিশন (Commission Only)</option>
+                  <option value="fixed_plus_comm" ${modeObj.mode === 'fixed_plus_comm' ? 'selected' : ''}>ফিক্সড স্যালারি + কমিশন</option>
+                </select>
+              </td>
+              <td>
+                <input type="number" class="st-fixed-tk" value="${modeObj.dailyFixedTk || 0}" min="0" ${modeObj.mode === 'commission_only' ? 'disabled' : ''} placeholder="দৈনিক বেতন ৳">
+              </td>
+            </tr>
+          `;
+        }).join('');
+      }
+    }
+  }
+
+  window.iceAddDailyCommSlabRow = function() {
+    iceDB.salaryCommConfig.dailySlabs.push({ minSale: 20000, percent: 8 });
+    renderAdvSalaryCommSettingsUI();
+  };
+
+  window.iceRemoveDailyCommSlabRow = function(idx) {
+    iceDB.salaryCommConfig.dailySlabs.splice(idx, 1);
+    renderAdvSalaryCommSettingsUI();
+  };
+
+  window.iceSaveAdvSalaryCommConfig = function() {
+    const slabRows = document.querySelectorAll('#ice-daily-slabs-list .ice-comm-slab-item');
+    const newSlabs = [];
+    slabRows.forEach(row => {
+      const minSale = parseFloat(row.querySelector('.slab-sale-inp')?.value) || 0;
+      const percent = parseFloat(row.querySelector('.slab-pct-inp')?.value) || 0;
+      if (minSale > 0 && percent >= 0) {
+        newSlabs.push({ minSale, percent });
+      }
+    });
+    newSlabs.sort((a, b) => a.minSale - b.minSale);
+
+    const monthlyTargetTk = parseFloat(document.getElementById('ice-cfg-monthly-target')?.value) || 0;
+    const monthlyBonusPercent = parseFloat(document.getElementById('ice-cfg-monthly-bonus-pct')?.value) || 0;
+
+    const newModes = {};
+    document.querySelectorAll('#ice-staff-paymode-tbody tr[data-staff-name]').forEach(tr => {
+      const sName = tr.dataset.staffName;
+      const mode = tr.querySelector('.st-pay-mode')?.value || 'commission_only';
+      const dailyFixedTk = parseFloat(tr.querySelector('.st-fixed-tk')?.value) || 0;
+      newModes[sName] = { mode, dailyFixedTk };
+    });
+
+    iceDB.salaryCommConfig = {
+      dailySlabs: newSlabs,
+      monthlyTargetTk,
+      monthlyBonusPercent,
+      staffPayModes: newModes
+    };
+
+    iceSaveDB();
+    alert('✅ ডেলিভারিম্যানের ফিক্সড স্যালারি, দৈনিক % স্ল্যাব ও মাসিক টার্গেট বোনাস সেভ হয়েছে!');
+  };
+
+
+  // =========================================================================
+  // ৪. ডেলিভারিম্যানের দৈনিক ও মাসিক আয়, কর্তন ও লেজার ক্যালকুলেশন ইঞ্জিন
+  // =========================================================================
+  window.iceCalculateSalesmanEarningBreakdown = function(vanMan, fromDate, toDate) {
+    const cfg = iceDB.salaryCommConfig || { dailySlabs: [], monthlyTargetTk: 0, monthlyBonusPercent: 0, staffPayModes: {} };
+    const payRule = (cfg.staffPayModes && cfg.staffPayModes[vanMan]) || { mode: 'commission_only', dailyFixedTk: 0 };
+
+    const salesInRange = (iceDB.sales || []).filter(s =>
+      !s.pendingApproval &&
+      s.deliveryMan === vanMan &&
+      s.date >= fromDate &&
+      s.date <= toDate
+    );
+
+    // তারিখ অনুযায়ী দৈনিক মোট বিক্রি একত্র করা
+    const dailySaleMap = {};
+    salesInRange.forEach(s => {
+      dailySaleMap[s.date] = (dailySaleMap[s.date] || 0) + (Number(s.netTotal) || 0);
+    });
+
+    // যেসব দিনে চালান লোড বা সেল হয়েছে সেগুলো কাজের দিন (Active Working Days)
+    const activeDatesSet = new Set(Object.keys(dailySaleMap));
+    (iceDB.vanLoads || []).filter(v => v.vanMan === vanMan && v.date >= fromDate && v.date <= toDate).forEach(v => {
+      activeDatesSet.add(v.date);
+    });
+
+    const sortedSlabs = [...(cfg.dailySlabs || [])].sort((a, b) => b.minSale - a.minSale);
+    let totalRangeSale = 0;
+    let totalDailyCommTk = 0;
+    let appliedSlabSummary = [];
+
+    Object.entries(dailySaleMap).forEach(([dt, daySale]) => {
+      totalRangeSale += daySale;
+      let matchedPct = 0;
+      for (const slab of sortedSlabs) {
+        if (daySale >= slab.minSale) {
+          matchedPct = slab.percent;
+          break;
+        }
+      }
+      const dayComm = Math.round((daySale * matchedPct) / 100);
+      totalDailyCommTk += dayComm;
+      if (matchedPct > 0) {
+        appliedSlabSummary.push(`${dt}: ৳${daySale} (${matchedPct}% = ৳${dayComm})`);
+      }
+    });
+
+    // ফিক্সড স্যালারি হিসাব (কাজের দিন অনুযায়ী)
+    const workingDays = activeDatesSet.size;
+    const totalFixedSalaryTk = (payRule.mode === 'fixed_plus_comm')
+      ? Math.round(workingDays * (Number(payRule.dailyFixedTk) || 0))
+      : 0;
+
+    // মাসিক টার্গেট পূরণের অতিরিক্ত বোনাস (%) হিসাব
+    const monthPrefix = toDate.slice(0, 7); // YYYY-MM
+    const fullMonthSale = (iceDB.sales || [])
+      .filter(s => !s.pendingApproval && s.deliveryMan === vanMan && s.date.startsWith(monthPrefix))
+      .reduce((sum, s) => sum + (Number(s.netTotal) || 0), 0);
+
+    let monthlyBonusTk = 0;
+    const mTarget = Number(cfg.monthlyTargetTk) || 0;
+    const mBonusPct = Number(cfg.monthlyBonusPercent) || 0;
+    if (mTarget > 0 && fullMonthSale >= mTarget && mBonusPct > 0) {
+      monthlyBonusTk = Math.round((fullMonthSale * mBonusPct) / 100);
+    }
+
+    // ঐ সময়ে মালের ঘাটতি বা কম টাকা জমা দেওয়ার কারণে কর্তন (Deductions) হিসাব
+    const penaltyDeductionTk = (iceDB.vanPenalties || [])
+      .filter(p => p.vanMan === vanMan && p.date >= fromDate && p.date <= toDate)
+      .reduce((sum, p) => sum + (Number(p.amount) || 0), 0);
+
+    const cashShortfallTk = (iceDB.vanLoads || [])
+      .filter(v => v.vanMan === vanMan && v.date >= fromDate && v.date <= toDate && v.finalSettled)
+      .reduce((sum, v, idx, arr) => {
+        // একই দিনে একাধিক প্রোডাক্ট রো থাকলে যেন shortfall একবারই গণনা হয়
+        const firstIdx = arr.findIndex(x => x.date === v.date);
+        return idx === firstIdx ? sum + (Number(v.settledShortfall) || 0) : sum;
+      }, 0);
+
+    const totalEarnedGross = totalFixedSalaryTk + totalDailyCommTk + monthlyBonusTk;
+    const totalDeduction = penaltyDeductionTk + cashShortfallTk;
+    const netPayableSalary = totalEarnedGross - totalDeduction;
+
+    return {
+      vanMan,
+      payModeLabel: payRule.mode === 'fixed_plus_comm' ? `ফিক্সড (৳${payRule.dailyFixedTk}/দিন) + কমিশন` : 'শুধু কমিশন',
+      workingDays,
+      totalRangeSale,
+      totalFixedSalaryTk,
+      totalDailyCommTk,
+      fullMonthSale,
+      monthlyBonusTk,
+      monthlyBonusPct: mBonusPct,
+      monthlyTargetTk: mTarget,
+      penaltyDeductionTk,
+      cashShortfallTk,
+      totalEarnedGross,
+      totalDeduction,
+      netPayableSalary,
+      appliedSlabSummary
+    };
+  };
+
+
+  // =========================================================================
+  // ৫. দিনশেষে চালান হিসাবে স্পষ্ট "আজ সে কত পেল ও কত কর্তন গেল" কার্ড + লেজারে যোগ
+  // =========================================================================
+  const prevRenderSettlement = window.iceRenderVanFinalSettlement;
+  window.iceRenderVanFinalSettlement = function() {
+    if (typeof prevRenderSettlement === 'function') prevRenderSettlement();
+
+    const box = document.getElementById('ice-ev-settlement-summary');
+    const dateEl = document.getElementById('ice-ev-settle-date');
+    const manEl = document.getElementById('ice-ev-settle-man');
+    if (!box || !dateEl || !manEl || !manEl.value) return;
+
+    const date = dateEl.value || iceTodayStr();
+    const vanMan = manEl.value;
+    const info = window.iceCalculateSalesmanEarningBreakdown(vanMan, date, date);
+
+    const alreadyPosted = (iceDB.deliverymanLedger || []).some(e => e.type === 'salary_credit' && e.date === date && e.vanMan === vanMan);
+
+    const salaryCardHtml = `
+      <div style="background:#f0fdf4; border:2px solid #16a34a; border-radius:8px; padding:12px 14px; margin-top:12px;">
+        <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:8px;">
+          <strong style="color:#166534; font-size:14.5px;">💼 আজকের ডেলিভারিম্যান স্যালারি, কমিশন ও কর্তনের স্বচ্ছ হিসাব (${vanMan})</strong>
+          <span class="ice-badge ib-blue">${info.payModeLabel}</span>
+        </div>
+
+        <div class="ice-grid-3" style="font-size:13.5px; line-height:1.65;">
+          <div style="background:#fff; padding:9px; border-radius:6px; border:1px solid #bbf7d0;">
+            <div style="color:#15803d; font-weight:bold;">✅ আজ সে পেল (আয়):</div>
+            • আজকের মোট সেল: <b>৳${info.totalRangeSale}</b><br>
+            • দৈনিক ফিক্সড বেতন: <b>৳${info.totalFixedSalaryTk}</b><br>
+            • দৈনিক টার্গেট কমিশন: <b>৳${info.totalDailyCommTk}</b><br>
+            • মোট অর্জিত আয়: <b style="color:#15803d;">৳${info.totalFixedSalaryTk + info.totalDailyCommTk}</b>
+          </div>
+
+          <div style="background:#fff; padding:9px; border-radius:6px; border:1px solid #fecaca;">
+            <div style="color:#b91c1c; font-weight:bold;">⚠️ আজ কর্তন গেল (মাইনাস):</div>
+            • মালের ঘাটতি বাবদ কর্তন: <b style="color:#dc2626;">-৳${info.penaltyDeductionTk}</b><br>
+            • অফিসে কম ক্যাশ জমা: <b style="color:#dc2626;">-৳${info.cashShortfallTk}</b><br>
+            • মোট কর্তন: <b style="color:#dc2626;">-৳${info.totalDeduction}</b>
+          </div>
+
+          <div style="background:#1e3a8a; color:#fff; padding:10px; border-radius:6px; display:flex; flex-direction:column; justify-content:center;">
+            <div style="font-size:12px; opacity:0.9;">💰 আজ দিনশেষে নিট প্রাপ্য বেতন/কমিশন:</div>
+            <div style="font-size:22px; font-weight:800; margin:4px 0;">৳ ${info.netPayableSalary}</div>
+            ${alreadyPosted
+              ? '<span class="ice-badge ib-green" style="text-align:center;">✔️ লেজারে যোগ করা হয়েছে</span>'
+              : `<button type="button" class="btn btn-warning btn-sm" style="font-weight:bold;" onclick="icePostDailySalaryToLedger('${date}', '${vanMan}', ${info.totalFixedSalaryTk + info.totalDailyCommTk})">📒 লেজারে স্যালারি/কমিশন যোগ করুন</button>`
+            }
+          </div>
+        </div>
+      </div>
+    `;
+
+    box.insertAdjacentHTML('beforeend', salaryCardHtml);
+  };
+
+  // ডেলিভারিম্যানের অর্জিত স্যালারি ও কমিশন তার লেজারে (Credit হিসেবে) যোগ করা যাতে ঘাটতি/বকেয়ার সাথে সমন্বয় হয়
+  window.icePostDailySalaryToLedger = function(date, vanMan, earnedAmount) {
+    if (earnedAmount <= 0) {
+      alert('⚠️ আজ কোনো স্যালারি বা কমিশন অর্জিত হয়নি (০ টাকা)!');
+      return;
+    }
+    if (!confirm(`আপনি কি ${date} তারিখের অর্জিত স্যালারি ও কমিশন ৳${earnedAmount} "${vanMan}"-এর লেজারে যোগ করতে চান?\n(তার কোনো ঘাটতি বা বকেয়া থাকলে অটো সমন্বয় হয়ে যাবে)`)) {
+      return;
+    }
+
+    if (!Array.isArray(iceDB.deliverymanLedger)) iceDB.deliverymanLedger = [];
+    iceDB.deliverymanLedger.unshift({
+      id: 'SAL-' + Date.now().toString().slice(-5),
+      date: date,
+      vanMan: vanMan,
+      type: 'salary_credit',
+      note: `💰 দৈনিক স্যালারি ও টার্গেট কমিশন অর্জিত (${date})`,
+      debit: 0,
+      credit: earnedAmount
+    });
+
+    iceSaveDB();
+    alert(`✅ ৳${earnedAmount} "${vanMan}"-এর লেজারে সফলভাবে যোগ হয়েছে!`);
+  };
+
+
+  // =========================================================================
+  // ৬. ভ্যান ও রুট সেল ট্যাবে পূর্ণাঙ্গ মাসিক ও দৈনিক স্যালারি-কমিশন রিপোর্ট কার্ড
+  // =========================================================================
+  function injectFullCommissionAndSalaryReportCard() {
+    const vanTab = document.getElementById('ice-van-route');
+    if (!vanTab) return;
+
+    const oldCard = document.getElementById('ice-salesman-commission-card');
+    if (oldCard) oldCard.remove();
+
+    if (document.getElementById('ice-full-salary-comm-report-card')) return;
+
+    const today = (typeof iceTodayStr === 'function') ? iceTodayStr() : new Date().toISOString().split('T')[0];
+    const firstDay = today.slice(0, 8) + '01';
+
+    const card = document.createElement('div');
+    card.id = 'ice-full-salary-comm-report-card';
+    card.className = 'card';
+    card.style.marginTop = '14px';
+    card.style.borderTop = '4px solid #15803d';
+    card.innerHTML = `
+      <div class="card-header">
+        <h2 style="color:#15803d;">🏅 ডেলিভারিম্যান মাসিক ও দৈনিক স্যালারি, কমিশন এবং কর্তন রিপোর্ট</h2>
+        <div style="display:flex; gap:6px; flex-wrap:wrap; align-items:center;">
+          <button type="button" class="btn btn-primary btn-sm" onclick="iceSetFullCommRange('today')">আজকের হিসাব</button>
+          <button type="button" class="btn btn-sm" style="background:#7c3aed; color:#fff;" onclick="iceSetFullCommRange('month')">চলতি মাস</button>
+          <input type="date" id="ice-fcomm-from" value="${firstDay}" style="max-width:135px;" onchange="iceRenderFullSalaryCommReport()">
+          <span>থেকে</span>
+          <input type="date" id="ice-fcomm-to" value="${today}" style="max-width:135px;" onchange="iceRenderFullSalaryCommReport()">
+        </div>
+      </div>
+      <div id="ice-fcomm-rules-summary" style="background:#f0fdf4; border:1px solid #bbf7d0; padding:8px 12px; border-radius:6px; margin-bottom:10px; font-size:12.5px; color:#166534;"></div>
+      <div style="overflow-x:auto;">
+        <table>
+          <thead>
+            <tr>
+              <th>ডেলিভারিম্যান ও ধরন</th>
+              <th>মোট সেল (৳)</th>
+              <th>ফিক্সড বেতন (+)</th>
+              <th>দৈনিক % কমিশন (+)</th>
+              <th>মাসিক টার্গেট বোনাস (+)</th>
+              <th>মাল ঘাটতি / কম জমা (-)</th>
+              <th>নিট প্রাপ্য বেতন (৳)</th>
+            </tr>
+          </thead>
+          <tbody id="ice-fcomm-tbody"></tbody>
+        </table>
+      </div>
+    `;
+    vanTab.appendChild(card);
+  }
+
+  window.iceSetFullCommRange = function(mode) {
+    const today = (typeof iceTodayStr === 'function') ? iceTodayStr() : new Date().toISOString().split('T')[0];
+    const fEl = document.getElementById('ice-fcomm-from');
+    const tEl = document.getElementById('ice-fcomm-to');
+    if (!fEl || !tEl) return;
+    fEl.value = (mode === 'today') ? today : (today.slice(0, 8) + '01');
+    tEl.value = today;
+    iceRenderFullSalaryCommReport();
+  };
+
+  window.iceRenderFullSalaryCommReport = function() {
+    const tbody = document.getElementById('ice-fcomm-tbody');
+    const banner = document.getElementById('ice-fcomm-rules-summary');
+    if (!tbody) return;
+
+    const cfg = iceDB.salaryCommConfig;
+    const fromD = document.getElementById('ice-fcomm-from')?.value || '2000-01-01';
+    const toD = document.getElementById('ice-fcomm-to')?.value || '2099-12-31';
+
+    if (banner) {
+      const slabsText = (cfg.dailySlabs || []).map(s => `৳${s.minSale}+ সেলে ${s.percent}%`).join(' | ') || 'সেট করা নেই';
+      banner.innerHTML = `📌 <strong>দৈনিক স্ল্যাব:</strong> ${slabsText} &nbsp;||&nbsp; 🏆 <strong>মাসিক টার্গেট:</strong> ৳${cfg.monthlyTargetTk || 0} পূরণে অতিরিক্ত <b>${cfg.monthlyBonusPercent || 0}%</b> বোনাস`;
+    }
+
+    const allMen = [...new Set([
+      ...(iceDB.staffUsers || []).map(s => s.name),
+      ...(iceDB.sales || []).filter(s => s.deliveryMan && s.deliveryMan !== 'সরাসরি কাউন্টার').map(s => s.deliveryMan)
+    ])];
+
+    if (allMen.length === 0) {
+      tbody.innerHTML = '<tr><td colspan="7" style="text-align:center; color:#64748b;">কোনো ডেলিভারিম্যান পাওয়া যায়নি।</td></tr>';
+      return;
+    }
+
+    let grandNetPay = 0;
+
+    tbody.innerHTML = allMen.map(man => {
+      const b = window.iceCalculateSalesmanEarningBreakdown(man, fromD, toD);
+      grandNetPay += b.netPayableSalary;
+
+      const mTargetStatus = b.monthlyBonusTk > 0
+        ? `<span class="ice-badge ib-green">✔️ ৳${b.monthlyBonusTk} (${b.monthlyBonusPct}%)</span>`
+        : `<small style="color:#64748b;">মাসিক সেল: ৳${b.fullMonthSale} / ৳${b.monthlyTargetTk}</small>`;
+
+      return `
+        <tr>
+          <td><strong>🚐 ${man}</strong><br><small style="color:#0284c7;">${b.payModeLabel} (${b.workingDays} দিন)</small></td>
+          <td><strong>৳${b.totalRangeSale}</strong></td>
+          <td style="color:#1e40af;">+৳${b.totalFixedSalaryTk}</td>
+          <td style="color:#15803d; font-weight:bold;">+৳${b.totalDailyCommTk}</td>
+          <td>${mTargetStatus}</td>
+          <td style="color:#dc2626; font-weight:bold;">${b.totalDeduction > 0 ? '-৳' + b.totalDeduction : '৳0'}</td>
+          <td style="color:${b.netPayableSalary >= 0 ? '#15803d' : '#dc2626'}; font-weight:800; font-size:15px;">৳ ${b.netPayableSalary}</td>
+        </tr>
+      `;
+    }).join('') + `
+      <tr style="background:#f8fafc; font-weight:800;">
+        <td colspan="6" style="text-align:right; color:#0f172a;">নির্বাচিত সময়ে সকল ডেলিভারিম্যানের সর্বমোট নিট প্রাপ্য বেতন ও কমিশন:</td>
+        <td style="color:#15803d; font-size:16px;">৳ ${grandNetPay}</td>
+      </tr>
+    `;
+  };
+
+  // মাস্টার UI রিফ্রেশের সাথে যুক্ত করা
+  const prevRefreshAll = window.iceRefreshAllUI;
+  window.iceRefreshAllUI = function() {
+    if (typeof prevRefreshAll === 'function') prevRefreshAll();
+    bindRouteAwareQuickSearch();
+    window.iceRenderFullSalaryCommReport();
+  };
+
+  setTimeout(function() {
+    injectSalaryAndCommissionSettingsUI();
+    injectFullCommissionAndSalaryReportCard();
+    bindRouteAwareQuickSearch();
+    window.iceFilterPosCustomersByRoute();
+    window.iceRenderFullSalaryCommReport();
+    if (typeof window.iceRenderVanFinalSettlement === 'function') {
+      window.iceRenderVanFinalSettlement();
+    }
+  }, 2200);
+})();
+</script>
 
 </body>
 </html>
