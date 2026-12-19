@@ -27814,6 +27814,308 @@ setTimeout(function initIceCreamModuleFinal() {
   }, 2600);
 })();
 </script>
+<!-- ==================== আইসক্রিম আপডেট: ডুপ্লিকেট দোকান রোধ, অটো-ডিটেক্ট, রুট ড্রপডাউন ও ডেলিভারিম্যান সাপোর্ট ==================== -->
+<script>
+(function enhanceIceCreamCustomerFormAndSmartFeatures() {
+  if (typeof window.iceDB === 'undefined') return;
+
+  const bnToEnDigits = { '০':'0','১':'1','২':'2','৩':'3','৪':'4','৫':'5','৬':'6','৭':'7','৮':'8','৯':'9' };
+  function cleanPhoneStr(ph) {
+    return String(ph || '').replace(/[০-৯]/g, d => bnToEnDigits[d]).replace(/[^0-9]/g, '').trim();
+  }
+  function cleanNameStr(nm) {
+    return String(nm || '').replace(/\s+/g, ' ').trim().toLowerCase();
+  }
+
+  // ১. রুট/বাজারের স্ক্রলডাউন তালিকা (datalist) এবং লাইভ সতর্কবার্তা বক্স তৈরি
+  function setupSmartCustomerInputs() {
+    const nameInp = document.getElementById('ice-cust-name');
+    const phoneInp = document.getElementById('ice-cust-phone');
+    const routeInp = document.getElementById('ice-cust-route');
+    const addrInp = document.getElementById('ice-cust-address');
+    const dueInp = document.getElementById('ice-cust-due');
+    const saveBtn = document.getElementById('ice-cust-save-btn');
+    if (!nameInp || !phoneInp || !routeInp) return;
+
+    // রুট/বাজারের জন্য স্ক্রলডাউন তালিকা (datalist) যুক্ত করা
+    let routeDatalist = document.getElementById('ice-route-scroll-list');
+    if (!routeDatalist) {
+      routeDatalist = document.createElement('datalist');
+      routeDatalist.id = 'ice-route-scroll-list';
+      document.body.appendChild(routeDatalist);
+      routeInp.setAttribute('list', 'ice-route-scroll-list');
+      routeInp.setAttribute('autocomplete', 'off');
+      routeInp.placeholder = 'রুট বা বাজার বাছুন বা লিখুন...';
+    }
+
+    // দোকানের নামের জন্যও সাজেশন তালিকা (যাতে টাইপ করলেই বোঝা যায় দোকানটি আছে কি না)
+    let shopDatalist = document.getElementById('ice-existing-shops-list');
+    if (!shopDatalist) {
+      shopDatalist = document.createElement('datalist');
+      shopDatalist.id = 'ice-existing-shops-list';
+      document.body.appendChild(shopDatalist);
+      nameInp.setAttribute('list', 'ice-existing-shops-list');
+      nameInp.setAttribute('autocomplete', 'off');
+    }
+
+    // লাইভ স্ট্যাটাস ও ডুপ্লিকেট সতর্কবার্তা বক্স তৈরি
+    let alertBox = document.getElementById('ice-cust-duplicate-alert');
+    if (!alertBox && saveBtn) {
+      alertBox = document.createElement('div');
+      alertBox.id = 'ice-cust-duplicate-alert';
+      alertBox.style.cssText = 'display:none; padding:9px 12px; border-radius:6px; margin-bottom:10px; font-size:13px; font-weight:600; line-height:1.45;';
+      saveBtn.parentElement.insertBefore(alertBox, saveBtn);
+    }
+
+    // ২. মোবাইল নম্বর বা দোকানের নাম লিখলে অটোমেটিক চেক করা
+    function checkExistingShopLive(triggerSource) {
+      const editId = document.getElementById('ice-edit-cust-id')?.value || '';
+      const rawPhone = phoneInp.value;
+      const normPhone = cleanPhoneStr(rawPhone);
+      if (rawPhone !== normPhone && /[০-৯]/.test(rawPhone)) {
+        phoneInp.value = normPhone;
+      }
+
+      const normName = cleanNameStr(nameInp.value);
+      let matchedCust = null;
+      let isPendingMatch = false;
+
+      // ক. মূল দোকানদার তালিকায় খোঁজা
+      if (normPhone.length >= 6) {
+        matchedCust = (iceDB.customers || []).find(c => String(c.id) !== String(editId) && cleanPhoneStr(c.phone) === normPhone);
+      }
+      if (!matchedCust && normName.length >= 2) {
+        matchedCust = (iceDB.customers || []).find(c => String(c.id) !== String(editId) && cleanNameStr(c.name) === normName);
+      }
+
+      // খ. ডেলিভারিম্যানের পেন্ডিং অনুরোধ তালিকায় খোঁজা
+      if (!matchedCust) {
+        matchedCust = (iceDB.pendingCustomers || []).find(p =>
+          (normPhone.length >= 6 && cleanPhoneStr(p.phone) === normPhone) ||
+          (normName.length >= 2 && cleanNameStr(p.name) === normName)
+        );
+        if (matchedCust) isPendingMatch = true;
+      }
+
+      if (matchedCust && !editId) {
+        // মোবাইল নম্বর দিলে সেভ করা দোকানের নাম, রুট ও ঠিকানা অটোমেটিক বসিয়ে দেখানো
+        if (triggerSource === 'phone' && normPhone.length >= 6) {
+          nameInp.value = matchedCust.name || '';
+          if (matchedCust.route) routeInp.value = matchedCust.route;
+          if (addrInp && matchedCust.address) addrInp.value = matchedCust.address;
+          if (dueInp) dueInp.value = matchedCust.due || 0;
+        }
+
+        if (alertBox) {
+          alertBox.style.display = 'block';
+          alertBox.style.background = '#fef2f2';
+          alertBox.style.border = '1.5px solid #dc2626';
+          alertBox.style.color = '#991b1b';
+          alertBox.innerHTML = isPendingMatch
+            ? `⏳ <strong>এই দোকানটি ইতিমধ্যে অনুমোদনের অপেক্ষায় আছে!</strong><br>দোকান: <b>${matchedCust.name}</b> | রুট: <b>${matchedCust.route || 'সাধারণ'}</b> | মোবাইল: <b>${matchedCust.phone || '-'}</b> (পুনরায় যুক্ত করা যাবে না)`
+            : `⚠️ <strong>এই দোকানটি ইতিমধ্যেই তালিকায় যুক্ত আছে!</strong><br>দোকান: <b>${matchedCust.name}</b> | রুট: <b>${matchedCust.route || 'সাধারণ'}</b> | বর্তমান বাকি: <b>৳${matchedCust.due || 0}</b><br><small>পুনরায় নতুন করে যুক্ত হবে না। তথ্য বদলাতে নিচের তালিকা থেকে "এডিট" ব্যবহার করুন।</small>`;
+        }
+        if (saveBtn) {
+          saveBtn.disabled = true;
+          saveBtn.style.opacity = '0.55';
+          saveBtn.style.cursor = 'not-allowed';
+        }
+      } else {
+        if (alertBox) alertBox.style.display = 'none';
+        if (saveBtn) {
+          saveBtn.disabled = false;
+          saveBtn.style.opacity = '1';
+          saveBtn.style.cursor = 'pointer';
+        }
+      }
+    }
+
+    phoneInp.addEventListener('input', () => checkExistingShopLive('phone'));
+    nameInp.addEventListener('input', () => checkExistingShopLive('name'));
+
+    // রুট ইনপুটে ফোকাস বা ক্লিক করলে নিচে সব বাজারের স্ক্রল তালিকা সহজে দেখানোর জন্য
+    routeInp.addEventListener('focus', function() {
+      if (this.value === '') {
+        this.setAttribute('placeholder', 'নিচের তালিকা থেকে বাজার বাছুন বা নতুন লিখুন...');
+      }
+    });
+  }
+
+  // ৩. রুট/বাজার ও দোকানের সাজেশন ড্রপডাউন আপডেট করার ফাংশন (Owner ও Deliveryman উভয়ের জন্য)
+  window.iceSyncCustomerFormDatalists = function() {
+    const routeDatalist = document.getElementById('ice-route-scroll-list');
+    const shopDatalist = document.getElementById('ice-existing-shops-list');
+
+    // সব দোকানদার, স্টাফ এবং পেন্ডিং তালিকা থেকে ইউনিক রুট/বাজারের নাম সংগ্রহ
+    const routeSet = new Set();
+    (iceDB.customers || []).forEach(c => {
+      if (c.route && c.route.trim() && c.route.trim() !== 'কাউন্টার') routeSet.add(c.route.trim());
+    });
+    (iceDB.staffUsers || []).forEach(s => {
+      if (s.route && s.route.trim()) routeSet.add(s.route.trim());
+    });
+    (iceDB.pendingCustomers || []).forEach(p => {
+      if (p.route && p.route.trim()) routeSet.add(p.route.trim());
+    });
+
+    if (routeDatalist) {
+      routeDatalist.innerHTML = Array.from(routeSet).sort().map(r => `<option value="${r}">`).join('');
+    }
+
+    if (shopDatalist) {
+      shopDatalist.innerHTML = (iceDB.customers || [])
+        .filter(c => c.id != 1)
+        .map(c => `<option value="${c.name}" label="${c.route || 'সাধারণ'} | ${c.phone || ''}">`)
+        .join('');
+    }
+  };
+
+  // ৪. নতুন দোকানদার সেভ ফাংশন আপগ্রেড (একই নাম বা মোবাইল নম্বর থাকলে ডুপ্লিকেট এন্ট্রি সম্পূর্ণ ব্লক)
+  window.iceSaveCustomer = function() {
+    const id = document.getElementById('ice-edit-cust-id')?.value || '';
+    const name = (document.getElementById('ice-cust-name')?.value || '').replace(/\s+/g, ' ').trim();
+    const phone = cleanPhoneStr(document.getElementById('ice-cust-phone')?.value || '');
+    const route = (document.getElementById('ice-cust-route')?.value || '').replace(/\s+/g, ' ').trim();
+    const address = (document.getElementById('ice-cust-address')?.value || '').trim();
+    const due = parseFloat(document.getElementById('ice-cust-due')?.value) || 0;
+
+    if (!name) {
+      alert('⚠️ দোকানদার বা প্রতিষ্ঠানের নাম লিখুন!');
+      document.getElementById('ice-cust-name')?.focus();
+      return;
+    }
+
+    const normName = cleanNameStr(name);
+
+    // মূল তালিকায় একই নাম বা মোবাইল নম্বর আছে কি না যাচাই
+    const dupInMain = (iceDB.customers || []).find(c => {
+      if (id && String(c.id) === String(id)) return false;
+      const sameName = cleanNameStr(c.name) === normName;
+      const samePhone = (phone.length >= 6 && cleanPhoneStr(c.phone) === phone);
+      return sameName || samePhone;
+    });
+
+    if (dupInMain) {
+      alert(`❌ ডুপ্লিকেট দোকান রোধ করা হয়েছে!\n"${dupInMain.name}" (রুট: ${dupInMain.route || 'সাধারণ'}, মোবা: ${dupInMain.phone || 'নেই'}) ইতিমধ্যেই তালিকায় যুক্ত আছে। একই দোকান দুইবার যুক্ত করা যাবে না!`);
+      return;
+    }
+
+    // পেন্ডিং অনুরোধ তালিকায় আছে কি না যাচাই
+    const dupInPending = (iceDB.pendingCustomers || []).find(p => {
+      const sameName = cleanNameStr(p.name) === normName;
+      const samePhone = (phone.length >= 6 && cleanPhoneStr(p.phone) === phone);
+      return sameName || samePhone;
+    });
+
+    if (dupInPending) {
+      alert(`⏳ "${dupInPending.name}" ইতিমধ্যেই ডেলিভারিম্যানের মাধ্যমে যুক্ত হয়ে মালিকের অনুমোদনের অপেক্ষায় আছে! পুনরায় এড করা যাবে না।`);
+      return;
+    }
+
+    // ডেলিভারিম্যান মোড হলে অনুমোদনের জন্য পাঠাবে
+    if (typeof iceUserRole !== 'undefined' && iceUserRole === 'staff') {
+      if (!Array.isArray(iceDB.pendingCustomers)) iceDB.pendingCustomers = [];
+      iceDB.pendingCustomers.unshift({
+        reqId: 'REQ-' + Date.now().toString().slice(-5),
+        date: typeof iceTodayStr === 'function' ? iceTodayStr() : new Date().toISOString().split('T')[0],
+        requestedBy: (typeof iceActiveStaff !== 'undefined' && iceActiveStaff) ? iceActiveStaff.name : 'Staff',
+        name,
+        phone,
+        route,
+        address,
+        due
+      });
+      iceResetCustomerForm();
+      iceSaveDB();
+      alert(`📩 নতুন দোকানদার "${name}" (${route || 'সাধারণ'}) যুক্ত করার অনুরোধ মালিকের কাছে পাঠানো হয়েছে!`);
+      return;
+    }
+
+    // মালিক (Owner) মোড হলে সরাসরি সেভ বা এডিট করবে
+    if (id) {
+      const target = (iceDB.customers || []).find(x => String(x.id) === String(id));
+      if (target) Object.assign(target, { name, phone, route, address, due });
+    } else {
+      iceDB.customers.push({
+        id: Date.now(),
+        name,
+        phone,
+        route,
+        address,
+        due,
+        campaignSpend: 0
+      });
+    }
+
+    iceResetCustomerForm();
+    iceSaveDB();
+    alert(`✅ দোকানদার "${name}" সফলভাবে সেভ হয়েছে!`);
+  };
+
+  // রিসেট ফাংশনে সতর্কবার্তা বক্স ও বাটন স্বাভাবিক করা
+  const prevResetCust = window.iceResetCustomerForm;
+  window.iceResetCustomerForm = function() {
+    if (typeof prevResetCust === 'function') prevResetCust();
+    const alertBox = document.getElementById('ice-cust-duplicate-alert');
+    const saveBtn = document.getElementById('ice-cust-save-btn');
+    if (alertBox) alertBox.style.display = 'none';
+    if (saveBtn) {
+      saveBtn.disabled = false;
+      saveBtn.style.opacity = '1';
+      saveBtn.style.cursor = 'pointer';
+    }
+  };
+
+  // ৫. অতিরিক্ত নতুন ফিচার: দোকানদার তালিকায় দ্রুত সার্চ ও কল/হোয়াটসঅ্যাপ বাটন
+  function injectCustomerQuickSearchAndCallFeature() {
+    const routeFilter = document.getElementById('ice-filter-cust-route');
+    if (!routeFilter || document.getElementById('ice-cust-table-search')) return;
+
+    const searchInp = document.createElement('input');
+    searchInp.id = 'ice-cust-table-search';
+    searchInp.type = 'text';
+    searchInp.placeholder = '🔍 দোকান, বাজার বা নম্বর খুঁজুন...';
+    searchInp.style.cssText = 'max-width:210px; margin-right:6px;';
+    searchInp.oninput = function() {
+      const q = this.value.toLowerCase().trim();
+      const tbody = document.getElementById('ice-customer-list-body');
+      if (!tbody) return;
+      Array.from(tbody.rows).forEach(tr => {
+        tr.style.display = (!q || tr.innerText.toLowerCase().includes(q)) ? '' : 'none';
+      });
+    };
+    routeFilter.parentElement.insertBefore(searchInp, routeFilter);
+  }
+
+  // UI রিফ্রেশের সাথে তালিকার রুট সাজেশন ও সরাসরি কল লিংক যুক্ত রাখা
+  const prevRefreshAll = window.iceRefreshAllUI;
+  window.iceRefreshAllUI = function() {
+    if (typeof prevRefreshAll === 'function') prevRefreshAll();
+    window.iceSyncCustomerFormDatalists();
+
+    const tbody = document.getElementById('ice-customer-list-body');
+    if (tbody) {
+      Array.from(tbody.rows).forEach(tr => {
+        const firstTd = tr.cells[0];
+        if (!firstTd || firstTd.querySelector('.ice-direct-call-link')) return;
+        const smallEl = firstTd.querySelector('small');
+        const ph = smallEl ? cleanPhoneStr(smallEl.innerText) : '';
+        if (ph.length >= 10) {
+          smallEl.innerHTML = `<a href="tel:${ph}" class="ice-direct-call-link" style="color:#0284c7; font-weight:bold; text-decoration:none;" title="সরাসরি কল করুন">📞 ${ph}</a>`;
+        }
+      });
+    }
+  };
+
+  // সব ইনপুট ও ফিচার চালু করা
+  setTimeout(function() {
+    setupSmartCustomerInputs();
+    injectCustomerQuickSearchAndCallFeature();
+    window.iceSyncCustomerFormDatalists();
+    if (typeof window.iceRefreshAllUI === 'function') window.iceRefreshAllUI();
+  }, 1800);
+})();
+</script>
 
 </body>
 </html>
