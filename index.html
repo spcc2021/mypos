@@ -29149,6 +29149,85 @@ setTimeout(function initIceCreamModuleFinal() {
   }, 1500);
 })();
 </script>
+<!-- ==================== আইসক্রিম ফিক্স: সেল লিস্ট ও অডিট লগে Google Maps ওপেন সমাধান ==================== -->
+<script>
+(function fixIceCreamSalesMapViewer() {
+  // ১. সঠিক Google Maps URL তৈরি করা
+  function buildValidGoogleMapsUrl(lat, lng) {
+    const cleanLat = encodeURIComponent(String(lat).trim());
+    const cleanLng = encodeURIComponent(String(lng).trim());
+    return 'https://google.com' + cleanLat + ',' + cleanLng;
+  }
+
+  // ২. ইন-অ্যাপ ম্যাপ পপ-আপ মোডাল তৈরি (যাতে পপ-আপ ব্লক ছাড়াই সরাসরি ম্যাপ দেখা যায়)
+  function ensureIceMapModal() {
+    if (document.getElementById('ice-gps-map-modal')) return;
+    document.body.insertAdjacentHTML('beforeend', `
+      <div id="ice-gps-map-modal" style="display:none; position:fixed; inset:0; background:rgba(15,23,42,0.8); z-index:999999; align-items:center; justify-content:center; padding:12px;">
+        <div style="background:#fff; border-radius:12px; width:100%; max-width:680px; overflow:hidden; box-shadow:0 15px 35px rgba(0,0,0,0.45);">
+          <div style="background:#0f172a; color:#fff; padding:12px 16px; display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap;">
+            <strong style="font-size:15px;">📍 ইনভয়েস GPS লোকেশন ম্যাপ</strong>
+            <div style="display:flex; gap:8px; align-items:center;">
+              <a id="ice-map-external-link" href="#" target="_blank" rel="noopener noreferrer" class="btn btn-success btn-sm" style="text-decoration:none;">🗺️ Google Maps-এ খুলুন</a>
+              <button type="button" class="btn btn-danger btn-sm" onclick="document.getElementById('ice-gps-map-modal').style.display='none'">✕ বন্ধ</button>
+            </div>
+          </div>
+          <div id="ice-map-meta-info" style="padding:8px 14px; background:#f0f9ff; border-bottom:1px solid #bae6fd; font-size:13px; color:#0369a1; font-weight:600;"></div>
+          <div style="width:100%; height:360px; background:#e2e8f0;">
+            <iframe id="ice-map-embed-frame" style="width:100%; height:100%; border:0;" loading="lazy" referrerpolicy="no-referrer-when-downgrade"></iframe>
+          </div>
+        </div>
+      </div>
+    `);
+  }
+
+  // ৩. ম্যাপ ওপেন করার মূল ফাংশন ফিক্স
+  window.iceOpenSaleLocationMap = function(lat, lng, extraInfoText) {
+    if (!lat || !lng) {
+      alert('⚠️ এই বিলের GPS লোকেশন পাওয়া যায়নি!');
+      return;
+    }
+
+    ensureIceMapModal();
+    const validMapsUrl = buildValidGoogleMapsUrl(lat, lng);
+    const embedUrl = 'https://google.com' + encodeURIComponent(lat + ',' + lng) + '&z=16&output=embed';
+
+    const extLink = document.getElementById('ice-map-external-link');
+    const frame = document.getElementById('ice-map-embed-frame');
+    const metaEl = document.getElementById('ice-map-meta-info');
+    const modal = document.getElementById('ice-gps-map-modal');
+
+    if (extLink) extLink.href = validMapsUrl;
+    if (frame) frame.src = embedUrl;
+    if (metaEl) {
+      metaEl.innerText = extraInfoText
+        ? extraInfoText + ' | স্থানাঙ্ক (Lat, Lng): ' + lat + ', ' + lng
+        : 'স্থানাঙ্ক (Lat, Lng): ' + lat + ', ' + lng;
+    }
+    if (modal) modal.style.display = 'flex';
+  };
+
+  // ৪. সেল লিস্ট ও পারফরম্যান্স টেবিলের Map বাটনে ক্লিক করলে দোকানের তথ্যসহ ম্যাপ দেখানো
+  document.addEventListener('click', function(e) {
+    const mapBtn = e.target.closest('.ice-gps-tag');
+    if (!mapBtn || mapBtn.tagName !== 'BUTTON') return;
+
+    const row = mapBtn.closest('tr');
+    const idText = row && row.cells[0] ? row.cells[0].innerText : '';
+    const match = idText.match(/#([A-Za-z0-9-]+)/);
+
+    if (match && match[1] && window.iceDB && Array.isArray(iceDB.sales)) {
+      const inv = iceDB.sales.find(s => String(s.id) === String(match[1]));
+      if (inv && inv.gpsLocation && inv.gpsLocation.lat && inv.gpsLocation.lng) {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        const info = `ইনভয়েস #${inv.id} | দোকান: ${inv.customerName} | ভ্যান: ${inv.deliveryMan || '-'}`;
+        window.iceOpenSaleLocationMap(inv.gpsLocation.lat, inv.gpsLocation.lng, info);
+      }
+    }
+  }, true);
+})();
+</script>
 
 </body>
 </html>
