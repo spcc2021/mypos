@@ -29028,6 +29028,127 @@ setTimeout(function initIceCreamModuleFinal() {
   }, 2400);
 })();
 </script>
+<!-- ==================== সর্বজনীন সমাধান: পয়সা (দশমিক) বন্ধ করে সব হিসাব পূর্ণ টাকায় রূপান্তর ==================== -->
+<script>
+(function enforceWholeTakaEverywhere() {
+  const roundInt = (val) => Math.round(Number(val) || 0);
+
+  // ১. সুপারশপ বিলিংয়ের সব হিসাব ও ইনপুট পূর্ণ টাকায় রাখা
+  if (typeof window.calculateTotals === 'function') {
+    const prevSuperCalc = window.calculateTotals;
+    window.calculateTotals = function() {
+      prevSuperCalc();
+
+      ['sub-total', 'grand-total', 'change-amount'].forEach(id => {
+        const el = document.getElementById(id);
+        if (el) {
+          const num = parseFloat(el.innerText.replace(/[^0-9.-]/g, '')) || 0;
+          el.innerText = roundInt(num) + ' ৳';
+        }
+      });
+
+      ['cart-buy-total', 'cart-profit-total'].forEach(id => {
+        const el = document.getElementById(id);
+        if (el) {
+          const num = parseFloat(el.innerText.replace(/[^0-9.-]/g, '')) || 0;
+          el.innerText = roundInt(num);
+        }
+      });
+    };
+  }
+
+  // ২. আইসক্রিম ডিস্ট্রিবিউশন বিলিং, কমিশন, স্যালারি ও লেজার পূর্ণ টাকায় রাখা
+  if (typeof window.iceCalculatePosTotals === 'function') {
+    const prevIceCalc = window.iceCalculatePosTotals;
+    window.iceCalculatePosTotals = function() {
+      prevIceCalc();
+      ['ice-pos-subtotal', 'ice-pos-net-total', 'ice-pos-due'].forEach(id => {
+        const el = document.getElementById(id);
+        if (el && el.value !== '') {
+          el.value = roundInt(el.value);
+        }
+      });
+    };
+  }
+
+  if (typeof window.iceAddToCart === 'function') {
+    const prevIceAddCart = window.iceAddToCart;
+    window.iceAddToCart = function() {
+      prevIceAddCart();
+      if (Array.isArray(window.iceCart)) {
+        window.iceCart.forEach(item => {
+          item.lineTotal = roundInt(item.lineTotal);
+        });
+        if (typeof window.iceRenderCart === 'function') window.iceRenderCart();
+      }
+    };
+  }
+
+  if (typeof window.iceCompleteSale === 'function') {
+    const prevIceComplete = window.iceCompleteSale;
+    window.iceCompleteSale = function() {
+      const discEl = document.getElementById('ice-pos-discount');
+      const paidEl = document.getElementById('ice-pos-paid');
+      if (discEl && discEl.value !== '') discEl.value = roundInt(discEl.value);
+      if (paidEl && paidEl.value !== '') paidEl.value = roundInt(paidEl.value);
+
+      prevIceComplete();
+
+      if (window.iceDB && Array.isArray(iceDB.sales) && iceDB.sales.length > 0) {
+        const latest = iceDB.sales[0];
+        latest.subtotal = roundInt(latest.subtotal);
+        latest.discount = roundInt(latest.discount);
+        latest.netTotal = roundInt(latest.netTotal);
+        latest.paid = roundInt(latest.paid);
+        latest.due = roundInt(latest.due);
+        latest.totalCustomerDue = roundInt(latest.totalCustomerDue);
+      }
+    };
+  }
+
+  // ৩. প্রিন্ট রিসিট ও স্ক্রিনের যেকোনো টেবিল/বক্স থেকে পয়সা (.00 বা .50) স্বয়ংক্রিয়ভাবে পূর্ণ টাকায় পরিষ্কার করা
+  function stripDecimalsFromElement(rootEl) {
+    if (!rootEl) return;
+    const walker = document.createTreeWalker(rootEl, NodeFilter.SHOW_TEXT, null, false);
+    let node;
+    while ((node = walker.nextNode())) {
+      const parentTag = node.parentElement ? node.parentElement.tagName : '';
+      if (['SCRIPT', 'STYLE', 'INPUT', 'TEXTAREA'].includes(parentTag)) continue;
+      // একক রেট (@৳22.92 বা 12.50 x 2) বাদে সব টাকার অঙ্ক পূর্ণ সংখ্যায় রূপান্তর
+      if (node.nodeValue && /\d+\.\d{1,2}/.test(node.nodeValue)) {
+        if (node.nodeValue.includes('@') || node.nodeValue.includes(' x ')) continue;
+        node.nodeValue = node.nodeValue.replace(/(\d+)\.(\d{1,2})/g, function(_, whole, dec) {
+          return String(Math.round(parseFloat(whole + '.' + dec)));
+        });
+      }
+    }
+  }
+
+  // প্রিন্ট হওয়ার ঠিক আগে রিসিট এরিয়া ও A4 রিপোর্ট থেকে পয়সা পরিষ্কার করা
+  const origWindowPrint = window.print;
+  window.print = function() {
+    stripDecimalsFromElement(document.getElementById('thermal-receipt-area'));
+    stripDecimalsFromElement(document.getElementById('a4-print-container'));
+    origWindowPrint.apply(this, arguments);
+  };
+
+  // স্ক্রিনের ড্যাশবোর্ড ও রিপোর্ট কার্ডগুলোতে পয়সা জমলে সাথে সাথে পূর্ণ টাকায় দেখানো
+  const observer = new MutationObserver(function(mutations) {
+    mutations.forEach(m => {
+      if (m.target && m.target.nodeType === 1) {
+        if (m.target.closest('#icecream-tab, #pos-tab, #reports-tab, #due-tab, #baking-tab')) {
+          stripDecimalsFromElement(m.target);
+        }
+      }
+    });
+  });
+
+  setTimeout(function() {
+    stripDecimalsFromElement(document.body);
+    observer.observe(document.body, { childList: true, subtree: true });
+  }, 1500);
+})();
+</script>
 
 </body>
 </html>
