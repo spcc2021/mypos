@@ -32763,44 +32763,189 @@ setTimeout(function initIceCreamModuleFinal() {
   }, 1500);
 })();
 </script>
-<!-- ==================== দোকানদারের 'সর্বশেষ ৩টি অর্ডার' লেখাটি স্থির রাখার ১০০% সমাধান ==================== -->
+<!-- ==================== চূড়ান্ত সমাধান: মেনুবার আপডেট ও কাঁপা-মুক্ত স্থির অর্ডার স্ট্যাটাস ==================== -->
+<style>
+  /* ১. আইসক্রিম ডিস্ট্রিবিউশন বাটনকে মেনুবারে ডিফল্ট রাজকীয় নীল বাটন হিসেবে স্থায়ীভাবে দেখানো */
+  #nav-btn-icecream-main {
+    display: inline-flex !important;
+    visibility: visible !important;
+    opacity: 1 !important;
+    background: linear-gradient(135deg, #1d4ed8 0%, #1e40af 100%) !important;
+    color: #ffffff !important;
+    font-weight: 800 !important;
+    border: 1.5px solid #93c5fd !important;
+    border-radius: 8px !important;
+    padding: 8px 14px !important;
+    box-shadow: 0 2px 8px rgba(29, 78, 216, 0.4) !important;
+    align-items: center !important;
+    gap: 6px !important;
+    cursor: pointer !important;
+  }
+  #nav-btn-icecream-main:hover {
+    background: linear-gradient(135deg, #1e40af 0%, #172554 100%) !important;
+  }
+
+  /* ২. 'অল ফাংশান' বাটনে মাউস ধরলে (Hover) ড্রপডাউন মেনু খোলা */
+  .all-func-hover-wrapper {
+    position: relative !important;
+    display: inline-block !important;
+  }
+  .all-func-hover-wrapper:hover #tab-all-functions-panel,
+  .all-func-hover-wrapper.open #tab-all-functions-panel {
+    display: block !important;
+  }
+  .all-func-hover-wrapper #tab-all-functions-panel {
+    position: absolute !important;
+    top: 100% !important;
+    right: 0 !important;
+    left: auto !important;
+    width: 520px !important;
+    max-width: 92vw !important;
+    margin: 4px 0 0 0 !important;
+    padding: 14px !important;
+    z-index: 999999 !important;
+    box-shadow: 0 12px 30px rgba(0, 0, 0, 0.28) !important;
+    border: 1.5px solid #94a3b8 !important;
+  }
+  .all-func-hover-wrapper #all-functions-grid {
+    grid-template-columns: repeat(2, 1fr) !important;
+    gap: 8px !important;
+  }
+  .all-func-hover-wrapper #all-functions-grid button {
+    padding: 10px 10px !important;
+    font-size: 13.5px !important;
+    text-align: left !important;
+  }
+
+  /* ৩. পুরোনো কাঁপতে থাকা অর্ডার কন্টেইনারটি সম্পূর্ণ অদৃশ্য রাখা */
+  #sp-my-orders-list,
+  #sp-orders-container {
+    display: none !important;
+  }
+</style>
+
 <script>
-(function lockShopkeeperLast3OrdersPermanently() {
+(function finalCleanMasterFix() {
+  // =========================================================================
+  // ১. মেনুবার ফিক্স: আইসক্রিম ডিস্ট্রিবিউশন বাইরে (রাজকীয় নীল) + রাজকীয় নীল ভেতরে + অল ফাংশন হোভার ড্রপডাউন
+  // =========================================================================
+  function enforceCleanNavbarLayout() {
+    const navTabs = document.querySelector('.navbar .nav-tabs');
+    if (!navTabs) return;
+
+    const iceBtn = document.getElementById('nav-btn-icecream-main');
+    const allFuncBtn = document.getElementById('btn-all-functions-tab');
+    const allFuncPanel = document.getElementById('tab-all-functions-panel');
+    const themePicker = document.getElementById('theme-color-picker');
+
+    // আইসক্রিম ডিস্ট্রিবিউশন বাটনটি মূল মেনুবারে রাজকীয় নীল হিসেবে বসানো
+    if (iceBtn) {
+      iceBtn.setAttribute('data-keep', '1');
+      iceBtn.style.setProperty('display', 'inline-flex', 'important');
+      iceBtn.style.setProperty('visibility', 'visible', 'important');
+
+      const bakeBtn = Array.from(navTabs.querySelectorAll('.nav-btn')).find(b => b.innerText.includes('বেকিং'));
+      if (iceBtn.parentElement !== navTabs) {
+        if (bakeBtn && bakeBtn.nextSibling) {
+          navTabs.insertBefore(iceBtn, bakeBtn.nextSibling);
+        } else {
+          navTabs.appendChild(iceBtn);
+        }
+      }
+    }
+
+    // অল ফাংশানকে হোভার ড্রপডাউনে রূপান্তর ও রাজকীয় নীল ভেতরে নেওয়া
+    if (allFuncBtn && allFuncPanel) {
+      let wrap = allFuncBtn.parentElement;
+      if (!wrap || !wrap.classList.contains('all-func-hover-wrapper')) {
+        wrap = document.createElement('div');
+        wrap.className = 'all-func-hover-wrapper';
+        navTabs.insertBefore(wrap, allFuncBtn);
+        wrap.appendChild(allFuncBtn);
+      }
+
+      if (allFuncPanel.parentElement !== wrap) {
+        wrap.appendChild(allFuncPanel);
+      }
+
+      const grid = allFuncPanel.querySelector('#all-functions-grid');
+      if (grid) {
+        Array.from(grid.querySelectorAll('button')).forEach(cardBtn => {
+          if ((cardBtn.innerText || '').includes('আইসক্রিম ডিস্ট্রিবিউশন')) {
+            cardBtn.remove();
+          }
+        });
+
+        if (themePicker && themePicker.parentElement !== grid) {
+          themePicker.style.cssText = 'width:100%; padding:10px; border-radius:8px; font-size:13.5px; font-weight:bold; background:#eff6ff; color:#1e3a8a; border:1.5px solid #93c5fd; cursor:pointer; grid-column: 1 / -1;';
+          grid.insertBefore(themePicker, grid.firstChild);
+        }
+      }
+
+      wrap.onmouseenter = function() { wrap.classList.add('open'); };
+      wrap.onmouseleave = function() { wrap.classList.remove('open'); };
+      allFuncBtn.onclick = function(e) {
+        e.preventDefault();
+        e.stopPropagation();
+        wrap.classList.toggle('open');
+      };
+    }
+  }
+
+  setTimeout(enforceCleanNavbarLayout, 1000);
+  setTimeout(enforceCleanNavbarLayout, 3700);
+  setTimeout(enforceCleanNavbarLayout, 4500);
+
+  document.addEventListener('click', function(e) {
+    document.querySelectorAll('.all-func-hover-wrapper.open').forEach(w => {
+      if (!w.contains(e.target)) w.classList.remove('open');
+    });
+  });
+
+  // =========================================================================
+  // ২. দোকানদারের 'সর্বশেষ ৩টি অর্ডার' লেখাটির কাঁপা (Jiggle) ১০০% বন্ধ করা
+  // =========================================================================
   const bnDigits = ['০','১','২','৩','৪','৫','৬','৭','৮','৯'];
   function toBn(n) { return String(n).replace(/[0-9]/g, d => bnDigits[d]); }
 
-  let isUpdatingSelf = false;
-  let lastDataHash = '';
+  let lastRenderedHash = '';
 
-  function enforceLast3OrdersBox() {
-    if (isUpdatingSelf) return;
-    const container = document.getElementById('sp-my-orders-list') || document.getElementById('sp-orders-container');
-    if (!container || typeof window.iceDB === 'undefined') return;
+  function renderRockSolidLast3Orders(forceNow) {
+    const historySec = document.getElementById('sp-sec-history') || document.getElementById('sp-view-status');
+    if (!historySec || typeof window.iceDB === 'undefined') return;
 
     const savedId = sessionStorage.getItem('ice_shop_portal_cust_id');
     if (!savedId) return;
 
+    // সম্পূর্ণ আলাদা নতুন ও স্থির বক্স তৈরি
+    let rockBox = document.getElementById('sp-rock-solid-orders-box');
+    if (!rockBox) {
+      rockBox = document.createElement('div');
+      rockBox.id = 'sp-rock-solid-orders-box';
+      historySec.appendChild(rockBox);
+    }
+
     const allMyOrders = (iceDB.shopOrders || []).filter(o => String(o.customerId) === String(savedId));
     const last3 = allMyOrders.slice(0, 3);
 
-    const currentHash = JSON.stringify(last3.map(o => o.orderId + '_' + o.status + '_' + o.assignedVanMan));
-    const hasOurHeader = container.innerHTML.includes('সর্বশেষ') && container.innerHTML.includes('অর্ডারের অবস্থা দেখানো হচ্ছে');
+    const newHash = JSON.stringify(last3.map(o => `${o.orderId}|${o.status}|${o.assignedVanMan}|${o.totalAmount}`));
 
-    // যদি আমাদের লেখাটি ইতিমধ্যে পর্দায় থাকে এবং ডাটাও না বদলায়, তবে আর কিছুই করবে না
-    if (hasOurHeader && currentHash === lastDataHash) {
+    // ডাটা পরিবর্তন না হলে DOM-এ কোনো হাত দেবে না (ফলে ০% কাঁপা হবে)
+    if (!forceNow && newHash === lastRenderedHash && rockBox.innerHTML.trim() !== '') {
       return;
     }
-
-    isUpdatingSelf = true;
-    lastDataHash = currentHash;
+    lastRenderedHash = newHash;
 
     if (last3.length === 0) {
-      container.innerHTML = '<div style="color:#64748b; font-size:13px; text-align:center; padding:12px;">এখনো কোনো অর্ডার পাঠানো হয়নি।</div>';
-      isUpdatingSelf = false;
+      rockBox.innerHTML = '<div style="color:#64748b; font-size:13px; text-align:center; padding:12px;">এখনো কোনো অর্ডার পাঠানো হয়নি।</div>';
       return;
     }
 
-    const headerNote = `<div id="sp-locked-note-banner" style="font-size:12px; color:#5b21b6; font-weight:bold; margin-bottom:8px; background:#f5f3ff; padding:6px 8px; border-radius:6px; border:1px solid #ddd6fe;">ℹ️ এখানে আপনার সর্বশেষ ${toBn(last3.length)}টি অর্ডারের অবস্থা দেখানো হচ্ছে (পুরোনো সব হিসাব "📒 আমার খাতা" অপশনে পাবেন):</div>`;
+    const bannerHtml = `
+      <div style="font-size:12.5px; color:#5b21b6; font-weight:bold; margin-bottom:10px; background:#f5f3ff; padding:8px 10px; border-radius:6px; border:1px solid #ddd6fe;">
+        ℹ️ এখানে আপনার সর্বশেষ ${toBn(last3.length)}টি অর্ডারের অবস্থা দেখানো হচ্ছে (পুরোনো সব হিসাব "📒 আমার খাতা" অপশনে পাবেন):
+      </div>
+    `;
 
     const cardsHtml = last3.map(o => {
       let badge = '<span style="background:#fef3c7; color:#b45309; padding:3px 8px; border-radius:6px; font-size:11.5px; font-weight:bold;">⏳ মালিকের অনুমোদনের অপেক্ষায়</span>';
@@ -32834,25 +32979,17 @@ setTimeout(function initIceCreamModuleFinal() {
       `;
     }).join('');
 
-    container.innerHTML = headerNote + cardsHtml;
-    setTimeout(() => { isUpdatingSelf = false; }, 50);
+    rockBox.innerHTML = bannerHtml + cardsHtml;
   }
 
-  // পুরোনো কোনো স্ক্রিপ্ট লেখাটি মুছতে গেলেই সাথে সাথে তা আটকে দেবে
-  const watcher = new MutationObserver(() => {
-    const container = document.getElementById('sp-my-orders-list') || document.getElementById('sp-orders-container');
-    if (container && !container.innerHTML.includes('সর্বশেষ') && !isUpdatingSelf) {
-      enforceLast3OrdersBox();
-    }
-  });
+  const prevCancelOrder = window.iceShopCancelPendingOrder;
+  window.iceShopCancelPendingOrder = function(orderId) {
+    if (typeof prevCancelOrder === 'function') prevCancelOrder(orderId);
+    renderRockSolidLast3Orders(true);
+  };
 
-  setTimeout(() => {
-    enforceLast3OrdersBox();
-    const target = document.getElementById('sp-my-orders-list') || document.getElementById('sp-orders-container');
-    if (target) watcher.observe(target, { childList: true, subtree: true });
-  }, 500);
-
-  setInterval(enforceLast3OrdersBox, 1500);
+  setTimeout(() => renderRockSolidLast3Orders(true), 800);
+  setInterval(() => renderRockSolidLast3Orders(false), 3000);
 })();
 </script>
 
