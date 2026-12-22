@@ -1,6 +1,25 @@
 <!DOCTYPE html>
 <html lang="bn">
 <head>
+    <script>
+(function instantZeroDelayModeBlocker() {
+  var q = window.location.search.toLowerCase();
+  var isIce = q.indexOf('ice') !== -1 || sessionStorage.getItem('ice_session_role') === 'staff';
+  var isShop = q.indexOf('shop') !== -1 || sessionStorage.getItem('ice_shop_portal_cust_id');
+
+  if (isIce || isShop) {
+    var st = document.createElement('style');
+    st.id = 'zero-delay-blocker-css';
+    if (isShop) {
+      st.innerHTML = '#pos-login-gate, .navbar, .container, .tab-content, #icecream-tab, #ice-mobile-bottom-nav, #ice-staff-login-modal { display: none !important; opacity: 0 !important; visibility: hidden !important; pointer-events: none !important; } #ice-shopkeeper-portal-app { display: block !important; visibility: visible !important; opacity: 1 !important; }';
+    } else {
+      st.innerHTML = '#pos-login-gate, .navbar, .tab-content:not(#icecream-tab), #ice-shopkeeper-portal-app { display: none !important; opacity: 0 !important; visibility: hidden !important; pointer-events: none !important; } #icecream-tab { display: block !important; visibility: visible !important; opacity: 1 !important; }';
+    }
+    document.head.appendChild(st);
+  }
+})();
+</script>
+
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>বেকিং কর্ণার POS (58mm ফিক্সড প্রিন্ট)</title>
@@ -29356,6 +29375,809 @@ setTimeout(function initIceCreamModuleFinal() {
       };
     }
   }, 2600);
+})();
+</script>
+<!-- ==================== ০-সেকেন্ড ফাস্ট ডেলিভারিম্যান মোড ও পূর্ণাঙ্গ দোকানদার পোর্টাল (?shop) ==================== -->
+<style>
+  #ice-shopkeeper-portal-app {
+    display: none;
+    max-width: 650px;
+    margin: 0 auto;
+    padding: 12px 10px 45px 10px;
+    font-family: 'Segoe UI', Tahoma, sans-serif;
+  }
+  #ice-shopkeeper-portal-app .sp-card {
+    background: #ffffff;
+    border-radius: 12px;
+    padding: 15px;
+    margin-bottom: 14px;
+    box-shadow: 0 2px 8px rgba(0,0,0,0.08);
+    border: 1px solid #e2e8f0;
+  }
+  #ice-shopkeeper-portal-app input,
+  #ice-shopkeeper-portal-app select {
+    padding: 11px 12px;
+    font-size: 16px;
+    border-radius: 8px;
+    border: 1.5px solid #94a3b8;
+    width: 100%;
+    box-sizing: border-box;
+  }
+</style>
+
+<script>
+(function initUltraFastModesAndShopPortal() {
+  const qStr = window.location.search.toLowerCase();
+  const isShopMode = qStr.indexOf('shop') !== -1 || Boolean(sessionStorage.getItem('ice_shop_portal_cust_id'));
+  const isIceMode = !isShopMode && (qStr.indexOf('ice') !== -1 || sessionStorage.getItem('ice_session_role') === 'staff');
+
+  // ১. অপ্রয়োজনীয় DOM এলিমেন্ট তাৎক্ষণিক মুছে ফেলা যাতে কোনো ফ্ল্যাশ না হয়
+  function purgeUnwantedElements() {
+    if (isShopMode) {
+      ['pos-login-gate', 'icecream-tab', 'ice-mobile-bottom-nav', 'ice-staff-login-modal', 'ice-mobile-more-drawer'].forEach(id => {
+        const el = document.getElementById(id);
+        if (el) el.remove();
+      });
+      document.querySelectorAll('.navbar, .container').forEach(el => el.remove());
+    } else if (isIceMode) {
+      const gate = document.getElementById('pos-login-gate');
+      if (gate) gate.remove();
+      const nav = document.querySelector('.navbar');
+      if (nav) nav.remove();
+      document.body.classList.add('ice-staff-only-mode');
+    }
+  }
+  purgeUnwantedElements();
+
+  // ২. ?ice মোডে থাকলে কোনো বিলম্ব ছাড়াই সাথে সাথে পিন লগইন স্ক্রিন দেখানো
+  if (isIceMode) {
+    const fastIceBoot = setInterval(() => {
+      purgeUnwantedElements();
+      const modal = document.getElementById('ice-staff-login-modal');
+      if (modal && typeof iceOpenStaffLoginModal === 'function') {
+        clearInterval(fastIceBoot);
+        if (sessionStorage.getItem('ice_session_role') === 'staff') {
+          const savedStaff = sessionStorage.getItem('ice_session_staff');
+          if (savedStaff) window.iceActiveStaff = JSON.parse(savedStaff);
+          if (typeof iceApplyRolePermissions === 'function') iceApplyRolePermissions('staff');
+        } else {
+          iceOpenStaffLoginModal();
+        }
+      }
+    }, 20);
+  }
+
+  const bnToEnDigits = { '০':'0','১':'1','২':'2','৩':'3','৪':'4','৫':'5','৬':'6','৭':'7','৮':'8','৯':'9' };
+  function normPhone(ph) {
+    return String(ph || '').replace(/[০-৯]/g, d => bnToEnDigits[d]).replace(/[^0-9]/g, '').trim();
+  }
+
+  let activeShopCustomer = null;
+  let shopOrderCart = [];
+
+  // ৩. দোকানদার পোর্টাল তৈরি (?shop)
+  function buildShopkeeperPortalDOM() {
+    if (document.getElementById('ice-shopkeeper-portal-app')) return;
+
+    const app = document.createElement('div');
+    app.id = 'ice-shopkeeper-portal-app';
+    app.innerHTML = `
+      <!-- দোকানদার মোবাইল নম্বর লগইন স্ক্রিন -->
+      <div id="sp-login-screen" class="sp-card" style="margin-top:35px; text-align:center; border-top:5px solid #0284c7;">
+        <div style="font-size:42px; margin-bottom:6px;">🏪🍦</div>
+        <h2 style="margin:0 0 6px 0; color:#0f172a; font-size:20px;" id="sp-login-company-title">আইসক্রিম ডিস্ট্রিবিউশন — দোকানদার পোর্টাল</h2>
+        <p style="margin:0 0 16px 0; color:#64748b; font-size:13.5px;">অর্ডার করতে ও আপনার হিসাব দেখতে নিবন্ধিত মোবাইল নম্বর দিন</p>
+        <input type="tel" id="sp-login-phone-inp" placeholder="যেমন: 01711000001" style="text-align:center; font-size:18px; font-weight:bold; letter-spacing:1px; margin-bottom:12px;" onkeydown="if(event.key==='Enter') iceShopkeeperLogin()">
+        <button type="button" class="btn btn-primary" style="width:100%; justify-content:center; padding:12px; font-size:16px;" onclick="iceShopkeeperLogin()">🔓 প্রবেশ করুন</button>
+        <div id="sp-login-err" style="color:#dc2626; font-size:13px; font-weight:bold; margin-top:10px;"></div>
+      </div>
+
+      <!-- লগইন পরবর্তী দোকানদারের ড্যাশবোর্ড -->
+      <div id="sp-dashboard-screen" style="display:none;">
+        <div style="background:#0f172a; color:#fff; padding:14px; border-radius:12px; margin-bottom:12px; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
+          <div>
+            <div style="font-size:11px; color:#38bdf8; font-weight:bold;" id="sp-dash-company">আইসক্রিম ডিস্ট্রিবিউশন</div>
+            <h3 style="margin:2px 0; font-size:17px;" id="sp-dash-shop-name">দোকানের নাম</h3>
+            <div style="font-size:12px; color:#cbd5e1;" id="sp-dash-shop-meta">রুট ও মোবাইল</div>
+          </div>
+          <button type="button" class="btn btn-danger btn-sm" onclick="iceShopkeeperLogout()">🚪 লগআউট</button>
+        </div>
+
+        <!-- নিজস্ব বকেয়া ও ক্যাম্পেইন ক্রয় -->
+        <div style="display:grid; grid-template-columns: 1fr 1fr; gap:10px; margin-bottom:12px;">
+          <div class="sp-card" style="margin:0; border-left:5px solid #dc2626; padding:12px;">
+            <div style="font-size:12px; color:#64748b; font-weight:bold;">বর্তমান বকেয়া (Due)</div>
+            <div style="font-size:20px; font-weight:800; color:#dc2626; margin-top:3px;" id="sp-dash-due">৳ 0</div>
+          </div>
+          <div class="sp-card" style="margin:0; border-left:5px solid #16a34a; padding:12px;">
+            <div style="font-size:12px; color:#64748b; font-weight:bold;">ক্যাম্পেইন ক্রয়</div>
+            <div style="font-size:20px; font-weight:800; color:#15803d; margin-top:3px;" id="sp-dash-camp-spend">৳ 0</div>
+          </div>
+        </div>
+
+        <div id="sp-dash-camp-banner" class="sp-card" style="background:#f0fdf4; border:1px solid #86efac; padding:10px 12px; font-size:13px; color:#166534;"></div>
+
+        <!-- নেভিগেশন বাটন (নতুন অর্ডার / অর্ডার স্ট্যাটাস / আমার খাতা) -->
+        <div style="display:grid; grid-template-columns: repeat(3, 1fr); gap:6px; margin-bottom:12px;">
+          <button type="button" class="btn btn-primary" id="sp-nav-order" style="justify-content:center; font-size:13px;" onclick="iceShopSwitchSection('order')">🛒 নতুন অর্ডার</button>
+          <button type="button" class="btn" id="sp-nav-history" style="justify-content:center; font-size:13px; background:#e2e8f0; color:#0f172a;" onclick="iceShopSwitchSection('history')">📦 অর্ডার স্ট্যাটাস</button>
+          <button type="button" class="btn" id="sp-nav-ledger" style="justify-content:center; font-size:13px; background:#e2e8f0; color:#0f172a;" onclick="iceShopSwitchSection('ledger')">📒 আমার খাতা</button>
+        </div>
+
+        <!-- সেকশন ১: নতুন অর্ডার ফর্ম -->
+        <div id="sp-sec-order" class="sp-card" style="border-top:4px solid #0284c7;">
+          <h3 style="margin:0 0 10px 0; color:#0369a1; font-size:16px;">🛒 নতুন আইসক্রিম অর্ডার করুন</h3>
+          <div style="margin-bottom:10px;">
+            <label style="font-size:12px; font-weight:bold; display:block; margin-bottom:4px;">আইসক্রিম নির্বাচন করুন *</label>
+            <select id="sp-order-prod" onchange="iceShopUpdatePreview()"></select>
+          </div>
+          <div style="display:grid; grid-template-columns: 1fr 1fr; gap:10px; margin-bottom:10px;">
+            <div>
+              <label style="font-size:12px; font-weight:bold; display:block; margin-bottom:4px;">কার্টন সংখ্যা</label>
+              <input type="number" id="sp-order-carton" value="1" min="0" oninput="iceShopUpdatePreview()">
+            </div>
+            <div>
+              <label style="font-size:12px; font-weight:bold; display:block; margin-bottom:4px;">খুচরা পিস সংখ্যা</label>
+              <input type="number" id="sp-order-piece" value="0" min="0" oninput="iceShopUpdatePreview()">
+            </div>
+          </div>
+          <div id="sp-order-preview" style="background:#f0f9ff; border:1px solid #bae6fd; padding:9px 12px; border-radius:8px; font-size:13px; margin-bottom:10px;"></div>
+          <button type="button" class="btn btn-primary" style="width:100%; justify-content:center; padding:11px; font-size:15px;" onclick="iceShopAddToCart()">➕ অর্ডার তালিকায় যুক্ত করুন</button>
+
+          <div id="sp-cart-section" style="display:none; margin-top:14px; border-top:2px dashed #cbd5e1; padding-top:12px;">
+            <h4 style="margin:0 0 8px 0; color:#0f172a;">📋 আপনার নির্বাচিত আইটেমসমূহ:</h4>
+            <div style="overflow-x:auto;">
+              <table style="width:100%; border-collapse:collapse; font-size:13px;">
+                <thead>
+                  <tr style="background:#f8fafc;">
+                    <th style="padding:7px; text-align:left;">প্রোডাক্ট</th>
+                    <th style="padding:7px; text-align:center;">পরিমাণ</th>
+                    <th style="padding:7px; text-align:center;">বোনাস</th>
+                    <th style="padding:7px; text-align:right;">টাকা</th>
+                    <th style="padding:7px;"></th>
+                  </tr>
+                </thead>
+                <tbody id="sp-cart-tbody"></tbody>
+              </table>
+            </div>
+            <div style="background:#eff6ff; padding:10px 12px; border-radius:8px; margin-top:10px; display:flex; justify-content:space-between; align-items:center; font-weight:800; font-size:16px; color:#1e3a8a;">
+              <span>সর্বমোট অর্ডার মূল্য:</span>
+              <span id="sp-cart-grand-total">৳ 0</span>
+            </div>
+            <div style="margin-top:8px;">
+              <input type="text" id="sp-order-note" placeholder="বিশেষ কোনো নোট থাকলে লিখুন (ঐচ্ছিক)">
+            </div>
+            <button type="button" class="btn btn-success" style="width:100%; justify-content:center; padding:13px; font-size:16px; margin-top:10px; font-weight:800;" onclick="iceShopSubmitOrder()">🚀 অর্ডার পাঠান (Send Order)</button>
+          </div>
+        </div>
+
+        <!-- সেকশন ২: অর্ডার স্ট্যাটাস ও বাতিল সুবিধা -->
+        <div id="sp-sec-history" class="sp-card" style="display:none; border-top:4px solid #7c3aed;">
+          <h3 style="margin:0 0 10px 0; color:#5b21b6; font-size:16px;">📦 আমার অর্ডারের ইতিহাস ও স্ট্যাটাস</h3>
+          <div id="sp-my-orders-list"></div>
+        </div>
+
+        <!-- সেকশন ৩: দোকানদারের নিজস্ব ক্রয় ও বাকি আদায়ের খাতা -->
+        <div id="sp-sec-ledger" class="sp-card" style="display:none; border-top:4px solid #16a34a;">
+          <h3 style="margin:0 0 10px 0; color:#15803d; font-size:16px;">📒 আমার ক্রয় ও বকেয়া পরিশোধের খাতা</h3>
+          <div style="overflow-x:auto;">
+            <table style="width:100%; border-collapse:collapse; font-size:12.5px;">
+              <thead>
+                <tr style="background:#f8fafc;">
+                  <th style="padding:6px; text-align:left;">তারিখ</th>
+                  <th style="padding:6px; text-align:left;">বিবরণ</th>
+                  <th style="padding:6px; text-align:right;">মোট বিল</th>
+                  <th style="padding:6px; text-align:right;">জমা</th>
+                </tr>
+              </thead>
+              <tbody id="sp-my-ledger-tbody"></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    `;
+    document.body.appendChild(app);
+  }
+
+  window.iceShopSwitchSection = function(sec) {
+    ['order', 'history', 'ledger'].forEach(k => {
+      const box = document.getElementById('sp-sec-' + k);
+      const btn = document.getElementById('sp-nav-' + k);
+      if (box) box.style.display = (k === sec) ? 'block' : 'none';
+      if (btn) {
+        btn.style.background = (k === sec) ? '#0284c7' : '#e2e8f0';
+        btn.style.color = (k === sec) ? '#ffffff' : '#0f172a';
+      }
+    });
+    if (sec === 'history') renderShopkeeperOrderHistory();
+    if (sec === 'ledger') renderShopkeeperOwnLedger();
+  };
+
+  window.iceShopkeeperLogin = function() {
+    if (typeof window.iceDB === 'undefined') return;
+    const rawInp = document.getElementById('sp-login-phone-inp')?.value || '';
+    const phone = normPhone(rawInp);
+    const errEl = document.getElementById('sp-login-err');
+
+    if (phone.length < 6) {
+      if (errEl) errEl.innerText = '⚠️ অনুগ্রহ করে সঠিক মোবাইল নম্বর লিখুন!';
+      return;
+    }
+
+    const foundCust = (iceDB.customers || []).find(c => c.id != 1 && normPhone(c.phone) === phone);
+    if (!foundCust) {
+      if (errEl) errEl.innerText = '❌ এই মোবাইল নম্বরটি নিবন্ধিত নয়! অনুগ্রহ করে ডিস্ট্রিবিউটর অফিসে যোগাযোগ করুন।';
+      return;
+    }
+
+    activeShopCustomer = foundCust;
+    sessionStorage.setItem('ice_shop_portal_cust_id', String(foundCust.id));
+    if (errEl) errEl.innerText = '';
+    renderShopkeeperDashboard();
+  };
+
+  window.iceShopkeeperLogout = function() {
+    activeShopCustomer = null;
+    shopOrderCart = [];
+    sessionStorage.removeItem('ice_shop_portal_cust_id');
+    document.getElementById('sp-dashboard-screen').style.display = 'none';
+    document.getElementById('sp-login-screen').style.display = 'block';
+  };
+
+  function renderShopkeeperDashboard() {
+    if (!activeShopCustomer || typeof window.iceDB === 'undefined') return;
+    const freshCust = (iceDB.customers || []).find(c => Number(c.id) === Number(activeShopCustomer.id));
+    if (freshCust) activeShopCustomer = freshCust;
+
+    document.getElementById('sp-login-screen').style.display = 'none';
+    document.getElementById('sp-dashboard-screen').style.display = 'block';
+
+    document.getElementById('sp-dash-company').innerText = iceDB.settings?.companyName || 'আইসক্রিম ডিস্ট্রিবিউশন';
+    document.getElementById('sp-dash-shop-name').innerText = '🏪 ' + activeShopCustomer.name;
+    document.getElementById('sp-dash-shop-meta').innerText = `রুট: ${activeShopCustomer.route || 'সাধারণ'} | মোবাইল: ${activeShopCustomer.phone}`;
+    document.getElementById('sp-dash-due').innerText = '৳ ' + (Number(activeShopCustomer.due) || 0);
+    document.getElementById('sp-dash-camp-spend').innerText = '৳ ' + (Number(activeShopCustomer.campaignSpend) || 0);
+
+    const campBanner = document.getElementById('sp-dash-camp-banner');
+    if (campBanner && typeof iceGetCustomerCampaignInfo === 'function') {
+      const cInfo = iceGetCustomerCampaignInfo(Number(activeShopCustomer.campaignSpend) || 0);
+      campBanner.innerHTML = `
+        <div>🏆 <strong>বর্তমান ক্যাম্পেইন:</strong> ${cInfo.current ? `${cInfo.current.name} (🎁 ${cInfo.current.reward})` : 'এখনো টার্গেট পূর্ণ হয়নি'}</div>
+        <div style="margin-top:4px;">🎯 <strong>পরবর্তী টার্গেট:</strong> ${cInfo.next ? `${cInfo.next.name} (${cInfo.next.reward}) পেতে আর <b>৳${cInfo.needed}</b> অর্ডার করুন!` : '🎉 সর্বোচ্চ টার্গেট অর্জিত!'}</div>
+      `;
+    }
+
+    const prodSel = document.getElementById('sp-order-prod');
+    if (prodSel) {
+      const prev = prodSel.value;
+      prodSel.innerHTML = (iceDB.products || []).map(p =>
+        `<option value="${p.id}">${p.name} — ৳${p.sellCarton}/কার্টন (${p.ppc} পিস) | ৳${p.sellPiece}/পিস</option>`
+      ).join('');
+      if (prev) prodSel.value = prev;
+    }
+
+    iceShopUpdatePreview();
+    renderShopkeeperOrderHistory();
+    renderShopkeeperOwnLedger();
+  }
+
+  window.iceShopUpdatePreview = function() {
+    const prodId = parseInt(document.getElementById('sp-order-prod')?.value, 10);
+    const cartons = parseInt(document.getElementById('sp-order-carton')?.value, 10) || 0;
+    const pieces = parseInt(document.getElementById('sp-order-piece')?.value, 10) || 0;
+    const prod = (iceDB.products || []).find(p => Number(p.id) === prodId);
+    const box = document.getElementById('sp-order-preview');
+    if (!prod || !box) return;
+
+    const bonus = (typeof iceCalculateBonus === 'function') ? iceCalculateBonus(prod.id, cartons) : 0;
+    const totalPcs = (cartons * prod.ppc) + pieces + bonus;
+    const totalTk = (cartons * prod.sellCarton) + (pieces * prod.sellPiece);
+    const offersTxt = (iceDB.offers || []).filter(o => Number(o.productId) === prod.id)
+      .map(o => `${o.minCarton} কার্টনে ${o.freePieces} পিস ফ্রি`).join(' | ') || 'বোনাস নেই';
+
+    box.innerHTML = `
+      <div>🎁 <strong>অফার:</strong> <span style="color:#b45309; font-weight:bold;">${offersTxt}</span></div>
+      <div style="margin-top:4px; color:#0369a1;">হিসাব: <b>${bonus} পিস ফ্রি</b> | মোট পাবেন: <b>${totalPcs} পিস</b> | দাম: <b>৳${totalTk}</b></div>
+    `;
+  };
+
+  window.iceShopAddToCart = function() {
+    const prodId = parseInt(document.getElementById('sp-order-prod')?.value, 10);
+    const cartons = parseInt(document.getElementById('sp-order-carton')?.value, 10) || 0;
+    const pieces = parseInt(document.getElementById('sp-order-piece')?.value, 10) || 0;
+    const prod = (iceDB.products || []).find(p => Number(p.id) === prodId);
+
+    if (!prod || (cartons <= 0 && pieces <= 0)) {
+      alert('⚠️ কার্টন বা পিসের সংখ্যা দিন!');
+      return;
+    }
+
+    const bonus = (typeof iceCalculateBonus === 'function') ? iceCalculateBonus(prod.id, cartons) : 0;
+    const totalPieces = (cartons * prod.ppc) + pieces + bonus;
+    const lineTotal = (cartons * prod.sellCarton) + (pieces * prod.sellPiece);
+    const effectiveRate = totalPieces > 0 ? (lineTotal / totalPieces) : 0;
+
+    shopOrderCart.push({
+      productId: prod.id,
+      productName: prod.name,
+      ppc: prod.ppc,
+      cartons,
+      pieces,
+      bonus,
+      totalPieces,
+      lineTotal,
+      effectiveRate
+    });
+
+    document.getElementById('sp-order-carton').value = 1;
+    document.getElementById('sp-order-piece').value = 0;
+    iceShopUpdatePreview();
+    renderShopOrderCart();
+  };
+
+  window.iceShopRemoveCartItem = function(idx) {
+    shopOrderCart.splice(idx, 1);
+    renderShopOrderCart();
+  };
+
+  function renderShopOrderCart() {
+    const sec = document.getElementById('sp-cart-section');
+    const tbody = document.getElementById('sp-cart-tbody');
+    const totEl = document.getElementById('sp-cart-grand-total');
+    if (!sec || !tbody) return;
+
+    if (shopOrderCart.length === 0) {
+      sec.style.display = 'none';
+      return;
+    }
+
+    sec.style.display = 'block';
+    let sum = 0;
+    tbody.innerHTML = shopOrderCart.map((it, idx) => {
+      sum += it.lineTotal;
+      return `
+        <tr style="border-bottom:1px solid #e2e8f0;">
+          <td style="padding:7px;"><b>${it.productName}</b></td>
+          <td style="padding:7px; text-align:center;">${it.cartons}কা ${it.pieces}পি</td>
+          <td style="padding:7px; text-align:center; color:#15803d; font-weight:bold;">+${it.bonus} ফ্রি</td>
+          <td style="padding:7px; text-align:right; font-weight:bold;">৳${it.lineTotal}</td>
+          <td style="padding:7px; text-align:center;"><button type="button" class="btn btn-danger btn-sm" onclick="iceShopRemoveCartItem(${idx})">✕</button></td>
+        </tr>
+      `;
+    }).join('');
+
+    if (totEl) totEl.innerText = '৳ ' + sum;
+  }
+
+  window.iceShopSubmitOrder = function() {
+    if (!activeShopCustomer || shopOrderCart.length === 0) return;
+    if (!Array.isArray(iceDB.shopOrders)) iceDB.shopOrders = [];
+
+    const totalAmount = shopOrderCart.reduce((s, i) => s + (Number(i.lineTotal) || 0), 0);
+    const note = (document.getElementById('sp-order-note')?.value || '').trim();
+    const todayStr = (typeof iceTodayStr === 'function') ? iceTodayStr() : new Date().toISOString().split('T')[0];
+    const timeStr = new Date().toLocaleTimeString('bn-BD', { hour: '2-digit', minute: '2-digit' });
+
+    const newOrder = {
+      orderId: 'ORD-' + Date.now().toString().slice(-6),
+      date: todayStr,
+      time: timeStr,
+      customerId: activeShopCustomer.id,
+      customerName: activeShopCustomer.name,
+      customerPhone: activeShopCustomer.phone || '',
+      customerRoute: activeShopCustomer.route || '',
+      items: JSON.parse(JSON.stringify(shopOrderCart)),
+      totalAmount: totalAmount,
+      note: note,
+      status: 'pending_owner',
+      assignedVanMan: ''
+    };
+
+    iceDB.shopOrders.unshift(newOrder);
+    shopOrderCart = [];
+    document.getElementById('sp-order-note').value = '';
+    renderShopOrderCart();
+
+    if (typeof window.iceSaveDB === 'function') window.iceSaveDB();
+    iceShopSwitchSection('history');
+    alert(`✅ আপনার অর্ডার (#${newOrder.orderId}) সফলভাবে পাঠানো হয়েছে!\nমালিক অনুমোদন দিলেই ডেলিভারিম্যান আপনার দোকানে মাল পৌঁছে দেবে।`);
+  };
+
+  // দোকানদার তার পেন্ডিং অর্ডার ক্যানসেল করতে পারবে
+  window.iceShopCancelPendingOrder = function(orderId) {
+    const ord = (iceDB.shopOrders || []).find(o => o.orderId === orderId);
+    if (!ord || ord.status !== 'pending_owner') {
+      alert('⚠️ এই অর্ডারটি ইতিমধ্যে অনুমোদিত হয়ে গেছে, তাই এখন আর বাতিল করা যাবে না।');
+      return;
+    }
+    if (!confirm(`আপনি কি নিশ্চিত অর্ডার #${orderId} বাতিল (Cancel) করতে চান?`)) return;
+    ord.status = 'cancelled_by_shop';
+    if (typeof window.iceSaveDB === 'function') window.iceSaveDB();
+    renderShopkeeperOrderHistory();
+  };
+
+  function renderShopkeeperOrderHistory() {
+    const container = document.getElementById('sp-my-orders-list');
+    if (!container || !activeShopCustomer || typeof window.iceDB === 'undefined') return;
+
+    const myOrders = (iceDB.shopOrders || []).filter(o => Number(o.customerId) === Number(activeShopCustomer.id));
+    if (myOrders.length === 0) {
+      container.innerHTML = '<div style="color:#64748b; font-size:13px; text-align:center; padding:10px;">এখনো কোনো অর্ডার পাঠানো হয়নি।</div>';
+      return;
+    }
+
+    container.innerHTML = myOrders.map(o => {
+      let badge = '<span style="background:#fef3c7; color:#b45309; padding:3px 8px; border-radius:6px; font-size:11.5px; font-weight:bold;">⏳ মালিকের অনুমোদনের অপেক্ষায়</span>';
+      let cancelBtn = `<button type="button" class="btn btn-danger btn-sm" style="margin-top:6px;" onclick="iceShopCancelPendingOrder('${o.orderId}')">❌ অর্ডার বাতিল করুন</button>`;
+
+      if (o.status === 'approved_for_van') {
+        badge = `<span style="background:#e0f2fe; color:#0369a1; padding:3px 8px; border-radius:6px; font-size:11.5px; font-weight:bold;">🚐 অনুমোদিত (ভ্যান: ${o.assignedVanMan})</span>`;
+        cancelBtn = '';
+      } else if (o.status === 'completed') {
+        badge = '<span style="background:#dcfce7; color:#15803d; padding:3px 8px; border-radius:6px; font-size:11.5px; font-weight:bold;">✅ ডেলিভারি সম্পন্ন</span>';
+        cancelBtn = '';
+      } else if (o.status === 'rejected' || o.status === 'cancelled_by_shop') {
+        badge = '<span style="background:#fee2e2; color:#b91c1c; padding:3px 8px; border-radius:6px; font-size:11.5px; font-weight:bold;">❌ বাতিল হয়েছে</span>';
+        cancelBtn = '';
+      }
+
+      const itemsList = (o.items || []).map(i => `${i.productName} (${i.cartons}কা ${i.pieces}পি +${i.bonus}ফ্রি)`).join(', ');
+      return `
+        <div style="border:1px solid #e2e8f0; border-radius:8px; padding:10px; margin-bottom:8px; background:#f8fafc;">
+          <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:6px; margin-bottom:5px;">
+            <strong>#${o.orderId} <small style="color:#64748b;">(${o.date} ${o.time || ''})</small></strong>
+            ${badge}
+          </div>
+          <div style="font-size:13px; color:#334155; margin-bottom:4px;">${itemsList}</div>
+          <div style="font-size:13.5px; font-weight:bold; color:#0f172a;">মোট মূল্য: ৳${o.totalAmount}</div>
+          ${cancelBtn}
+        </div>
+      `;
+    }).join('');
+  }
+
+  // দোকানদারের নিজস্ব ক্রয় ও বকেয়া জমার খাতা রেন্ডার
+  function renderShopkeeperOwnLedger() {
+    const tbody = document.getElementById('sp-my-ledger-tbody');
+    if (!tbody || !activeShopCustomer || typeof window.iceDB === 'undefined') return;
+
+    const cid = Number(activeShopCustomer.id);
+    const tx = [];
+
+    (iceDB.sales || []).filter(s => Number(s.customerId) === cid).forEach(s => {
+      const itemsStr = (s.items || []).map(i => `${i.productName} (${i.cartons}কা ${i.pieces}পি)`).join(', ');
+      tx.push({ date: s.date, desc: `মাল ক্রয় (#${s.id}): ${itemsStr}`, bill: s.netTotal, paid: s.paid });
+    });
+
+    (iceDB.dueCollections || []).filter(d => Number(d.customerId) === cid).forEach(d => {
+      tx.push({ date: d.date, desc: `বকেয়া জমা (${d.method || 'Cash'})`, bill: 0, paid: d.paid });
+    });
+
+    tx.sort((a, b) => b.date.localeCompare(a.date));
+
+    if (tx.length === 0) {
+      tbody.innerHTML = '<tr><td colspan="4" style="text-align:center; color:#64748b; padding:12px;">কোনো লেনদেন পাওয়া যায়নি।</td></tr>';
+      return;
+    }
+
+    tbody.innerHTML = tx.map(r => `
+      <tr style="border-bottom:1px solid #e2e8f0;">
+        <td style="padding:7px;">${r.date}</td>
+        <td style="padding:7px;">${r.desc}</td>
+        <td style="padding:7px; text-align:right; font-weight:bold; color:#0369a1;">${r.bill > 0 ? '৳' + r.bill : '-'}</td>
+        <td style="padding:7px; text-align:right; font-weight:bold; color:#15803d;">${r.paid > 0 ? '৳' + r.paid : '-'}</td>
+      </tr>
+    `).join('');
+  }
+
+  // ৪. মালিক (Owner) স্ক্রিনে অর্ডার অনুমোদন প্যানেল
+  window.iceRenderOwnerShopOrdersPanel = function() {
+    const iceTab = document.getElementById('icecream-tab');
+    if (!iceTab || typeof window.iceDB === 'undefined') return;
+
+    let panel = document.getElementById('ice-owner-shop-orders-panel');
+    if (!panel) {
+      panel = document.createElement('div');
+      panel.id = 'ice-owner-shop-orders-panel';
+      panel.style.cssText = 'display:none; background:#f0f9ff; border:2px solid #0284c7; border-radius:10px; padding:12px 15px; margin-bottom:14px;';
+      const mount = document.getElementById('ice-subtabs-mount');
+      if (mount) iceTab.insertBefore(panel, mount);
+    }
+
+    if (typeof iceUserRole === 'undefined' || iceUserRole !== 'owner') {
+      panel.style.display = 'none';
+      return;
+    }
+
+    const pendingOrders = (iceDB.shopOrders || []).filter(o => o.status === 'pending_owner');
+    if (pendingOrders.length === 0) {
+      panel.style.display = 'none';
+      return;
+    }
+
+    panel.style.display = 'block';
+    const staffList = iceDB.staffUsers || [];
+
+    const ordersHtml = pendingOrders.map(o => {
+      const defaultMan = staffList.find(s => (s.route || '').trim() === (o.customerRoute || '').trim())?.name || (staffList[0]?.name || '');
+      const staffOptions = staffList.length > 0
+        ? staffList.map(s => `<option value="${s.name}" ${s.name === defaultMan ? 'selected' : ''}>🚐 ${s.name} (${s.route || 'সব রুট'})</option>`).join('')
+        : '<option value="সরাসরি কাউন্টার">সরাসরি কাউন্টার</option>';
+
+      const itemsSummary = (o.items || []).map(i =>
+        `<b>${i.productName}</b> (${i.cartons}কা ${i.pieces}পি +${i.bonus}ফ্রি = ${i.totalPieces}পি)`
+      ).join(', ');
+
+      return `
+        <div style="background:#fff; border:1px solid #bae6fd; border-left:5px solid #0284c7; padding:10px 12px; border-radius:8px; margin-top:8px;">
+          <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:6px; margin-bottom:5px;">
+            <div>
+              <span class="ice-badge ib-blue">#${o.orderId}</span>
+              <strong style="font-size:14.5px; margin-left:4px;">🏪 ${o.customerName}</strong>
+              <span class="ice-badge ib-purple">${o.customerRoute || 'সাধারণ রুট'}</span>
+              <small style="color:#64748b;">(${o.customerPhone} | ${o.date} ${o.time || ''})</small>
+            </div>
+            <strong style="color:#15803d; font-size:15px;">মোট অর্ডার: ৳${o.totalAmount}</strong>
+          </div>
+          <div style="font-size:13px; color:#334155; margin-bottom:8px;">
+            📦 আইটেম: ${itemsSummary} ${o.note ? `<br><span style="color:#b45309;">📝 নোট: ${o.note}</span>` : ''}
+          </div>
+          <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+            <select id="assign-van-${o.orderId}" style="max-width:230px; padding:6px 10px; font-size:13px; font-weight:bold;">
+              ${staffOptions}
+            </select>
+            <button type="button" class="btn btn-success btn-sm" onclick="iceApproveShopOrderForVan('${o.orderId}')">✅ অনুমোদন দিন (ডেলিভারিম্যানকে পাঠান)</button>
+            <button type="button" class="btn btn-primary btn-sm" onclick="iceLoadOrderIntoBillingCart('${o.orderId}')">🧾 সরাসরি নিজে বিল করুন</button>
+            <button type="button" class="btn btn-danger btn-sm" onclick="iceRejectShopOrder('${o.orderId}')">❌ বাতিল</button>
+          </div>
+        </div>
+      `;
+    }).join('');
+
+    panel.innerHTML = `
+      <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
+        <strong style="color:#0369a1; font-size:15.5px;">🔔 দোকানদারের নতুন অনলাইন অর্ডার অনুমোদনের অপেক্ষায় (${pendingOrders.length} টি)</strong>
+        <span style="font-size:12px; color:#475569;">অনুমোদন দিলেই নির্বাচিত ডেলিভারিম্যানের মোবাইলে অর্ডারটি চলে যাবে</span>
+      </div>
+      ${ordersHtml}
+    `;
+  };
+
+  window.iceApproveShopOrderForVan = function(orderId) {
+    const ord = (iceDB.shopOrders || []).find(o => o.orderId === orderId);
+    if (!ord) return;
+    const selMan = document.getElementById('assign-van-' + orderId)?.value || '';
+    if (!selMan) return alert('⚠️ অনুগ্রহ করে একজন ডেলিভারিম্যান সিলেক্ট করুন!');
+
+    ord.status = 'approved_for_van';
+    ord.assignedVanMan = selMan;
+    if (typeof window.iceSaveDB === 'function') window.iceSaveDB();
+    alert(`✅ অর্ডার #${ord.orderId} অনুমোদিত হয়েছে এবং "${selMan}"-এর মোবাইল স্ক্রিনে পাঠানো হয়েছে!`);
+  };
+
+  window.iceRejectShopOrder = function(orderId) {
+    if (!confirm('আপনি কি নিশ্চিত এই দোকানদার অর্ডারটি বাতিল করতে চান?')) return;
+    const ord = (iceDB.shopOrders || []).find(o => o.orderId === orderId);
+    if (ord) {
+      ord.status = 'rejected';
+      if (typeof window.iceSaveDB === 'function') window.iceSaveDB();
+    }
+  };
+
+  // ৫. ডেলিভারিম্যান (Staff) স্ক্রিনে অনুমোদিত দোকান অর্ডার ও ১-ক্লিক বিলিং
+  window.iceRenderStaffApprovedShopOrders = function() {
+    const posTab = document.getElementById('ice-pos');
+    if (!posTab || typeof window.iceDB === 'undefined') return;
+
+    let box = document.getElementById('ice-staff-approved-orders-box');
+    if (!box) {
+      box = document.createElement('div');
+      box.id = 'ice-staff-approved-orders-box';
+      box.className = 'card';
+      box.style.cssText = 'display:none; border:2px solid #0284c7; background:#f0f9ff; margin-bottom:12px;';
+      const challanCard = document.getElementById('ice-staff-own-challan-card');
+      if (challanCard && challanCard.nextSibling) {
+        posTab.insertBefore(box, challanCard.nextSibling);
+      } else {
+        posTab.insertBefore(box, posTab.firstChild);
+      }
+    }
+
+    if (typeof iceUserRole === 'undefined' || iceUserRole !== 'staff') {
+      box.style.display = 'none';
+      return;
+    }
+
+    const myName = (typeof iceActiveStaff !== 'undefined' && iceActiveStaff) ? iceActiveStaff.name : '';
+    const myApprovedOrders = (iceDB.shopOrders || []).filter(o => o.status === 'approved_for_van' && o.assignedVanMan === myName);
+
+    if (myApprovedOrders.length === 0) {
+      box.style.display = 'none';
+      return;
+    }
+
+    box.style.display = 'block';
+    const cardsHtml = myApprovedOrders.map(o => {
+      const itemsStr = (o.items || []).map(i =>
+        `<b>${i.productName}</b> (${i.cartons}কা ${i.pieces}পি +${i.bonus}ফ্রি)`
+      ).join(', ');
+      return `
+        <div style="background:#fff; border:1px solid #bae6fd; border-left:5px solid #16a34a; padding:10px; border-radius:8px; margin-top:8px;">
+          <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:6px; margin-bottom:4px;">
+            <strong>🏪 ${o.customerName} <small style="color:#0284c7;">(${o.customerRoute || ''})</small></strong>
+            <span class="ice-badge ib-green">মোট: ৳${o.totalAmount}</span>
+          </div>
+          <div style="font-size:13px; color:#334155; margin-bottom:8px;">
+            📦 ${itemsStr} ${o.note ? `<br><small style="color:#b45309;">📝 নোট: ${o.note}</small>` : ''}
+          </div>
+          <button type="button" class="btn btn-success" style="width:100%; justify-content:center; font-weight:bold;" onclick="iceLoadOrderIntoBillingCart('${o.orderId}')">
+            📦 অর্ডারটি বিলে লোড করুন ও ডেলিভারি দিন
+          </button>
+        </div>
+      `;
+    }).join('');
+
+    box.innerHTML = `
+      <div class="card-header" style="color:#0369a1; margin-bottom:4px;">
+        <h2>📋 মালিক কর্তৃক অনুমোদিত দোকানদার অর্ডার (${myApprovedOrders.length} টি)</h2>
+      </div>
+      ${cardsHtml}
+    `;
+  };
+
+  let activeDeliveringShopOrderId = null;
+
+  window.iceLoadOrderIntoBillingCart = function(orderId) {
+    const ord = (iceDB.shopOrders || []).find(o => o.orderId === orderId);
+    if (!ord) return;
+
+    if (iceUserRole === 'staff') {
+      const date = document.getElementById('ice-pos-date')?.value || iceTodayStr();
+      const myName = iceActiveStaff ? iceActiveStaff.name : '';
+      if (typeof iceIsStaffMorningLoadConfirmed === 'function' && !iceIsStaffMorningLoadConfirmed(date, myName)) {
+        alert('⚠️ আগে উপরের বক্স থেকে আপনার সকালের চালান কনফার্ম করুন!');
+        return;
+      }
+    }
+
+    const routeFilter = document.getElementById('ice-pos-route-filter');
+    if (routeFilter) {
+      routeFilter.value = '';
+      if (typeof iceFilterPosCustomersByRoute === 'function') iceFilterPosCustomersByRoute();
+    }
+    const custSelect = document.getElementById('ice-pos-customer');
+    if (custSelect) {
+      custSelect.value = ord.customerId;
+      if (typeof iceUpdateCustomerCampaignStatus === 'function') iceUpdateCustomerCampaignStatus();
+    }
+
+    iceCart = JSON.parse(JSON.stringify(ord.items || []));
+    activeDeliveringShopOrderId = ord.orderId;
+
+    if (typeof iceRenderCart === 'function') iceRenderCart();
+    if (typeof iceSwitchSubTab === 'function') iceSwitchSubTab('ice-pos', document.getElementById('ice-subnav-pos'));
+
+    alert(`✅ "${ord.customerName}"-এর অর্ডার (#${ord.orderId}) বিলে লোড হয়েছে!\nএখন কাস্টমারের দেওয়া নগদ টাকার পরিমাণ লিখে "✅ বিল সেভ ও প্রিন্ট রসিদ দেখুন" বাটনে চাপ দিন।`);
+  };
+
+  const prevCompleteSaleForOrder = window.iceCompleteSale;
+  window.iceCompleteSale = function() {
+    const beforeSalesLen = (iceDB.sales || []).length;
+    if (typeof prevCompleteSaleForOrder === 'function') prevCompleteSaleForOrder();
+
+    if ((iceDB.sales || []).length > beforeSalesLen && activeDeliveringShopOrderId) {
+      const ord = (iceDB.shopOrders || []).find(o => o.orderId === activeDeliveringShopOrderId);
+      if (ord) {
+        ord.status = 'completed';
+        activeDeliveringShopOrderId = null;
+        if (typeof window.iceSaveDB === 'function') window.iceSaveDB();
+      }
+    }
+  };
+
+  // ৬. Firebase ক্লাউড সিঙ্ক ও মালিকের সেটিংস ট্যাবে লিংক শেয়ার বক্স
+  const prevMergeForShopOrders = window.iceMergeCloudDataSafely;
+  window.iceMergeCloudDataSafely = function(cloudDB) {
+    let changed = (typeof prevMergeForShopOrders === 'function') ? prevMergeForShopOrders(cloudDB) : false;
+    if (!cloudDB || typeof cloudDB !== 'object' || typeof window.iceDB === 'undefined') return changed;
+
+    if (Array.isArray(cloudDB.shopOrders)) {
+      if (!Array.isArray(iceDB.shopOrders)) iceDB.shopOrders = [];
+      const map = new Map();
+      iceDB.shopOrders.forEach(o => map.set(String(o.orderId), o));
+
+      cloudDB.shopOrders.forEach(cOrd => {
+        const k = String(cOrd.orderId);
+        const lOrd = map.get(k);
+        if (!lOrd) {
+          map.set(k, cOrd);
+          changed = true;
+        } else if (JSON.stringify(lOrd) !== JSON.stringify(cOrd)) {
+          const rank = { pending_owner: 1, approved_for_van: 2, rejected: 2, cancelled_by_shop: 2, completed: 3 };
+          if ((rank[cOrd.status] || 0) >= (rank[lOrd.status] || 0)) {
+            map.set(k, Object.assign({}, lOrd, cOrd));
+            changed = true;
+          }
+        }
+      });
+      iceDB.shopOrders = Array.from(map.values());
+    }
+
+    if (isShopMode && activeShopCustomer) {
+      renderShopkeeperDashboard();
+    }
+    return changed;
+  };
+
+  const prevRefreshForShopOrders = window.iceRefreshAllUI;
+  window.iceRefreshAllUI = function() {
+    if (typeof prevRefreshForShopOrders === 'function') prevRefreshForShopOrders();
+    window.iceRenderOwnerShopOrdersPanel();
+    window.iceRenderStaffApprovedShopOrders();
+
+    const badge = document.getElementById('ice-live-alert-badge');
+    if (badge && typeof iceUserRole !== 'undefined' && iceUserRole === 'owner') {
+      const pendingShops = (iceDB.pendingCustomers || []).length;
+      const unreadAudits = (iceDB.staffAuditLogs || []).filter(l => !l.seenByOwner).length;
+      const pendingShopOrders = (iceDB.shopOrders || []).filter(o => o.status === 'pending_owner').length;
+      const total = pendingShops + unreadAudits + pendingShopOrders;
+      if (total > 0) {
+        badge.style.display = 'inline-block';
+        badge.innerText = '🔔 ' + total;
+      }
+    }
+  };
+
+  function injectShopPortalLinkHelper() {
+    const settingsTab = document.getElementById('ice-settings');
+    if (!settingsTab || document.getElementById('ice-shop-link-helper-box')) return;
+
+    const baseUrl = window.location.href.split('?')[0].split('#')[0];
+    const shopUrl = baseUrl + '?shop';
+
+    const helperDiv = document.createElement('div');
+    helperDiv.id = 'ice-shop-link-helper-box';
+    helperDiv.className = 'card';
+    helperDiv.style.cssText = 'margin-bottom:14px; border-top:4px solid #0284c7; background:#f0f9ff;';
+    helperDiv.innerHTML = `
+      <div class="card-header">
+        <h2 style="color:#0369a1;">🏪 দোকানদার সেলফ-অর্ডার পোর্টাল লিংক (Share Link)</h2>
+      </div>
+      <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+        <input type="text" value="${shopUrl}" readonly style="flex:1; min-width:220px; background:#fff; font-weight:bold; color:#0369a1;">
+        <button type="button" class="btn btn-primary btn-sm" onclick="navigator.clipboard.writeText('${shopUrl}'); alert('✅ দোকানদার অর্ডার লিংক কপি হয়েছে! এখন WhatsApp বা SMS-এ দোকানদারদের পাঠিয়ে দিন।');">📋 লিংক কপি করুন</button>
+      </div>
+      <small style="color:#475569; display:block; margin-top:6px;">* দোকানদার এই লিংকে ঢুকে শুধু তার নিবন্ধিত মোবাইল নম্বর দিয়ে অর্ডার করতে পারবে। আপনি অনুমোদন দিলেই ডেলিভারিম্যান অর্ডারটি দেখতে পাবে।</small>
+    `;
+    settingsTab.insertBefore(helperDiv, settingsTab.firstChild);
+  }
+
+  // দ্রুত ইনিশিয়ালাইজেশন (কোনো অপ্রয়োজনীয় ডিলে ছাড়া)
+  function bootShopOrMain() {
+    purgeUnwantedElements();
+    if (isShopMode) {
+      buildShopkeeperPortalDOM();
+      const titleEl = document.getElementById('sp-login-company-title');
+      if (titleEl && typeof window.iceDB !== 'undefined') {
+        titleEl.innerText = (iceDB.settings?.companyName || 'আইসক্রিম ডিস্ট্রিবিউশন') + ' — দোকানদার পোর্টাল';
+      }
+      const savedId = sessionStorage.getItem('ice_shop_portal_cust_id');
+      if (savedId && typeof window.iceDB !== 'undefined') {
+        const found = (iceDB.customers || []).find(c => String(c.id) === String(savedId));
+        if (found) {
+          activeShopCustomer = found;
+          renderShopkeeperDashboard();
+        }
+      }
+    } else {
+      injectShopPortalLinkHelper();
+      window.iceRenderOwnerShopOrdersPanel();
+      window.iceRenderStaffApprovedShopOrders();
+    }
+  }
+
+  setTimeout(bootShopOrMain, 300);
+  setTimeout(bootShopOrMain, 1300);
 })();
 </script>
 
