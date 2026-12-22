@@ -32225,6 +32225,438 @@ setTimeout(function initIceCreamModuleFinal() {
     setTimeout(injectDeleteButtonsInCampaignHistory, 150);
   };
 </script>
+<!-- ==================== দোকানদার পোর্টাল: শেষ ৩টি অর্ডার স্ট্যাটাস ও পূর্ণাঙ্গ 'আমার খাতা' (ফিল্টার, বোনাস ও ক্যাম্পেইন মেমোসহ) ==================== -->
+<script>
+(function initShopkeeperLast3OrdersAndFullLedger() {
+  const bnMonths = ['জানুয়ারি','ফেব্রুয়ারি','মার্চ','এপ্রিল','মে','জুন','জুলাই','আগস্ট','সেপ্টেম্বর','অক্টোবর','নভেম্বর','ডিসেম্বর'];
+  const bnDigits = ['০','১','২','৩','৪','৫','৬','৭','৮','৯'];
+  function toBn(n) { return String(n).replace(/[0-9]/g, d => bnDigits[d]); }
+  function formatYM(ym) {
+    if (!ym || !ym.includes('-')) return ym || '';
+    const [y, m] = ym.split('-');
+    return `${bnMonths[parseInt(m, 10) - 1] || m} ${toBn(y)}`;
+  }
+
+  // =========================================================================
+  // ১. অর্ডার স্ট্যাটাস: কেবলমাত্র শেষ ৩টি অর্ডার দেখানো
+  // =========================================================================
+  function renderLast3ShopkeeperOrders() {
+    const container = document.getElementById('sp-my-orders-list');
+    if (!container || typeof window.iceDB === 'undefined') return;
+
+    const savedId = sessionStorage.getItem('ice_shop_portal_cust_id');
+    if (!savedId) return;
+
+    const allMyOrders = (iceDB.shopOrders || []).filter(o => String(o.customerId) === String(savedId));
+    // শুধুমাত্র সর্বশেষ ৩টি অর্ডার নেওয়া
+    const last3Orders = allMyOrders.slice(0, 3);
+
+    if (last3Orders.length === 0) {
+      container.innerHTML = '<div style="color:#64748b; font-size:13px; text-align:center; padding:12px;">এখনো কোনো অর্ডার পাঠানো হয়নি।</div>';
+      return;
+    }
+
+    const headerNote = `<div style="font-size:12px; color:#5b21b6; font-weight:bold; margin-bottom:8px;">ℹ️ এখানে আপনার সর্বশেষ ${toBn(last3Orders.length)}টি অর্ডারের অবস্থা দেখানো হচ্ছে (পুরোনো সব হিসাব "📒 আমার খাতা" অপশনে পাবেন):</div>`;
+
+    const cardsHtml = last3Orders.map(o => {
+      let badge = '<span style="background:#fef3c7; color:#b45309; padding:3px 8px; border-radius:6px; font-size:11.5px; font-weight:bold;">⏳ মালিকের অনুমোদনের অপেক্ষায়</span>';
+      let cancelBtn = `<button type="button" class="btn btn-danger btn-sm" style="margin-top:6px;" onclick="iceShopCancelPendingOrder('${o.orderId}')">❌ অর্ডার বাতিল করুন</button>`;
+
+      if (o.status === 'approved_for_van') {
+        badge = `<span style="background:#e0f2fe; color:#0369a1; padding:3px 8px; border-radius:6px; font-size:11.5px; font-weight:bold;">🚐 অনুমোদিত (ভ্যান: ${o.assignedVanMan})</span>`;
+        cancelBtn = '';
+      } else if (o.status === 'completed') {
+        badge = '<span style="background:#dcfce7; color:#15803d; padding:3px 8px; border-radius:6px; font-size:11.5px; font-weight:bold;">✅ ডেলিভারি সম্পন্ন</span>';
+        cancelBtn = '';
+      } else if (o.status === 'rejected' || o.status === 'cancelled_by_shop') {
+        badge = '<span style="background:#fee2e2; color:#b91c1c; padding:3px 8px; border-radius:6px; font-size:11.5px; font-weight:bold;">❌ বাতিল হয়েছে</span>';
+        cancelBtn = '';
+      }
+
+      const itemsList = (o.items || []).map(i =>
+        `${i.productName} (${i.cartons}কা ${i.pieces}পি${i.bonus > 0 ? ` +${i.bonus} ফ্রি` : ''})`
+      ).join(', ');
+
+      return `
+        <div style="border:1px solid #cbd5e1; border-left:4px solid #7c3aed; border-radius:8px; padding:10px; margin-bottom:8px; background:#f8fafc;">
+          <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:6px; margin-bottom:5px;">
+            <strong>#${o.orderId} <small style="color:#64748b;">(${o.date} ${o.time || ''})</small></strong>
+            ${badge}
+          </div>
+          <div style="font-size:13px; color:#334155; margin-bottom:4px;">${itemsList}</div>
+          <div style="font-size:13.5px; font-weight:bold; color:#0f172a;">মোট মূল্য: ৳${o.totalAmount}</div>
+          ${cancelBtn}
+        </div>
+      `;
+    }).join('');
+
+    container.innerHTML = headerNote + cardsHtml;
+  }
+
+  // =========================================================================
+  // ২. আমার খাতা: ১ দিন, ১ সপ্তাহ, ১ মাস, নির্দিষ্ট মাস ও তারিখ ফিল্টার + পূর্ণাঙ্গ বিবরণ
+  // =========================================================================
+  function buildFullShopkeeperLedgerUI() {
+    const ledgerSec = document.getElementById('sp-sec-ledger');
+    if (!ledgerSec || document.getElementById('sp-ledger-filter-panel')) return;
+
+    const todayStr = new Date().toISOString().split('T')[0];
+    const curYM = todayStr.slice(0, 7);
+
+    ledgerSec.innerHTML = `
+      <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:6px; margin-bottom:10px;">
+        <h3 style="margin:0; color:#15803d; font-size:16.5px;">📒 আমার পূর্ণাঙ্গ খাতা (চালান, বোনাস, জমা ও ক্যাম্পেইন মেমো)</h3>
+      </div>
+
+      <!-- ফিল্টার কন্ট্রোল প্যানেল -->
+      <div id="sp-ledger-filter-panel" style="background:#f0fdf4; border:1px solid #bbf7d0; border-radius:8px; padding:10px; margin-bottom:12px;">
+        <div style="display:flex; gap:6px; flex-wrap:wrap; margin-bottom:8px;">
+          <button type="button" class="btn btn-sm" style="background:#16a34a; color:#fff; font-weight:bold;" onclick="iceShopApplyLedgerPreset('1day')">১ দিন (আজ)</button>
+          <button type="button" class="btn btn-sm" style="background:#0284c7; color:#fff; font-weight:bold;" onclick="iceShopApplyLedgerPreset('1week')">১ সপ্তাহ (৭ দিন)</button>
+          <button type="button" class="btn btn-sm" style="background:#7c3aed; color:#fff; font-weight:bold;" onclick="iceShopApplyLedgerPreset('1month')">১ মাস (৩০ দিন)</button>
+          <button type="button" class="btn btn-sm" style="background:#334155; color:#fff; font-weight:bold;" onclick="iceShopApplyLedgerPreset('all')">সব হিসাব</button>
+        </div>
+
+        <div style="display:grid; grid-template-columns: 1fr 1fr; gap:8px; margin-bottom:8px;">
+          <div>
+            <label style="font-size:11px; font-weight:bold; color:#166534;">মাস অনুযায়ী দেখুন:</label>
+            <input type="month" id="sp-led-month" value="${curYM}" style="padding:6px 8px; font-size:14px;" onchange="iceShopApplyLedgerMonth()">
+          </div>
+          <div style="display:flex; align-items:flex-end;">
+            <button type="button" class="btn btn-primary btn-sm" style="width:100%; justify-content:center; padding:8px;" onclick="iceShopApplyLedgerCustomRange()">🔍 তারিখ অনুযায়ী খুঁজুন</button>
+          </div>
+        </div>
+
+        <div style="display:grid; grid-template-columns: 1fr 1fr; gap:8px;">
+          <div>
+            <label style="font-size:11px; font-weight:bold; color:#166534;">শুরুর তারিখ:</label>
+            <input type="date" id="sp-led-from" value="${curYM}-01" style="padding:6px 8px; font-size:14px;">
+          </div>
+          <div>
+            <label style="font-size:11px; font-weight:bold; color:#166534;">শেষ তারিখ:</label>
+            <input type="date" id="sp-led-to" value="${todayStr}" style="padding:6px 8px; font-size:14px;">
+          </div>
+        </div>
+      </div>
+
+      <!-- নির্বাচিত সময়ের সামারি বক্স -->
+      <div id="sp-led-summary-cards" style="display:grid; grid-template-columns: repeat(3, 1fr); gap:6px; margin-bottom:12px; text-align:center;"></div>
+
+      <!-- পূর্ণাঙ্গ লেনদেন কার্ড তালিকা -->
+      <div id="sp-led-transactions-container"></div>
+
+      <!-- ডিজিটাল মেমো প্রিভিউ মডাল -->
+      <div id="sp-digital-memo-modal" style="display:none; position:fixed; inset:0; background:rgba(15,23,42,0.8); z-index:999999; align-items:center; justify-content:center; padding:12px;">
+        <div style="background:#fff; border-radius:12px; width:100%; max-width:400px; padding:16px; max-height:88vh; overflow-y:auto; box-shadow:0 15px 35px rgba(0,0,0,0.4);">
+          <div id="sp-digital-memo-content"></div>
+          <button type="button" class="btn btn-danger" style="width:100%; justify-content:center; margin-top:12px;" onclick="document.getElementById('sp-digital-memo-modal').style.display='none'">✕ বন্ধ করুন</button>
+        </div>
+      </div>
+    `;
+  }
+
+  window.iceShopApplyLedgerPreset = function(preset) {
+    const now = new Date();
+    const toStr = now.toISOString().split('T')[0];
+    let fromStr = '2000-01-01';
+
+    if (preset === '1day') {
+      fromStr = toStr;
+    } else if (preset === '1week') {
+      const d = new Date(now.getTime() - 6 * 24 * 60 * 60 * 1000);
+      fromStr = d.toISOString().split('T')[0];
+    } else if (preset === '1month') {
+      const d = new Date(now.getTime() - 29 * 24 * 60 * 60 * 1000);
+      fromStr = d.toISOString().split('T')[0];
+    }
+
+    const fromEl = document.getElementById('sp-led-from');
+    const toEl = document.getElementById('sp-led-to');
+    const mEl = document.getElementById('sp-led-month');
+    if (fromEl) fromEl.value = preset === 'all' ? '' : fromStr;
+    if (toEl) toEl.value = preset === 'all' ? '' : toStr;
+    if (mEl) mEl.value = '';
+    renderFullShopkeeperLedgerData();
+  };
+
+  window.iceShopApplyLedgerMonth = function() {
+    const ym = document.getElementById('sp-led-month')?.value;
+    if (!ym) return;
+    const [y, m] = ym.split('-').map(Number);
+    const lastDay = new Date(y, m, 0).getDate();
+    const fromEl = document.getElementById('sp-led-from');
+    const toEl = document.getElementById('sp-led-to');
+    if (fromEl) fromEl.value = `${ym}-01`;
+    if (toEl) toEl.value = `${ym}-${String(lastDay).padStart(2, '0')}`;
+    renderFullShopkeeperLedgerData();
+  };
+
+  window.iceShopApplyLedgerCustomRange = function() {
+    const mEl = document.getElementById('sp-led-month');
+    if (mEl) mEl.value = '';
+    renderFullShopkeeperLedgerData();
+  };
+
+  window.iceShopViewDigitalMemo = function(txJsonStr) {
+    try {
+      const tx = JSON.parse(decodeURIComponent(txJsonStr));
+      const modal = document.getElementById('sp-digital-memo-modal');
+      const body = document.getElementById('sp-digital-memo-content');
+      if (!modal || !body) return;
+
+      const compName = iceDB.settings?.companyName || 'আইসক্রিম ডিস্ট্রিবিউশন';
+      const compInfo = iceDB.settings?.companyInfo || '';
+
+      let detailsHtml = '';
+      if (tx.kind === 'SALE') {
+        const rows = (tx.items || []).map(i => `
+          <tr style="border-bottom:1px dashed #cbd5e1;">
+            <td style="padding:5px 0;"><strong>${i.productName}</strong><br><small>${i.cartons} কার্টন ${i.pieces} পিস ${i.bonus > 0 ? `<span style="color:#15803d; font-weight:bold;">(+${i.bonus} ফ্রি বোনাস)</span>` : ''}</small></td>
+            <td style="padding:5px 0; text-align:right; font-weight:bold;">৳${i.lineTotal}</td>
+          </tr>
+        `).join('');
+        detailsHtml = `
+          <div style="font-size:12.5px; margin-bottom:8px;">
+            <div>চালান / ইনভয়েস: <strong>#${tx.refId}</strong></div>
+            <div>তারিখ: <strong>${tx.date}</strong> | ভ্যান: <strong>${tx.vanMan || 'অফিস'}</strong></div>
+            <div>পেমেন্ট মাধ্যম: <strong>${tx.payMethod || 'Cash'}</strong></div>
+          </div>
+          <table style="width:100%; border-collapse:collapse; font-size:13px; border-top:1px solid #0f172a; border-bottom:1px solid #0f172a;">
+            <tbody>${rows}</tbody>
+          </table>
+          <div style="margin-top:8px; font-size:13.5px; line-height:1.6;">
+            <div style="display:flex; justify-content:space-between;"><span>মোট বিল:</span><span>৳${tx.subtotal || tx.bill}</span></div>
+            ${tx.discount > 0 ? `<div style="display:flex; justify-content:space-between; color:#b45309;"><span>ডিসকাউন্ট:</span><span>-৳${tx.discount}</span></div>` : ''}
+            <div style="display:flex; justify-content:space-between; font-weight:800; font-size:15px; border-top:1px dashed #94a3b8; padding-top:4px;"><span>সর্বমোট নিট বিল:</span><span>৳${tx.bill}</span></div>
+            <div style="display:flex; justify-content:space-between; color:#15803d; font-weight:bold;"><span>নগদ জমা:</span><span>৳${tx.paid}</span></div>
+            <div style="display:flex; justify-content:space-between; color:#dc2626; font-weight:bold;"><span>এই বিলে বাকি:</span><span>৳${tx.due}</span></div>
+          </div>
+        `;
+      } else if (tx.kind === 'DUE_COLLECTION') {
+        detailsHtml = `
+          <div style="background:#f0fdf4; border:1px solid #86efac; padding:10px; border-radius:8px; font-size:13.5px; line-height:1.7;">
+            <div>রসিদ নং: <strong>#${tx.refId}</strong></div>
+            <div>তারিখ: <strong>${tx.date}</strong></div>
+            <div>মাধ্যম: <strong>${tx.payMethod || 'Cash'}</strong></div>
+            <div>আদায়কারী: <strong>${tx.vanMan || 'অফিস'}</strong></div>
+            <div style="font-size:16px; font-weight:800; color:#15803d; margin-top:6px; border-top:1px dashed #16a34a; padding-top:6px;">বকেয়া জমা পরিমাণ: ৳${tx.paid}</div>
+          </div>
+        `;
+      } else if (tx.kind === 'CAMPAIGN_REDEEM') {
+        detailsHtml = `
+          <div style="background:#faf5ff; border:1px solid #d8b4fe; padding:10px; border-radius:8px; font-size:13.5px; line-height:1.7;">
+            <div>ক্যাম্পেইন মেমো নং: <strong>#${tx.refId}</strong></div>
+            <div>তারিখ: <strong>${tx.date}</strong> (${formatYM(tx.month)})</div>
+            <div>ক্যাম্পেইন নাম: <strong>${tx.campaignName}</strong></div>
+            <div>প্রাপ্ত পুরস্কার: <strong style="color:#6b21a8;">🎁 ${tx.reward}</strong></div>
+            <div>ক্যাম্পেইন ব্যালেন্স কর্তন: <strong>৳${tx.campAmount}</strong></div>
+          </div>
+        `;
+      }
+
+      body.innerHTML = `
+        <div style="text-align:center; border-bottom:2px solid #0f172a; padding-bottom:8px; margin-bottom:10px;">
+          <div style="font-size:17px; font-weight:800; color:#0f172a;">${compName}</div>
+          <div style="font-size:11.5px; color:#475569;">${compInfo}</div>
+          <div style="display:inline-block; background:#0f172a; color:#fff; font-size:11px; padding:2px 8px; border-radius:4px; margin-top:4px;">ডিজিটাল মেমো / রসিদ</div>
+        </div>
+        ${detailsHtml}
+      `;
+      modal.style.display = 'flex';
+    } catch (e) {}
+  };
+
+  function renderFullShopkeeperLedgerData() {
+    buildFullShopkeeperLedgerUI();
+    const container = document.getElementById('sp-led-transactions-container');
+    const sumBox = document.getElementById('sp-led-summary-cards');
+    if (!container || !sumBox || typeof window.iceDB === 'undefined') return;
+
+    const savedId = sessionStorage.getItem('ice_shop_portal_cust_id');
+    if (!savedId) return;
+    const cust = (iceDB.customers || []).find(c => String(c.id) === String(savedId));
+    if (!cust) return;
+
+    const fromDate = document.getElementById('sp-led-from')?.value || '';
+    const toDate = document.getElementById('sp-led-to')?.value || '';
+
+    const allEvents = [];
+
+    // ১. সকল মাল ক্রয় (চালান/ইনভয়েস + আইটেম + ফ্রি বোনাস)
+    (iceDB.sales || []).filter(s =>
+      String(s.customerId) === String(cust.id) ||
+      (s.customerName && s.customerName.trim() === (cust.name || '').trim())
+    ).forEach(s => {
+      allEvents.push({
+        kind: 'SALE',
+        refId: s.id,
+        date: s.date || '',
+        vanMan: s.deliveryMan || 'অফিস',
+        payMethod: s.payMethod || 'Cash',
+        items: s.items || [],
+        subtotal: Number(s.subtotal ?? s.netTotal ?? 0),
+        discount: Number(s.discount || 0),
+        bill: Number(s.netTotal ?? s.grandTotal ?? 0),
+        paid: Number(s.paid || 0),
+        due: Number(s.due || 0)
+      });
+    });
+
+    // ২. আলাদা বকেয়া পরিশোধ (Due Collections)
+    (iceDB.dueCollections || []).filter(d =>
+      String(d.customerId) === String(cust.id) ||
+      (d.customerName && d.customerName.trim() === (cust.name || '').trim())
+    ).forEach(d => {
+      allEvents.push({
+        kind: 'DUE_COLLECTION',
+        refId: d.id,
+        date: d.date || '',
+        vanMan: d.collectedBy || 'অফিস',
+        payMethod: d.method || 'Cash',
+        bill: 0,
+        paid: Number(d.paid || 0),
+        due: 0
+      });
+    });
+
+    // ৩. ক্যাম্পেইন ভাঙ্গানো মেমো (Campaign Redemptions)
+    (iceDB.campaignRedemptions || []).filter(r =>
+      (String(r.customerId) === String(cust.id) || (r.customerName && r.customerName.trim() === (cust.name || '').trim())) &&
+      r.givenDetail !== 'Carry Forward'
+    ).forEach(r => {
+      allEvents.push({
+        kind: 'CAMPAIGN_REDEEM',
+        refId: r.memoId || r.id,
+        date: r.date || '',
+        month: r.month || '',
+        campaignName: r.campaignName || 'ক্যাম্পেইন পুরস্কার',
+        reward: r.reward || r.givenDetail || '',
+        campAmount: Number(r.amount || 0),
+        bill: 0,
+        paid: 0,
+        due: 0
+      });
+    });
+
+    // তারিখ অনুযায়ী ফিল্টার করা
+    const filtered = allEvents.filter(ev => {
+      if (fromDate && ev.date < fromDate) return false;
+      if (toDate && ev.date > toDate) return false;
+      return true;
+    }).sort((a, b) => (b.date || '').localeCompare(a.date || ''));
+
+    // সামারি হিসাব
+    let periodBill = 0, periodPaid = 0, periodCampRedeem = 0;
+    filtered.forEach(ev => {
+      periodBill += ev.bill;
+      periodPaid += ev.paid;
+      if (ev.kind === 'CAMPAIGN_REDEEM') periodCampRedeem += ev.campAmount;
+    });
+
+    sumBox.innerHTML = `
+      <div style="background:#eff6ff; border:1px solid #bfdbfe; padding:8px 5px; border-radius:8px;">
+        <div style="font-size:11px; color:#1e40af; font-weight:bold;">নির্বাচিত সময়ে ক্রয়</div>
+        <div style="font-size:15px; font-weight:800; color:#1d4ed8;">৳${periodBill}</div>
+      </div>
+      <div style="background:#f0fdf4; border:1px solid #bbf7d0; padding:8px 5px; border-radius:8px;">
+        <div style="font-size:11px; color:#166534; font-weight:bold;">মোট নগদ জমা</div>
+        <div style="font-size:15px; font-weight:800; color:#15803d;">৳${periodPaid}</div>
+      </div>
+      <div style="background:#fef2f2; border:1px solid #fecaca; padding:8px 5px; border-radius:8px;">
+        <div style="font-size:11px; color:#991b1b; font-weight:bold;">বর্তমান মোট বাকি</div>
+        <div style="font-size:15px; font-weight:800; color:#dc2626;">৳${Number(cust.due) || 0}</div>
+      </div>
+    `;
+
+    if (filtered.length === 0) {
+      container.innerHTML = '<div style="text-align:center; color:#64748b; padding:18px; background:#f8fafc; border-radius:8px;">নির্বাচিত তারিখ বা মাসে কোনো লেনদেন পাওয়া যায়নি।</div>';
+      return;
+    }
+
+    container.innerHTML = filtered.map(tx => {
+      const encodedTx = encodeURIComponent(JSON.stringify(tx));
+
+      if (tx.kind === 'SALE') {
+        const itemLines = (tx.items || []).map(i =>
+          `<div style="font-size:12.5px; color:#1e293b; padding:2px 0;">
+            • <strong>${i.productName}</strong>: ${i.cartons} কার্টন ${i.pieces} পিস
+            ${i.bonus > 0 ? `<span style="background:#dcfce7; color:#15803d; padding:1px 6px; border-radius:4px; font-weight:bold; font-size:11px;">+${i.bonus} ফ্রি বোনাস</span>` : ''}
+            = <strong>৳${i.lineTotal}</strong>
+          </div>`
+        ).join('');
+
+        return `
+          <div style="border:1px solid #cbd5e1; border-left:5px solid #0284c7; border-radius:8px; padding:10px; margin-bottom:10px; background:#ffffff;">
+            <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:4px; border-bottom:1px solid #f1f5f9; padding-bottom:5px; margin-bottom:6px;">
+              <div>
+                <span style="background:#e0f2fe; color:#0369a1; padding:2px 7px; border-radius:5px; font-size:11px; font-weight:bold;">🍦 চালান #${tx.refId}</span>
+                <strong style="font-size:13px; margin-left:4px;">${tx.date}</strong>
+              </div>
+              <small style="color:#64748b;">🚐 ${tx.vanMan} (${tx.payMethod})</small>
+            </div>
+            <div style="margin-bottom:7px;">${itemLines}</div>
+            <div style="background:#f8fafc; padding:6px 8px; border-radius:6px; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:6px; font-size:12.5px;">
+              <div>
+                বিল: <strong>৳${tx.bill}</strong> | জমা: <strong style="color:#15803d;">৳${tx.paid}</strong> | বাকি: <strong style="color:#dc2626;">৳${tx.due}</strong>
+              </div>
+              <button type="button" class="btn btn-primary btn-sm" style="padding:4px 9px; font-size:11.5px;" onclick="iceShopViewDigitalMemo('${encodedTx}')">🧾 মেমো দেখুন</button>
+            </div>
+          </div>
+        `;
+      }
+
+      if (tx.kind === 'DUE_COLLECTION') {
+        return `
+          <div style="border:1px solid #86efac; border-left:5px solid #16a34a; border-radius:8px; padding:10px; margin-bottom:10px; background:#f0fdf4;">
+            <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:6px;">
+              <div>
+                <span style="background:#dcfce7; color:#15803d; padding:2px 7px; border-radius:5px; font-size:11px; font-weight:bold;">💰 বকেয়া জমা #${tx.refId}</span>
+                <strong style="font-size:13px; margin-left:4px;">${tx.date}</strong>
+                <div style="font-size:13px; color:#166534; margin-top:4px;">নগদ বকেয়া পরিশোধ: <strong style="font-size:15px;">৳${tx.paid}</strong> (${tx.payMethod} | ${tx.vanMan})</div>
+              </div>
+              <button type="button" class="btn btn-success btn-sm" style="padding:4px 9px; font-size:11.5px;" onclick="iceShopViewDigitalMemo('${encodedTx}')">🧾 রসিদ দেখুন</button>
+            </div>
+          </div>
+        `;
+      }
+
+      // CAMPAIGN_REDEEM
+      return `
+        <div style="border:1px solid #d8b4fe; border-left:5px solid #7c3aed; border-radius:8px; padding:10px; margin-bottom:10px; background:#faf5ff;">
+          <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:6px;">
+            <div>
+              <span style="background:#ede9fe; color:#5b21b6; padding:2px 7px; border-radius:5px; font-size:11px; font-weight:bold;">🎁 ক্যাম্পেইন মেমো #${tx.refId}</span>
+              <strong style="font-size:13px; margin-left:4px;">${tx.date}</strong>
+              <div style="font-size:13px; color:#4c1d95; margin-top:4px;">
+                <strong>${tx.campaignName}</strong> — প্রাপ্ত উপহার: <strong>${tx.reward}</strong> (কর্তন: ৳${tx.campAmount})
+              </div>
+            </div>
+            <button type="button" class="btn btn-sm" style="background:#7c3aed; color:#fff; padding:4px 9px; font-size:11.5px;" onclick="iceShopViewDigitalMemo('${encodedTx}')">🧾 মেমো দেখুন</button>
+          </div>
+        </div>
+      `;
+    }).join('');
+  }
+
+  // ৩. সেকশন পরিবর্তনের সাথে সংযুক্ত করা
+  const prevSwitch = window.iceShopSwitchSection;
+  window.iceShopSwitchSection = function(sec) {
+    if (typeof prevSwitch === 'function') prevSwitch(sec);
+    if (sec === 'history') renderLast3ShopkeeperOrders();
+    if (sec === 'ledger') renderFullShopkeeperLedgerData();
+  };
+
+  setTimeout(() => {
+    buildFullShopkeeperLedgerUI();
+    renderLast3ShopkeeperOrders();
+    renderFullShopkeeperLedgerData();
+  }, 1400);
+  setInterval(() => {
+    const histSec = document.getElementById('sp-sec-history');
+    if (histSec && histSec.style.display !== 'none') renderLast3ShopkeeperOrders();
+  }, 2000);
+})();
+</script>
 
 </body>
 </html>
