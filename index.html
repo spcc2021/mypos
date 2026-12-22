@@ -32763,6 +32763,98 @@ setTimeout(function initIceCreamModuleFinal() {
   }, 1500);
 })();
 </script>
+<!-- ==================== দোকানদারের 'সর্বশেষ ৩টি অর্ডার' লেখাটি স্থির রাখার ১০০% সমাধান ==================== -->
+<script>
+(function lockShopkeeperLast3OrdersPermanently() {
+  const bnDigits = ['০','১','২','৩','৪','৫','৬','৭','৮','৯'];
+  function toBn(n) { return String(n).replace(/[0-9]/g, d => bnDigits[d]); }
+
+  let isUpdatingSelf = false;
+  let lastDataHash = '';
+
+  function enforceLast3OrdersBox() {
+    if (isUpdatingSelf) return;
+    const container = document.getElementById('sp-my-orders-list') || document.getElementById('sp-orders-container');
+    if (!container || typeof window.iceDB === 'undefined') return;
+
+    const savedId = sessionStorage.getItem('ice_shop_portal_cust_id');
+    if (!savedId) return;
+
+    const allMyOrders = (iceDB.shopOrders || []).filter(o => String(o.customerId) === String(savedId));
+    const last3 = allMyOrders.slice(0, 3);
+
+    const currentHash = JSON.stringify(last3.map(o => o.orderId + '_' + o.status + '_' + o.assignedVanMan));
+    const hasOurHeader = container.innerHTML.includes('সর্বশেষ') && container.innerHTML.includes('অর্ডারের অবস্থা দেখানো হচ্ছে');
+
+    // যদি আমাদের লেখাটি ইতিমধ্যে পর্দায় থাকে এবং ডাটাও না বদলায়, তবে আর কিছুই করবে না
+    if (hasOurHeader && currentHash === lastDataHash) {
+      return;
+    }
+
+    isUpdatingSelf = true;
+    lastDataHash = currentHash;
+
+    if (last3.length === 0) {
+      container.innerHTML = '<div style="color:#64748b; font-size:13px; text-align:center; padding:12px;">এখনো কোনো অর্ডার পাঠানো হয়নি।</div>';
+      isUpdatingSelf = false;
+      return;
+    }
+
+    const headerNote = `<div id="sp-locked-note-banner" style="font-size:12px; color:#5b21b6; font-weight:bold; margin-bottom:8px; background:#f5f3ff; padding:6px 8px; border-radius:6px; border:1px solid #ddd6fe;">ℹ️ এখানে আপনার সর্বশেষ ${toBn(last3.length)}টি অর্ডারের অবস্থা দেখানো হচ্ছে (পুরোনো সব হিসাব "📒 আমার খাতা" অপশনে পাবেন):</div>`;
+
+    const cardsHtml = last3.map(o => {
+      let badge = '<span style="background:#fef3c7; color:#b45309; padding:3px 8px; border-radius:6px; font-size:11.5px; font-weight:bold;">⏳ মালিকের অনুমোদনের অপেক্ষায়</span>';
+      let cancelBtn = `<button type="button" class="btn btn-danger btn-sm" style="margin-top:6px;" onclick="iceShopCancelPendingOrder('${o.orderId}')">❌ অর্ডার বাতিল করুন</button>`;
+
+      if (o.status === 'approved_for_van') {
+        badge = `<span style="background:#e0f2fe; color:#0369a1; padding:3px 8px; border-radius:6px; font-size:11.5px; font-weight:bold;">🚐 অনুমোদিত (ভ্যান: ${o.assignedVanMan})</span>`;
+        cancelBtn = '';
+      } else if (o.status === 'completed') {
+        badge = '<span style="background:#dcfce7; color:#15803d; padding:3px 8px; border-radius:6px; font-size:11.5px; font-weight:bold;">✅ ডেলিভারি সম্পন্ন</span>';
+        cancelBtn = '';
+      } else if (o.status === 'rejected' || o.status === 'cancelled_by_shop') {
+        badge = '<span style="background:#fee2e2; color:#b91c1c; padding:3px 8px; border-radius:6px; font-size:11.5px; font-weight:bold;">❌ বাতিল হয়েছে</span>';
+        cancelBtn = '';
+      }
+
+      const itemsList = (o.items || []).map(i =>
+        `${i.productName} (${i.cartons}কা ${i.pieces}পি${i.bonus > 0 ? ` +${i.bonus} ফ্রি` : ''})`
+      ).join(', ');
+
+      return `
+        <div style="border:1px solid #cbd5e1; border-left:4px solid #7c3aed; border-radius:8px; padding:10px; margin-bottom:8px; background:#f8fafc;">
+          <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:6px; margin-bottom:5px;">
+            <strong>#${o.orderId} <small style="color:#64748b;">(${o.date} ${o.time || ''})</small></strong>
+            ${badge}
+          </div>
+          <div style="font-size:13px; color:#334155; margin-bottom:4px;">${itemsList}</div>
+          <div style="font-size:13.5px; font-weight:bold; color:#0f172a;">মোট মূল্য: ৳${o.totalAmount}</div>
+          ${cancelBtn}
+        </div>
+      `;
+    }).join('');
+
+    container.innerHTML = headerNote + cardsHtml;
+    setTimeout(() => { isUpdatingSelf = false; }, 50);
+  }
+
+  // পুরোনো কোনো স্ক্রিপ্ট লেখাটি মুছতে গেলেই সাথে সাথে তা আটকে দেবে
+  const watcher = new MutationObserver(() => {
+    const container = document.getElementById('sp-my-orders-list') || document.getElementById('sp-orders-container');
+    if (container && !container.innerHTML.includes('সর্বশেষ') && !isUpdatingSelf) {
+      enforceLast3OrdersBox();
+    }
+  });
+
+  setTimeout(() => {
+    enforceLast3OrdersBox();
+    const target = document.getElementById('sp-my-orders-list') || document.getElementById('sp-orders-container');
+    if (target) watcher.observe(target, { childList: true, subtree: true });
+  }, 500);
+
+  setInterval(enforceLast3OrdersBox, 1500);
+})();
+</script>
 
 </body>
 </html>
