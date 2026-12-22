@@ -31853,6 +31853,182 @@ setTimeout(function initIceCreamModuleFinal() {
   };
 })();
 </script>
+<!-- ==================== মাসিক ক্যাম্পেইন ভাঙ্গানো (Redeem) রিসিট প্রিন্ট ও ইতিহাস ==================== -->
+<script>
+(function initMonthlyCampaignReceiptSystem() {
+  const bnMonths = ['জানুয়ারি','ফেব্রুয়ারি','মার্চ','এপ্রিল','মে','জুন','জুলাই','আগস্ট','সেপ্টেম্বর','অক্টোবর','নভেম্বর','ডিসেম্বর'];
+  const bnDigits = ['০','১','২','৩','৪','৫','৬','৭','৮','৯'];
+  function toBn(n) { return String(n).replace(/[0-9]/g, d => bnDigits[d]); }
+  function formatMonthLabel(ym) {
+    if (!ym || !ym.includes('-')) return ym || '';
+    const [y, m] = ym.split('-');
+    return `${bnMonths[parseInt(m, 10) - 1] || m} ${toBn(y)}`;
+  }
+
+  // ১. ক্যাম্পেইন ভাঙ্গানোর ৫৮মিমি থার্মাল রিসিট প্রিন্ট ফাংশন
+  window.icePrintCampaignRedeemReceipt = function(rec) {
+    if (!rec || typeof window.iceDB === 'undefined') return;
+
+    const compName = iceDB.settings?.companyName || 'আইসক্রিম ডিস্ট্রিবিউশন';
+    const compInfo = iceDB.settings?.companyInfo || '';
+    const footerTxt = iceDB.settings?.receiptFooter || 'ধন্যবাদ!';
+    const cust = (iceDB.customers || []).find(c => String(c.id) === String(rec.customerId));
+    const routeTxt = rec.customerRoute || (cust ? cust.route : '') || 'সাধারণ';
+    const phoneTxt = rec.customerPhone || (cust ? cust.phone : '') || '';
+
+    const html = `
+      <div class="rec-center">
+        <div class="rec-shop-name">${compName}</div>
+        <div class="rec-info">${compInfo}</div>
+        <div class="rec-info" style="border:1px solid #000; margin-top:3px; padding:2px; font-weight:bold;">🎁 ক্যাম্পেইন পুরস্কার ভাঙ্গানো রিসিট</div>
+      </div>
+      <div class="rec-divider"></div>
+      <div class="rec-info">রিসিট নং: <b>#${rec.memoId || rec.id}</b></div>
+      <div class="rec-info">তারিখ: <b>${rec.date}</b> | মাস: <b>${formatMonthLabel(rec.month)}</b></div>
+      <div class="rec-info">দোকানদার: <b>${rec.customerName}</b></div>
+      <div class="rec-info">রুট: ${routeTxt} ${phoneTxt ? '| মোবা: ' + phoneTxt : ''}</div>
+      <div class="rec-divider"></div>
+      <table class="rec-totals">
+        <tr><td>ক্যাম্পেইন নাম:</td><td class="rec-right"><b>${rec.campaignName || '-'}</b></td></tr>
+        <tr><td>প্রদত্ত পুরস্কার:</td><td class="rec-right"><b>🎁 ${rec.reward || rec.givenDetail || '-'}</b></td></tr>
+      </table>
+      <div class="rec-divider"></div>
+      <table class="rec-totals">
+        ${rec.prevBalance !== undefined ? `<tr><td>পূর্বের ক্যাম্পেইন ব্যালেন্স:</td><td class="rec-right">৳${rec.prevBalance}</td></tr>` : ''}
+        <tr><td>ক্যাম্পেইন থেকে কর্তন:</td><td class="rec-right">-৳${rec.amount}</td></tr>
+        ${rec.remainingBalance !== undefined ? `<tr><td class="rec-grand">বর্তমান অবশিষ্ট ব্যালেন্স:</td><td class="rec-right rec-grand">৳${rec.remainingBalance}</td></tr>` : ''}
+      </table>
+      <div class="rec-divider"></div>
+      <div style="display:flex; justify-content:space-between; margin-top:20px; font-size:9px;">
+        <span style="border-top:1px solid #000; padding-top:2px;">দোকানদারের স্বাক্ষর</span>
+        <span style="border-top:1px solid #000; padding-top:2px;">কর্তৃপক্ষের স্বাক্ষর</span>
+      </div>
+      <div class="rec-center" style="margin-top:8px;">
+        <b>${footerTxt}</b>
+      </div>
+    `;
+
+    if (typeof iceTriggerThermalPrint === 'function') {
+      iceTriggerThermalPrint(html);
+    } else {
+      const area = document.getElementById('thermal-receipt-area');
+      if (area) {
+        area.innerHTML = html;
+        setTimeout(() => { window.print(); setTimeout(() => { area.innerHTML = ''; }, 800); }, 150);
+      }
+    }
+  };
+
+  // ২. ক্যাম্পেইন ভাঙ্গানো ফাংশন আপগ্রেড (ভাঙ্গানোর সাথে সাথে রিসিট প্রিন্ট হবে)
+  window.iceRedeemMonthlyCampaignFixed = function(custId, targetAmt, campName, rewardText) {
+    const cust = (iceDB.customers || []).find(c => String(c.id) === String(custId));
+    if (!cust) return;
+    const activeYM = iceDB.settings?.activeCampaignMonth || `${new Date().getFullYear()}-${String(new Date().getMonth() + 1).padStart(2, '0')}`;
+    const bal = (typeof window.iceCalcMonthlyCampaignBalance === 'function')
+      ? window.iceCalcMonthlyCampaignBalance(custId, activeYM)
+      : { available: 0 };
+
+    if (bal.available < targetAmt) {
+      alert(`⚠️ পর্যাপ্ত ব্যালেন্স নেই! বর্তমান ব্যালেন্স ৳${bal.available}, প্রয়োজন ৳${targetAmt}।`);
+      return;
+    }
+
+    const rem = bal.available - targetAmt;
+    if (!confirm(`🏪 দোকান: ${cust.name}\n🎁 পুরস্কার: ${campName} (${rewardText})\n💰 কাটা হবে: ৳${targetAmt}\n✅ অবশিষ্ট থাকবে: ৳${rem}\n\nআপনি কি নিশ্চিত এই ক্যাম্পেইনটি ভাঙ্গাতে ও রিসিট প্রিন্ট করতে চান?`)) return;
+
+    if (!Array.isArray(iceDB.campaignRedemptions)) iceDB.campaignRedemptions = [];
+    const newRec = {
+      id: 'RED-' + Date.now(),
+      memoId: 'CMP-' + Date.now().toString().slice(-5),
+      date: (typeof iceTodayStr === 'function') ? iceTodayStr() : new Date().toISOString().split('T')[0],
+      month: activeYM,
+      customerId: cust.id,
+      customerName: cust.name,
+      customerPhone: cust.phone || '',
+      customerRoute: cust.route || '',
+      campaignName: campName,
+      givenDetail: rewardText,
+      reward: rewardText,
+      prevBalance: bal.available,
+      amount: Number(targetAmt),
+      remainingBalance: rem,
+      totalSpend: Number(targetAmt),
+      costAmount: 0
+    };
+
+    iceDB.campaignRedemptions.unshift(newRec);
+
+    if (typeof window.iceSaveDB === 'function') window.iceSaveDB();
+    renderCampaignRedeemHistoryInsideMonthlyCard();
+    window.icePrintCampaignRedeemReceipt(newRec);
+  };
+
+  // ৩. 'মাসিক ক্যাম্পেইন কন্ট্রোল ও ভাঙ্গান' কার্ডের নিচে রিসিট ইতিহাস ও পুনরায় প্রিন্ট বাটন যুক্ত করা
+  function renderCampaignRedeemHistoryInsideMonthlyCard() {
+    const monthlyBox = document.getElementById('ice-monthly-campaign-manager');
+    if (!monthlyBox || typeof window.iceDB === 'undefined') return;
+
+    const activeYM = iceDB.settings?.activeCampaignMonth || `${new Date().getFullYear()}-${String(new Date().getMonth() + 1).padStart(2, '0')}`;
+    const list = (iceDB.campaignRedemptions || []).filter(r =>
+      r.month === activeYM && r.givenDetail !== 'Carry Forward'
+    );
+
+    let histWrap = document.getElementById('ice-monthly-redeem-receipt-list');
+    if (!histWrap) {
+      histWrap = document.createElement('div');
+      histWrap.id = 'ice-monthly-redeem-receipt-list';
+      histWrap.style.cssText = 'margin-top:12px; padding-top:10px; border-top:2px dashed #c4b5fd;';
+      monthlyBox.appendChild(histWrap);
+    }
+
+    if (list.length === 0) {
+      histWrap.innerHTML = `<div style="font-size:12px; color:#64748b;">ℹ️ ${formatMonthLabel(activeYM)} মাসে এখনো কোনো ক্যাম্পেইন পুরস্কার ভাঙ্গানো হয়নি।</div>`;
+      return;
+    }
+
+    const rows = list.map(r => {
+      const safeJson = JSON.stringify(r).replace(/'/g, "&#39;");
+      return `
+        <tr style="border-bottom:1px solid #e2e8f0; background:#fff;">
+          <td style="padding:6px;"><strong>#${r.memoId || r.id}</strong><br><small style="color:#64748b;">${r.date}</small></td>
+          <td style="padding:6px;"><strong>${r.customerName}</strong></td>
+          <td style="padding:6px;">${r.campaignName} (🎁 ${r.reward || r.givenDetail})</td>
+          <td style="padding:6px; text-align:right; font-weight:bold; color:#b45309;">৳${r.amount}</td>
+          <td style="padding:6px; text-align:center;">
+            <button type="button" class="btn btn-primary btn-sm" onclick='icePrintCampaignRedeemReceipt(${safeJson})'>🖨️ রিসিট প্রিন্ট</button>
+          </td>
+        </tr>
+      `;
+    }).join('');
+
+    histWrap.innerHTML = `
+      <div style="font-size:13px; font-weight:bold; color:#5b21b6; margin-bottom:6px;">🧾 ভাঙ্গানো ক্যাম্পেইন পুরস্কার ও রিসিট তালিকা (${formatMonthLabel(activeYM)}):</div>
+      <div style="overflow-x:auto; max-height:200px; overflow-y:auto;">
+        <table style="width:100%; border-collapse:collapse; font-size:12.5px;">
+          <thead>
+            <tr style="background:#f3e8ff; color:#4c1d95;">
+              <th style="padding:6px; text-align:left;">রিসিট ও তারিখ</th>
+              <th style="padding:6px; text-align:left;">দোকানদার</th>
+              <th style="padding:6px; text-align:left;">ক্যাম্পেইন ও পুরস্কার</th>
+              <th style="padding:6px; text-align:right;">কর্তন</th>
+              <th style="padding:6px; text-align:center;">রিসিট</th>
+            </tr>
+          </thead>
+          <tbody>${rows}</tbody>
+        </table>
+      </div>
+    `;
+  }
+
+  const prevRefreshAll = window.iceRefreshAllUI;
+  window.iceRefreshAllUI = function() {
+    if (typeof prevRefreshAll === 'function') prevRefreshAll();
+    setTimeout(renderCampaignRedeemHistoryInsideMonthlyCard, 120);
+  };
+
+  setTimeout(renderCampaignRedeemHistoryInsideMonthlyCard, 1500);
+})();
+</script>
 
 </body>
 </html>
