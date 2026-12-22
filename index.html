@@ -31209,6 +31209,344 @@ setTimeout(function initIceCreamModuleFinal() {
   setTimeout(renderAllCampaignCardsInsideCustomersTab, 2000);
 })();
 </script>
+<!-- ==================== নির্দিষ্ট মাসের ক্যাম্পেইন সেটিংস ও ডেলিভারিম্যান দৈনিক/মাসিক বেতন পেমেন্ট ==================== -->
+<script>
+(function initSpecificMonthCampaignAndStaffSalary() {
+  const bnMonths = ['জানুয়ারি','ফেব্রুয়ারি','মার্চ','এপ্রিল','মে','জুন','জুলাই','আগস্ট','সেপ্টেম্বর','অক্টোবর','নভেম্বর','ডিসেম্বর'];
+  const bnDigits = ['০','১','২','৩','৪','৫','৬','৭','৮','৯'];
+  function toBn(n) { return String(n).replace(/[0-9]/g, d => bnDigits[d]); }
+  function formatMonthLabel(ym) {
+    if (!ym || ym === 'all') return 'সকল মাস (সবসময়)';
+    if (!ym.includes('-')) return ym;
+    const [y, m] = ym.split('-');
+    return `${bnMonths[parseInt(m, 10) - 1] || m} ${toBn(y)}`;
+  }
+  function getCurrentYM() {
+    const now = new Date();
+    return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+  }
+
+  // =========================================================================
+  // ১. সেটিংস ট্যাবের "🏆 দোকানদার ক্যাম্পেইন টার্গেট সেটিংস"-এ নির্দিষ্ট মাস যুক্ত করা
+  // =========================================================================
+  function upgradeCampaignSettingsWithMonth() {
+    const campNameInp = document.getElementById('ice-camp-name');
+    if (!campNameInp || document.getElementById('ice-camp-specific-month')) return;
+
+    const formRow = campNameInp.closest('.ice-grid-2') || campNameInp.parentElement.parentElement;
+    if (!formRow) return;
+
+    const monthWrap = document.createElement('div');
+    monthWrap.style.cssText = 'grid-column: 1 / -1; background:#f5f3ff; border:1px solid #ddd6fe; padding:8px 10px; border-radius:6px; margin-top:4px;';
+    monthWrap.innerHTML = `
+      <label style="font-size:12px; font-weight:bold; color:#5b21b6; display:block; margin-bottom:4px;">📅 এই ক্যাম্পেইনটি কোন মাসের জন্য প্রযোজ্য? (নির্দিষ্ট মাস বাছুন):</label>
+      <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+        <input type="month" id="ice-camp-specific-month" value="${getCurrentYM()}" style="max-width:190px; padding:6px 10px; font-weight:bold; border:1.5px solid #7c3aed; border-radius:6px;">
+        <label style="font-size:12.5px; font-weight:bold; color:#334155; display:flex; align-items:center; gap:5px; cursor:pointer;">
+          <input type="checkbox" id="ice-camp-all-months-chk" style="width:auto;" onchange="document.getElementById('ice-camp-specific-month').disabled = this.checked;">
+          সকল মাসের জন্য প্রযোজ্য (All Months)
+        </label>
+      </div>
+    `;
+    formRow.appendChild(monthWrap);
+  }
+
+  // ক্যাম্পেইন যোগ করার মূল ফাংশন আপগ্রেড (যাতে নির্দিষ্ট মাস সেভ হয়)
+  const origAddCampaignRule = window.iceAddCampaignRule;
+  window.iceAddCampaignRule = function() {
+    const name = document.getElementById('ice-camp-name')?.value.trim();
+    const target = parseFloat(document.getElementById('ice-camp-target')?.value) || 0;
+    const rewardType = document.getElementById('ice-camp-reward-type')?.value || 'product';
+    const prodId = parseInt(document.getElementById('ice-camp-prod-id')?.value);
+    const rewardVal = parseFloat(document.getElementById('ice-camp-reward-val')?.value) || 0;
+    const rewardText = document.getElementById('ice-camp-reward')?.value.trim() || (rewardType === 'product' ? rewardVal + ' পিস ফ্রি' : '৳' + rewardVal + ' নগদ');
+
+    const isAllMonths = document.getElementById('ice-camp-all-months-chk')?.checked;
+    const specificMonth = isAllMonths ? 'all' : (document.getElementById('ice-camp-specific-month')?.value || getCurrentYM());
+
+    if (!name || target <= 0) {
+      alert('⚠️ ক্যাম্পেইনের নাম এবং টার্গেট টাকা লিখুন!');
+      return;
+    }
+
+    if (!Array.isArray(iceDB.campaigns)) iceDB.campaigns = [];
+    iceDB.campaigns.push({
+      id: Date.now(),
+      name,
+      target,
+      reward: rewardText,
+      rewardType,
+      productId: prodId,
+      rewardVal,
+      targetMonth: specificMonth
+    });
+
+    document.getElementById('ice-camp-name').value = '';
+    document.getElementById('ice-camp-target').value = '';
+    document.getElementById('ice-camp-reward').value = '';
+    if (typeof window.iceSaveDB === 'function') window.iceSaveDB();
+    alert(`✅ "${name}" ক্যাম্পেইনটি (${formatMonthLabel(specificMonth)}) জন্য সেভ হয়েছে!`);
+  };
+
+  // সেটিংসের ক্যাম্পেইন টেবিলে কোন মাসের ক্যাম্পেইন তা দেখানো
+  function renderCampaignRulesWithMonthColumn() {
+    const tbody = document.getElementById('ice-campaign-rules-body');
+    if (!tbody || typeof window.iceDB === 'undefined') return;
+
+    const sorted = [...(iceDB.campaigns || [])].sort((a, b) => (a.target || 0) - (b.target || 0));
+    tbody.innerHTML = sorted.map(c => {
+      const mLabel = formatMonthLabel(c.targetMonth || 'all');
+      return `
+        <tr>
+          <td><strong>${c.name}</strong><br><span style="background:#ede9fe; color:#5b21b6; padding:2px 6px; border-radius:4px; font-size:11px; font-weight:bold;">📅 ${mLabel}</span></td>
+          <td>৳${c.target}</td>
+          <td>${c.reward}</td>
+          <td><button type="button" class="btn btn-danger btn-sm" onclick="iceDeleteCampaignRule(${c.id})">X</button></td>
+        </tr>
+      `;
+    }).join('');
+  }
+
+  // নির্দিষ্ট মাসের ক্যাম্পেইন অনুযায়ী কাস্টমারের ক্যাম্পেইন তথ্য বের করা
+  window.iceGetCustomerCampaignInfo = function(spend, targetYM) {
+    const activeYM = targetYM || iceDB.settings?.activeCampaignMonth || getCurrentYM();
+    const applicable = (iceDB.campaigns || []).filter(c =>
+      !c.targetMonth || c.targetMonth === 'all' || c.targetMonth === activeYM
+    ).sort((a, b) => (a.target || 0) - (b.target || 0));
+
+    let current = null, next = null;
+    for (let c of applicable) {
+      if (spend >= c.target) current = c;
+      else if (!next) next = c;
+    }
+    return { current, next, needed: next ? (next.target - spend) : 0 };
+  };
+
+  // মাসিক ক্যাম্পেইন কন্ট্রোল টেবিলেও শুধুমাত্র ওই মাসের জন্য সেট করা ক্যাম্পেইনগুলোই দেখাবে
+  const prevRenderCustomersTab = window.iceRefreshAllUI;
+  window.iceRefreshAllUI = function() {
+    if (typeof prevRenderCustomersTab === 'function') prevRenderCustomersTab();
+    upgradeCampaignSettingsWithMonth();
+    renderCampaignRulesWithMonthColumn();
+    filterMonthlyCampaignRedeemButtonsByMonth();
+    renderDeliverymanSalaryPaymentCard();
+  };
+
+  function filterMonthlyCampaignRedeemButtonsByMonth() {
+    const monthlyBox = document.getElementById('ice-monthly-campaign-manager');
+    if (!monthlyBox || typeof window.iceDB === 'undefined') return;
+    const activeYM = iceDB.settings?.activeCampaignMonth || getCurrentYM();
+
+    // ওই মাসের জন্য প্রযোজ্য ক্যাম্পেইনগুলো ছাড়া অন্য মাসের ক্যাম্পেইন বাটন লুকানো
+    const validCamps = (iceDB.campaigns || []).filter(c =>
+      !c.targetMonth || c.targetMonth === 'all' || c.targetMonth === activeYM
+    );
+    const validNames = new Set(validCamps.map(c => c.name));
+
+    monthlyBox.querySelectorAll('button[onclick*="iceRedeemMonthlyCampaignFixed"]').forEach(btn => {
+      const txt = btn.innerText || '';
+      const isAllowed = Array.from(validNames).some(vName => txt.includes(vName));
+      if (!isAllowed) btn.remove();
+    });
+  }
+
+  // =========================================================================
+  // ২. ডেলিভারিম্যানের দৈনিক ও মাসিক চুক্তিতে বেতন পেমেন্ট ও মূল ব্যালেন্স কর্তন
+  // =========================================================================
+  function renderDeliverymanSalaryPaymentCard() {
+    if (typeof window.iceDB === 'undefined') return;
+    if (typeof iceUserRole !== 'undefined' && iceUserRole !== 'owner') return;
+
+    // '📊 রিপোর্ট ও চার্ট' ট্যাব অথবা '💸 দৈনিক খরচ' ট্যাবে বসানো
+    const targetTab = document.getElementById('ice-reports') || document.getElementById('ice-expenses');
+    if (!targetTab) return;
+
+    let box = document.getElementById('ice-deliveryman-salary-payment-card');
+    if (!box) {
+      box = document.createElement('div');
+      box.id = 'ice-deliveryman-salary-payment-card';
+      box.className = 'card';
+      box.style.cssText = 'margin-bottom:14px; border-top:4px solid #0d9488; background:#f0fdfa;';
+      targetTab.insertBefore(box, targetTab.firstChild);
+    }
+
+    const staffList = iceDB.staffUsers || [];
+    const staffOptions = staffList.length > 0
+      ? staffList.map(s => `<option value="${s.name}">🚐 ${s.name} (${s.route || 'সব রুট'})</option>`).join('')
+      : '<option value="ডেলিভারিম্যান">ডেলিভারিম্যান</option>';
+
+    const todayStr = (typeof iceTodayStr === 'function') ? iceTodayStr() : new Date().toISOString().split('T')[0];
+    const payments = Array.isArray(iceDB.staffSalaryPayments) ? iceDB.staffSalaryPayments : [];
+
+    let totalPaidSalary = 0;
+    const rowsHtml = payments.map(p => {
+      totalPaidSalary += Number(p.amount) || 0;
+      const typeBadge = p.contractType === 'daily'
+        ? '<span style="background:#e0f2fe; color:#0369a1; padding:2px 7px; border-radius:5px; font-size:11.5px; font-weight:bold;">📅 দৈনিক চুক্তি</span>'
+        : '<span style="background:#ede9fe; color:#5b21b6; padding:2px 7px; border-radius:5px; font-size:11.5px; font-weight:bold;">📆 মাসিক চুক্তি</span>';
+
+      return `
+        <tr style="border-bottom:1px solid #ccfbf1; background:#fff;">
+          <td style="padding:7px;">${p.date}</td>
+          <td style="padding:7px;"><strong>${p.staffName}</strong></td>
+          <td style="padding:7px;">${typeBadge}</td>
+          <td style="padding:7px;">${p.periodNote || '-'}</td>
+          <td style="padding:7px; text-align:right; font-weight:800; color:#dc2626;">৳${p.amount}</td>
+          <td style="padding:7px; text-align:center;">
+            <button type="button" class="btn btn-danger btn-sm" onclick="iceDeleteDeliverymanSalary('${p.id}')" title="মুছুন ও ব্যালেন্স ফেরত নিন">🗑️</button>
+          </td>
+        </tr>
+      `;
+    }).join('');
+
+    box.innerHTML = `
+      <div class="card-header" style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
+        <h2 style="color:#0f766e; margin:0;">💵 ডেলিভারিম্যান বেতন পেমেন্ট (দৈনিক ও মাসিক চুক্তি)</h2>
+        <span style="background:#ccfbf1; color:#115e59; padding:4px 10px; border-radius:6px; font-weight:bold; font-size:13px;">মোট বেতন প্রদান: ৳${totalPaidSalary}</span>
+      </div>
+
+      <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(155px, 1fr)); gap:8px; margin-bottom:10px;">
+        <div>
+          <label style="font-size:12px; font-weight:bold; display:block; margin-bottom:3px;">তারিখ *</label>
+          <input type="date" id="ice-sal-pay-date" value="${todayStr}">
+        </div>
+        <div>
+          <label style="font-size:12px; font-weight:bold; display:block; margin-bottom:3px;">ডেলিভারিম্যান *</label>
+          <select id="ice-sal-pay-staff" style="font-weight:bold;">${staffOptions}</select>
+        </div>
+        <div>
+          <label style="font-size:12px; font-weight:bold; display:block; margin-bottom:3px;">চুক্তির ধরন *</label>
+          <select id="ice-sal-pay-type" style="font-weight:bold;" onchange="document.getElementById('ice-sal-pay-note').placeholder = this.value === 'daily' ? 'যেমন: ১ দিনের হাজিরা বেতন' : 'যেমন: ডিসেম্বর ২০২৬ বেতন';">
+            <option value="daily">📅 দৈনিক চুক্তি (Daily)</option>
+            <option value="monthly">📆 মাসিক চুক্তি (Monthly)</option>
+          </select>
+        </div>
+        <div>
+          <label style="font-size:12px; font-weight:bold; display:block; margin-bottom:3px;">বেতনের টাকা (৳) *</label>
+          <input type="number" id="ice-sal-pay-amount" placeholder="যেমন: 500 বা 12000" min="1" style="font-weight:bold;">
+        </div>
+        <div>
+          <label style="font-size:12px; font-weight:bold; display:block; margin-bottom:3px;">মাসের নাম / নোট</label>
+          <input type="text" id="ice-sal-pay-note" placeholder="যেমন: ১ দিনের হাজিরা বেতন">
+        </div>
+      </div>
+
+      <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:12px;">
+        <small style="color:#0f766e; font-weight:bold;">✅ পেমেন্ট নিশ্চিত করলে আপনার "আজকের ক্যাশ ইন হ্যান্ড" ও নিট লাভ থেকে স্বয়ংক্রিয়ভাবে টাকা কর্তন হবে।</small>
+        <button type="button" class="btn btn-success" style="font-weight:bold;" onclick="iceSubmitDeliverymanSalary()">✅ বেতন পরিশোধ করুন (মূল ব্যালেন্স থেকে কাটুন)</button>
+      </div>
+
+      <div style="overflow-x:auto;">
+        <table style="width:100%; border-collapse:collapse; font-size:13px;">
+          <thead>
+            <tr style="background:#ccfbf1; color:#115e59;">
+              <th style="padding:7px; text-align:left;">তারিখ</th>
+              <th style="padding:7px; text-align:left;">ডেলিভারিম্যান</th>
+              <th style="padding:7px; text-align:left;">চুক্তির ধরন</th>
+              <th style="padding:7px; text-align:left;">বিবরণ</th>
+              <th style="padding:7px; text-align:right;">পরিমাণ</th>
+              <th style="padding:7px; text-align:center;">মুছুন</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${rowsHtml || '<tr><td colspan="6" style="text-align:center; padding:12px; color:#64748b;">এখনো কোনো বেতন পরিশোধ করা হয়নি।</td></tr>'}
+          </tbody>
+        </table>
+      </div>
+    `;
+  }
+
+  window.iceSubmitDeliverymanSalary = function() {
+    if (typeof window.iceDB === 'undefined') return;
+    const date = document.getElementById('ice-sal-pay-date')?.value || ((typeof iceTodayStr === 'function') ? iceTodayStr() : new Date().toISOString().split('T')[0]);
+    const staffName = document.getElementById('ice-sal-pay-staff')?.value || '';
+    const contractType = document.getElementById('ice-sal-pay-type')?.value || 'daily';
+    const amount = parseFloat(document.getElementById('ice-sal-pay-amount')?.value) || 0;
+    const periodNote = (document.getElementById('ice-sal-pay-note')?.value || '').trim();
+
+    if (!staffName || amount <= 0) {
+      alert('⚠️ অনুগ্রহ করে ডেলিভারিম্যান এবং সঠিক টাকার পরিমাণ লিখুন!');
+      return;
+    }
+
+    const typeLabel = contractType === 'daily' ? 'দৈনিক চুক্তি বেতন' : 'মাসিক চুক্তি বেতন';
+    if (!confirm(`💵 ডেলিভারিম্যান: ${staffName}\n📋 ধরন: ${typeLabel}\n💰 পরিমাণ: ৳${amount}\n\nবেতন পরিশোধ করলে আপনার মূল ক্যাশ ব্যালেন্স থেকে ৳${amount} কর্তন হবে। আপনি কি নিশ্চিত?`)) return;
+
+    const payId = 'SAL-' + Date.now();
+    const expId = 'EXP-SAL-' + Date.now();
+
+    if (!Array.isArray(iceDB.staffSalaryPayments)) iceDB.staffSalaryPayments = [];
+    if (!Array.isArray(iceDB.expenses)) iceDB.expenses = [];
+
+    iceDB.staffSalaryPayments.unshift({
+      id: payId,
+      expenseId: expId,
+      date: date,
+      staffName: staffName,
+      contractType: contractType,
+      amount: amount,
+      periodNote: periodNote || typeLabel
+    });
+
+    // মূল ক্যাশ ব্যালেন্স (Cash in Hand) ও দৈনিক খরচ খাতায় যুক্ত করা যাতে ব্যালেন্স থেকে কর্তন হয়
+    iceDB.expenses.unshift({
+      id: expId,
+      date: date,
+      category: 'ড্রাইভার ও স্টাফ নাস্তা/বেতন',
+      note: `${typeLabel} — ${staffName}${periodNote ? ' (' + periodNote + ')' : ''}`,
+      amount: amount,
+      salaryPaymentId: payId
+    });
+
+    document.getElementById('ice-sal-pay-amount').value = '';
+    document.getElementById('ice-sal-pay-note').value = '';
+
+    if (typeof window.iceSaveDB === 'function') window.iceSaveDB();
+    alert(`✅ "${staffName}"-কে ৳${amount} বেতন পরিশোধ করা হয়েছে এবং আপনার মূল ক্যাশ ব্যালেন্স থেকে কর্তন সম্পন্ন হয়েছে!`);
+  };
+
+  window.iceDeleteDeliverymanSalary = function(payId) {
+    if (!confirm('আপনি কি এই বেতন পেমেন্টটি মুছে ফেলতে চান? মুছে ফেললে মূল ব্যালেন্স থেকে কাটা টাকা ফেরত যোগ হবে।')) return;
+    if (!Array.isArray(iceDB.staffSalaryPayments)) return;
+
+    const target = iceDB.staffSalaryPayments.find(p => p.id === payId);
+    iceDB.staffSalaryPayments = iceDB.staffSalaryPayments.filter(p => p.id !== payId);
+
+    if (target && Array.isArray(iceDB.expenses)) {
+      iceDB.expenses = iceDB.expenses.filter(e => e.id !== target.expenseId && e.salaryPaymentId !== payId);
+    }
+
+    if (typeof window.iceSaveDB === 'function') window.iceSaveDB();
+  };
+
+  // Firebase ক্লাউড সিঙ্কে staffSalaryPayments যুক্ত রাখা
+  const prevMergeForSal = window.iceMergeCloudDataSafely;
+  window.iceMergeCloudDataSafely = function(cloudDB) {
+    let changed = (typeof prevMergeForSal === 'function') ? prevMergeForSal(cloudDB) : false;
+    if (!cloudDB || typeof cloudDB !== 'object' || typeof window.iceDB === 'undefined') return changed;
+
+    if (Array.isArray(cloudDB.staffSalaryPayments)) {
+      if (!Array.isArray(iceDB.staffSalaryPayments)) iceDB.staffSalaryPayments = [];
+      const map = new Map();
+      iceDB.staffSalaryPayments.forEach(item => map.set(String(item.id), item));
+      cloudDB.staffSalaryPayments.forEach(cItem => {
+        if (!map.has(String(cItem.id))) {
+          map.set(String(cItem.id), cItem);
+          changed = true;
+        }
+      });
+      iceDB.staffSalaryPayments = Array.from(map.values());
+    }
+    return changed;
+  };
+
+  setTimeout(() => {
+    upgradeCampaignSettingsWithMonth();
+    renderCampaignRulesWithMonthColumn();
+    renderDeliverymanSalaryPaymentCard();
+  }, 1500);
+})();
+</script>
 
 </body>
 </html>
