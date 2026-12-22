@@ -32029,6 +32029,353 @@ setTimeout(function initIceCreamModuleFinal() {
   setTimeout(renderCampaignRedeemHistoryInsideMonthlyCard, 1500);
 })();
 </script>
+<!-- ==================== অল-ইন-ওয়ান ফিক্স: স্থায়ী ডিলিট/আনডু, ক্যাম্পেইন ডিলিট বাটন ও মেনুবার আপডেট ==================== -->
+<style>
+  /* আইসক্রিম ডিস্ট্রিবিউশনকে ডিফল্ট রাজকীয় নীল বাটন হিসেবে হাইলাইট করা */
+  .navbar button.ice-royal-blue-main-btn,
+  .navbar a.ice-royal-blue-main-btn {
+    background: linear-gradient(135deg, #1d4ed8 0%, #1e40af 100%) !important;
+    color: #ffffff !important;
+    font-weight: 800 !important;
+    border: 1.5px solid #93c5fd !important;
+    border-radius: 8px !important;
+    padding: 7px 13px !important;
+    box-shadow: 0 2px 6px rgba(29, 78, 216, 0.35) !important;
+    display: inline-flex !important;
+    align-items: center !important;
+    gap: 5px !important;
+  }
+  .navbar button.ice-royal-blue-main-btn:hover,
+  .navbar a.ice-royal-blue-main-btn:hover {
+    background: linear-gradient(135deg, #1e40af 0%, #172554 100%) !important;
+  }
+
+  /* অল ফাংশন ড্রপডাউনে মাউস ধরলে (Hover) ড্রপডাউন মেনু খোলা */
+  .ice-all-func-dropdown-wrap {
+    position: relative !important;
+    display: inline-block !important;
+  }
+  .ice-all-func-dropdown-wrap:hover .ice-all-func-dropdown-menu,
+  .ice-all-func-dropdown-wrap.open .ice-all-func-dropdown-menu {
+    display: block !important;
+  }
+  .ice-all-func-dropdown-menu {
+    display: none;
+    position: absolute;
+    top: 100%;
+    left: 0;
+    min-width: 220px;
+    background: #ffffff;
+    border: 1px solid #cbd5e1;
+    border-radius: 8px;
+    box-shadow: 0 10px 25px rgba(0, 0, 0, 0.18);
+    z-index: 99999;
+    padding: 6px;
+  }
+  .ice-all-func-dropdown-menu button,
+  .ice-all-func-dropdown-menu a {
+    display: block !important;
+    width: 100% !important;
+    text-align: left !important;
+    background: transparent !important;
+    color: #0f172a !important;
+    padding: 8px 11px !important;
+    border: none !important;
+    border-radius: 6px !important;
+    font-size: 13.5px !important;
+    font-weight: 600 !important;
+    cursor: pointer !important;
+    margin: 2px 0 !important;
+    box-shadow: none !important;
+  }
+  .ice-all-func-dropdown-menu button:hover,
+  .ice-all-func-dropdown-menu a:hover {
+    background: #eff6ff !important;
+    color: #1d4ed8 !important;
+  }
+</style>
+
+<script>
+(function combinedPermanentDeleteAndNavbarFix() {
+  // =========================================================================
+  // অংশ ১: ডেলিভারিম্যান অটো-বেতন ও ক্যাম্পেইন ভাঙানো স্থায়ী ডিলিট/আনডু ফিক্স
+  // =========================================================================
+  function getDeletedSet() {
+    if (typeof window.iceDB === 'undefined') return new Set();
+    if (!Array.isArray(iceDB.deletedIds)) iceDB.deletedIds = [];
+    return new Set(iceDB.deletedIds.map(String));
+  }
+
+  function markAsPermanentlyDeleted(id) {
+    if (!id || typeof window.iceDB === 'undefined') return;
+    if (!Array.isArray(iceDB.deletedIds)) iceDB.deletedIds = [];
+    const strId = String(id);
+    if (!iceDB.deletedIds.includes(strId)) {
+      iceDB.deletedIds.push(strId);
+    }
+  }
+
+  // ১. ডেলিভারিম্যান অটো-বেতন স্থায়ীভাবে মুছে ফেলা
+  window.iceDeleteAutoSalaryRecord = function(payId) {
+    if (!confirm('আপনি কি এই অটো-বেতন এন্ট্রিটি চিরতরে মুছে ফেলতে চান? মুছে ফেললে মূল ক্যাশ ব্যালেন্স থেকে কাটা টাকা ফেরত যোগ হবে।')) return;
+    if (!Array.isArray(iceDB.staffSalaryPayments)) return;
+
+    const target = iceDB.staffSalaryPayments.find(p => String(p.id) === String(payId));
+    markAsPermanentlyDeleted(payId);
+    if (target && target.expenseId) markAsPermanentlyDeleted(target.expenseId);
+
+    iceDB.staffSalaryPayments = iceDB.staffSalaryPayments.filter(p => String(p.id) !== String(payId));
+
+    if (Array.isArray(iceDB.expenses)) {
+      iceDB.expenses = iceDB.expenses.filter(e =>
+        (!target || String(e.id) !== String(target.expenseId)) &&
+        String(e.salaryPaymentId) !== String(payId)
+      );
+    }
+
+    if (typeof window.iceSaveDB === 'function') window.iceSaveDB();
+    if (typeof window.iceRefreshAllUI === 'function') window.iceRefreshAllUI();
+  };
+
+  window.iceDeleteStaffSalaryPayment = window.iceDeleteAutoSalaryRecord;
+  window.iceDeleteDeliverymanSalary = window.iceDeleteAutoSalaryRecord;
+
+  // ২. ক্যাম্পেইন ভাঙানো স্থায়ীভাবে আনডু (Undo) বা ডিলিট (Delete) করা
+  window.iceUndoOrDeleteCampaignRedemption = function(redId, isUndoMode) {
+    const msg = isUndoMode
+      ? 'আপনি কি নিশ্চিত এই ক্যাম্পেইন পুরস্কারটি আনডু (Undo) করতে চান? এতে স্টক ও খরচ আগের অবস্থায় ফিরে যাবে এবং রেকর্ডটি মুছে যাবে।'
+      : 'আপনি কি নিশ্চিত এই ক্যাম্পেইন ভাঙানোর রেকর্ডটি চিরতরে ডিলিট (Delete) করতে চান?';
+    if (!confirm(msg)) return;
+
+    if (!Array.isArray(iceDB.campaignRedemptions)) return;
+    const rec = iceDB.campaignRedemptions.find(r => String(r.id) === String(redId) || String(r.memoId) === String(redId));
+    if (!rec) return;
+
+    markAsPermanentlyDeleted(rec.id);
+    if (rec.memoId) markAsPermanentlyDeleted(rec.memoId);
+    if (rec.expenseId) markAsPermanentlyDeleted(rec.expenseId);
+
+    if (isUndoMode && rec.rewardType === 'product' && rec.productId && rec.rewardPieces > 0) {
+      const prod = (iceDB.products || []).find(p => Number(p.id) === Number(rec.productId));
+      if (prod) {
+        prod.stockPieces = (Number(prod.stockPieces) || 0) + Number(rec.rewardPieces);
+      }
+    }
+
+    if (Array.isArray(iceDB.expenses)) {
+      iceDB.expenses = iceDB.expenses.filter(e =>
+        String(e.id) !== String(rec.expenseId) &&
+        !(e.note && rec.memoId && String(e.note).includes(String(rec.memoId)))
+      );
+    }
+
+    iceDB.campaignRedemptions = iceDB.campaignRedemptions.filter(r =>
+      String(r.id) !== String(rec.id) && String(r.memoId) !== String(rec.memoId)
+    );
+
+    if (typeof window.iceSaveDB === 'function') window.iceSaveDB();
+    if (typeof window.iceRefreshAllUI === 'function') window.iceRefreshAllUI();
+    alert(isUndoMode ? '✅ ক্যাম্পেইন পুরস্কার সফলভাবে আনডু হয়েছে!' : '✅ রেকর্ডটি চিরতরে ডিলিট হয়েছে!');
+  };
+
+  window.iceUndoCampaignRedemption = function(id) {
+    window.iceUndoOrDeleteCampaignRedemption(id, true);
+  };
+
+  // ৩. ক্যাম্পেইন ভাঙানোর ইতিহাস টেবিলগুলোতে ডিলিট বাটন যোগ করা
+  function injectDeleteButtonsInCampaignHistory() {
+    const tbody = document.getElementById('ice-campaign-redemption-history-body') ||
+                  document.getElementById('ice-camp-history-body');
+    if (tbody && typeof window.iceDB !== 'undefined') {
+      Array.from(tbody.rows).forEach(tr => {
+        if (tr.dataset.delBtnAdded === '1') return;
+        const actionCell = tr.cells[tr.cells.length - 1];
+        if (!actionCell) return;
+
+        const undoBtn = actionCell.querySelector('button');
+        let recId = '';
+        if (undoBtn && undoBtn.getAttribute('onclick')) {
+          const m = undoBtn.getAttribute('onclick').match(/['"]?([A-Za-z0-9_-]+)['"]?/);
+          if (m) recId = m[1];
+        }
+        if (!recId) {
+          const firstTxt = (tr.cells[0]?.innerText || '').trim();
+          const found = (iceDB.campaignRedemptions || []).find(r =>
+            firstTxt.includes(String(r.memoId)) || firstTxt.includes(String(r.id))
+          );
+          if (found) recId = found.id;
+        }
+
+        if (recId) {
+          if (undoBtn) {
+            undoBtn.setAttribute('onclick', `iceUndoOrDeleteCampaignRedemption('${recId}', true)`);
+          }
+          const delBtn = document.createElement('button');
+          delBtn.type = 'button';
+          delBtn.className = 'btn btn-danger btn-sm';
+          delBtn.style.marginLeft = '4px';
+          delBtn.innerHTML = '🗑️ ডিলিট';
+          delBtn.onclick = function() {
+            window.iceUndoOrDeleteCampaignRedemption(recId, false);
+          };
+          actionCell.appendChild(delBtn);
+          tr.dataset.delBtnAdded = '1';
+        }
+      });
+    }
+
+    const monthlyHist = document.getElementById('ice-monthly-redeem-receipt-list');
+    if (monthlyHist && typeof window.iceDB !== 'undefined') {
+      monthlyHist.querySelectorAll('tbody tr').forEach(tr => {
+        if (tr.dataset.delBtnAdded === '1') return;
+        const actionCell = tr.cells[tr.cells.length - 1];
+        const firstTxt = (tr.cells[0]?.innerText || '').trim();
+        const found = (iceDB.campaignRedemptions || []).find(r =>
+          firstTxt.includes(String(r.memoId)) || firstTxt.includes(String(r.id))
+        );
+        if (actionCell && found) {
+          const delBtn = document.createElement('button');
+          delBtn.type = 'button';
+          delBtn.className = 'btn btn-danger btn-sm';
+          delBtn.style.marginLeft = '4px';
+          delBtn.innerHTML = '🗑️';
+          delBtn.title = 'ডিলিট করুন';
+          delBtn.onclick = function() {
+            window.iceUndoOrDeleteCampaignRedemption(found.id, false);
+          };
+          actionCell.appendChild(delBtn);
+          tr.dataset.delBtnAdded = '1';
+        }
+      });
+    }
+  }
+
+  // ৪. ক্লাউড সিঙ্কে মুছে ফেলা রেকর্ড ফিল্টার করা যাতে আর ফিরে না আসে
+  const prevMerge = window.iceMergeCloudDataSafely;
+  window.iceMergeCloudDataSafely = function(cloudDB) {
+    const changed = (typeof prevMerge === 'function') ? prevMerge(cloudDB) : false;
+    if (typeof window.iceDB === 'undefined') return changed;
+
+    const delSet = getDeletedSet();
+    if (delSet.size > 0) {
+      if (Array.isArray(iceDB.staffSalaryPayments)) {
+        iceDB.staffSalaryPayments = iceDB.staffSalaryPayments.filter(p => !delSet.has(String(p.id)));
+      }
+      if (Array.isArray(iceDB.campaignRedemptions)) {
+        iceDB.campaignRedemptions = iceDB.campaignRedemptions.filter(r =>
+          !delSet.has(String(r.id)) && !delSet.has(String(r.memoId))
+        );
+      }
+      if (Array.isArray(iceDB.expenses)) {
+        iceDB.expenses = iceDB.expenses.filter(e =>
+          !delSet.has(String(e.id)) && !delSet.has(String(e.salaryPaymentId))
+        );
+      }
+    }
+    return changed;
+  };
+
+  const prevRefresh = window.iceRefreshAllUI;
+  window.iceRefreshAllUI = function() {
+    if (typeof prevRefresh === 'function') prevRefresh();
+    const delSet = getDeletedSet();
+    if (delSet.size > 0 && typeof window.iceDB !== 'undefined') {
+      if (Array.isArray(iceDB.staffSalaryPayments)) {
+        iceDB.staffSalaryPayments = iceDB.staffSalaryPayments.filter(p => !delSet.has(String(p.id)));
+      }
+      if (Array.isArray(iceDB.campaignRedemptions)) {
+        iceDB.campaignRedemptions = iceDB.campaignRedemptions.filter(r =>
+          !delSet.has(String(r.id)) && !delSet.has(String(r.memoId))
+        );
+      }
+    }
+    setTimeout(injectDeleteButtonsInCampaignHistory, 150);
+  };
+
+  // =========================================================================
+  // অংশ ২: মেনুবারে আইসক্রিম ডিস্ট্রিবিউশন (রাজকীয় নীল) ও অল ফাংশন ড্রপডাউন
+  // =========================================================================
+  function reorganizeNavbarMenu() {
+    const navbar = document.querySelector('.navbar');
+    if (!navbar) return;
+
+    const allElements = Array.from(navbar.querySelectorAll('button, a, div, span'));
+    let allFuncTrigger = allElements.find(el =>
+      el.children.length <= 2 &&
+      /অল ফাংশন|All Function/i.test((el.textContent || '').trim()) &&
+      (el.tagName === 'BUTTON' || el.tagName === 'A' || el.classList.contains('dropdown-toggle') || el.onclick)
+    );
+
+    if (!allFuncTrigger) return;
+
+    let dropdownWrap = allFuncTrigger.parentElement;
+    let dropdownMenu = dropdownWrap ? dropdownWrap.querySelector('div, ul') : null;
+
+    if (!dropdownMenu || dropdownMenu === allFuncTrigger) {
+      const siblingMenu = allFuncTrigger.nextElementSibling;
+      if (siblingMenu && (siblingMenu.tagName === 'DIV' || siblingMenu.tagName === 'UL')) {
+        dropdownMenu = siblingMenu;
+      }
+    }
+
+    if (dropdownWrap) dropdownWrap.classList.add('ice-all-func-dropdown-wrap');
+    if (dropdownMenu) {
+      dropdownMenu.classList.add('ice-all-func-dropdown-menu');
+      allFuncTrigger.onmouseenter = function() {
+        if (dropdownWrap) dropdownWrap.classList.add('open');
+      };
+      if (dropdownWrap) {
+        dropdownWrap.onmouseleave = function() {
+          dropdownWrap.classList.remove('open');
+        };
+      }
+      allFuncTrigger.onclick = function(e) {
+        e.preventDefault();
+        e.stopPropagation();
+        if (dropdownWrap) dropdownWrap.classList.toggle('open');
+      };
+    }
+
+    const iceBtn = Array.from(navbar.querySelectorAll('button, a')).find(el =>
+      /আইসক্রিম ডিস্ট্রিবিউশন|Ice Cream Distribution/i.test((el.textContent || '').trim())
+    );
+
+    const royalBlueBtn = Array.from(navbar.querySelectorAll('button, a')).find(el =>
+      el !== iceBtn &&
+      /রাজকীয় নীল|Royal Blue/i.test((el.textContent || '').trim())
+    );
+
+    if (iceBtn) {
+      iceBtn.classList.add('ice-royal-blue-main-btn');
+      if (royalBlueBtn && royalBlueBtn.parentElement === navbar) {
+        navbar.insertBefore(iceBtn, royalBlueBtn);
+      } else if (dropdownWrap && iceBtn.parentElement !== navbar) {
+        navbar.insertBefore(iceBtn, dropdownWrap);
+      }
+    }
+
+    if (royalBlueBtn && dropdownMenu && royalBlueBtn.parentElement !== dropdownMenu) {
+      royalBlueBtn.classList.remove('ice-royal-blue-main-btn');
+      dropdownMenu.insertBefore(royalBlueBtn, dropdownMenu.firstChild);
+    }
+  }
+
+  setTimeout(() => {
+    injectDeleteButtonsInCampaignHistory();
+    reorganizeNavbarMenu();
+  }, 500);
+  setTimeout(() => {
+    injectDeleteButtonsInCampaignHistory();
+    reorganizeNavbarMenu();
+  }, 1600);
+
+  document.addEventListener('click', function(e) {
+    document.querySelectorAll('.ice-all-func-dropdown-wrap.open').forEach(w => {
+      if (!w.contains(e.target)) w.classList.remove('open');
+    });
+  });
+})();
+</script>
 
 </body>
 </html>
