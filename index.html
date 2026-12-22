@@ -31749,6 +31749,78 @@ setTimeout(function initIceCreamModuleFinal() {
   setTimeout(renderAutoDeliverymanSalaryHistoryCard, 1600);
 })();
 </script>
+<!-- ==================== অটো-বেতন তালিকা সংক্ষিপ্ত, স্ক্রলযোগ্য ও মাস-ফিল্টার সিস্টেম ==================== -->
+<script>
+(function makeAutoSalaryTableCompactAndMonthFiltered() {
+  function applyCompactSalaryView() {
+    const box = document.getElementById('ice-deliveryman-salary-payment-card');
+    if (!box || typeof window.iceDB === 'undefined') return;
+
+    const now = new Date();
+    const curYM = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+
+    // ১. টেবিল কন্টেইনারকে নির্দিষ্ট উচ্চতায় (250px) স্ক্রলযোগ্য করা যাতে পেজ লম্বা না হয়
+    const tableWrap = box.querySelector('div[style*="overflow-x:auto"]');
+    if (tableWrap) {
+      tableWrap.style.maxHeight = '250px';
+      tableWrap.style.overflowY = 'auto';
+      tableWrap.style.border = '1px solid #99f6e4';
+      tableWrap.style.borderRadius = '6px';
+    }
+
+    // ২. হেডারে মাস ফিল্টার যুক্ত করা (ডিফল্টভাবে চলতি মাস দেখাবে)
+    const header = box.querySelector('.card-header');
+    if (header && !document.getElementById('ice-auto-sal-month-filter')) {
+      const filterWrap = document.createElement('div');
+      filterWrap.style.cssText = 'display:flex; gap:6px; align-items:center; flex-wrap:wrap;';
+      filterWrap.innerHTML = `
+        <input type="month" id="ice-auto-sal-month-filter" value="${curYM}" style="padding:4px 8px; font-size:12.5px; font-weight:bold; border-radius:6px; border:1.5px solid #0d9488; max-width:155px;" onchange="filterAutoSalaryRowsByMonth()">
+        <button type="button" class="btn btn-sm" style="background:#0f766e; color:#fff; font-size:12px;" onclick="document.getElementById('ice-auto-sal-month-filter').value=''; filterAutoSalaryRowsByMonth();">সব মাস</button>
+      `;
+      header.appendChild(filterWrap);
+    }
+
+    filterAutoSalaryRowsByMonth();
+  }
+
+  window.filterAutoSalaryRowsByMonth = function() {
+    const box = document.getElementById('ice-deliveryman-salary-payment-card');
+    const monthInp = document.getElementById('ice-auto-sal-month-filter');
+    if (!box || !monthInp) return;
+
+    const selectedYM = monthInp.value; // খালি থাকলে সব মাস দেখাবে
+    const tbody = box.querySelector('tbody');
+    if (!tbody) return;
+
+    let filteredSum = 0;
+    Array.from(tbody.rows).forEach(tr => {
+      if (tr.cells.length < 6) return;
+      const rowDate = (tr.cells[0]?.innerText || '').trim();
+      const amtText = (tr.cells[5]?.innerText || '').replace(/[^0-9.]/g, '');
+      const amt = parseFloat(amtText) || 0;
+
+      if (!selectedYM || rowDate.startsWith(selectedYM)) {
+        tr.style.display = '';
+        filteredSum += amt;
+      } else {
+        tr.style.display = 'none';
+      }
+    });
+
+    const badge = box.querySelector('.card-header span');
+    if (badge) {
+      badge.innerText = (selectedYM ? `এই মাসে বেতন কর্তন: ৳${filteredSum}` : `সর্বমোট বেতন কর্তন: ৳${filteredSum}`);
+    }
+  };
+
+  setTimeout(applyCompactSalaryView, 1800);
+  const prevRefresh = window.iceRefreshAllUI;
+  window.iceRefreshAllUI = function() {
+    if (typeof prevRefresh === 'function') prevRefresh();
+    setTimeout(applyCompactSalaryView, 100);
+  };
+})();
+</script>
 
 </body>
 </html>
