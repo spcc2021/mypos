@@ -30823,6 +30823,64 @@ setTimeout(function initIceCreamModuleFinal() {
   setInterval(syncShopkeeperAnnualRankCard, 2500);
 })();
 </script>
+<script>
+(function fixCampaignTabMountBug() {
+  function mountMonthlyAndAnnualCampaignCards() {
+    // আপনার ফাইলের আসল ক্যাম্পেইন ট্যাব (ice-campaign বা ice-campaigns) খুঁজে নেওয়া
+    const realCampTab = document.getElementById('ice-campaign') || document.getElementById('ice-campaigns');
+    if (!realCampTab) return;
+
+    // যদি আগে কোথাও তৈরি হয়ে থাকে তবে সেটিকে আসল ট্যাবের ভেতরে নিয়ে আসা, নতুবা নতুন করে রেন্ডার করা
+    const monthlyBox = document.getElementById('ice-monthly-campaign-manager');
+    const annualBox = document.getElementById('ice-annual-leaderboard-card');
+
+    if (monthlyBox && monthlyBox.parentElement !== realCampTab) {
+      realCampTab.insertBefore(monthlyBox, realCampTab.firstChild);
+    }
+    if (annualBox && annualBox.parentElement !== realCampTab) {
+      if (monthlyBox && monthlyBox.nextSibling) {
+        realCampTab.insertBefore(annualBox, monthlyBox.nextSibling);
+      } else {
+        realCampTab.insertBefore(annualBox, realCampTab.firstChild);
+      }
+    }
+
+    // যাদের কোডে ice-campaigns লেখা ছিল তাদের জন্য অস্থায়ীভাবে আইডি ব্রিজ তৈরি করে রিফ্রেশ চালানো
+    if (!document.getElementById('ice-campaigns')) {
+      const dummy = document.createElement('div');
+      dummy.id = 'ice-campaigns';
+      dummy.style.display = 'none';
+      document.body.appendChild(dummy);
+
+      if (typeof window.iceRefreshAllUI === 'function') {
+        window.iceRefreshAllUI();
+      }
+
+      const mCreated = document.getElementById('ice-monthly-campaign-manager');
+      const aCreated = document.getElementById('ice-annual-leaderboard-card');
+      if (mCreated) realCampTab.insertBefore(mCreated, realCampTab.firstChild);
+      if (aCreated) {
+        if (mCreated && mCreated.nextSibling) {
+          realCampTab.insertBefore(aCreated, mCreated.nextSibling);
+        } else {
+          realCampTab.insertBefore(aCreated, realCampTab.firstChild);
+        }
+      }
+      dummy.remove();
+    }
+  }
+
+  setTimeout(mountMonthlyAndAnnualCampaignCards, 600);
+  setTimeout(mountMonthlyAndAnnualCampaignCards, 1800);
+
+  // ক্যাম্পেইন সাব-ট্যাবে ক্লিক করলেও যেন সাথে সাথে আপডেট হয়
+  document.addEventListener('click', function(e) {
+    if (e.target && (e.target.id === 'ice-subnav-campaign' || (e.target.textContent || '').includes('ক্যাম্পেইন'))) {
+      setTimeout(mountMonthlyAndAnnualCampaignCards, 100);
+    }
+  });
+})();
+</script>
 
 </body>
 </html>
