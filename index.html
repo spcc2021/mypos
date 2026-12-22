@@ -31821,6 +31821,38 @@ setTimeout(function initIceCreamModuleFinal() {
   };
 })();
 </script>
+<script>
+(function moveAutoSalaryCardBelowSummaryBoxes() {
+  function repositionSalaryCard() {
+    const reportsTab = document.getElementById('ice-reports');
+    const salaryCard = document.getElementById('ice-deliveryman-salary-payment-card');
+    if (!reportsTab || !salaryCard) return;
+
+    // রিপোর্ট ট্যাবের উপরের দুটি ৪-কলামের সামারি গ্রিড খুঁজে বের করা
+    const summaryGrids = reportsTab.querySelectorAll('.ice-grid-4');
+    if (summaryGrids.length >= 2) {
+      const secondGrid = summaryGrids[1]; // যেটিতে "আজকের ক্যাশ ইন হ্যান্ড" আছে
+      if (secondGrid.nextElementSibling !== salaryCard) {
+        reportsTab.insertBefore(salaryCard, secondGrid.nextElementSibling);
+      }
+    } else if (summaryGrids.length === 1) {
+      const firstGrid = summaryGrids[0];
+      if (firstGrid.nextElementSibling !== salaryCard) {
+        reportsTab.insertBefore(salaryCard, firstGrid.nextElementSibling);
+      }
+    }
+  }
+
+  setTimeout(repositionSalaryCard, 500);
+  setTimeout(repositionSalaryCard, 1800);
+
+  const prevRefresh = window.iceRefreshAllUI;
+  window.iceRefreshAllUI = function() {
+    if (typeof prevRefresh === 'function') prevRefresh();
+    repositionSalaryCard();
+  };
+})();
+</script>
 
 </body>
 </html>
