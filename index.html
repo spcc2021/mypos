@@ -31547,6 +31547,208 @@ setTimeout(function initIceCreamModuleFinal() {
   }, 1500);
 })();
 </script>
+<!-- ==================== প্রিন্ট বাটন হাইড ফিক্স ও ভ্যান চালান ক্লোজ থেকে অটো বেতন কর্তন ==================== -->
+<style>
+  @media print {
+    /* প্রিন্টের সময় মোবাইলের নিচের মেনুবার, পপ-আপ ও অপ্রয়োজনীয় সব এলিমেন্ট সম্পূর্ণ বন্ধ রাখা */
+    #ice-mobile-bottom-nav,
+    #ice-mobile-more-drawer,
+    #ice-staff-login-modal,
+    #ice-shopkeeper-portal-app,
+    #ice-owner-shop-orders-panel,
+    #ice-owner-audit-alert-box,
+    #ice-owner-pending-shops-box,
+    #ice-global-expiry-alert,
+    #ice-staff-mobile-summary,
+    .ice-header,
+    .ice-subnav,
+    .no-print {
+      display: none !important;
+      visibility: hidden !important;
+      height: 0 !important;
+      overflow: hidden !important;
+    }
+  }
+</style>
+
+<script>
+(function initAutoChallanSalaryDeductionAndPrintFix() {
+  // ১. আগের ম্যানুয়াল বেতন পেমেন্ট কার্ডটি অটো-বেতন সামারি কার্ডে রূপান্তর করা
+  function renderAutoDeliverymanSalaryHistoryCard() {
+    if (typeof window.iceDB === 'undefined') return;
+    if (typeof iceUserRole !== 'undefined' && iceUserRole !== 'owner') return;
+
+    const targetTab = document.getElementById('ice-reports') || document.getElementById('ice-expenses');
+    if (!targetTab) return;
+
+    let box = document.getElementById('ice-deliveryman-salary-payment-card');
+    if (!box) {
+      box = document.createElement('div');
+      box.id = 'ice-deliveryman-salary-payment-card';
+      box.className = 'card';
+      box.style.cssText = 'margin-bottom:14px; border-top:4px solid #0d9488; background:#f0fdfa;';
+      targetTab.insertBefore(box, targetTab.firstChild);
+    }
+
+    const payments = Array.isArray(iceDB.staffSalaryPayments) ? iceDB.staffSalaryPayments : [];
+    let totalNetDeducted = 0;
+
+    const rowsHtml = payments.map(p => {
+      totalNetDeducted += Number(p.amount) || 0;
+      return `
+        <tr style="border-bottom:1px solid #ccfbf1; background:#fff;">
+          <td style="padding:7px;">${p.date}</td>
+          <td style="padding:7px;"><strong>🚐 ${p.staffName}</strong></td>
+          <td style="padding:7px; text-align:right; color:#0369a1;">৳${p.totalSale || 0}</td>
+          <td style="padding:7px; text-align:right; color:#15803d;">+৳${p.grossEarned || 0}</td>
+          <td style="padding:7px; text-align:right; color:#b45309;">-৳${p.deductedFine || 0}</td>
+          <td style="padding:7px; text-align:right; font-weight:800; color:#dc2626;">৳${p.amount}</td>
+          <td style="padding:7px; text-align:center;">
+            <button type="button" class="btn btn-danger btn-sm" onclick="iceDeleteAutoSalaryRecord('${p.id}')" title="মুছুন ও ব্যালেন্স ফেরত নিন">🗑️</button>
+          </td>
+        </tr>
+      `;
+    }).join('');
+
+    box.innerHTML = `
+      <div class="card-header" style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
+        <h2 style="color:#0f766e; margin:0;">💵 ডেলিভারিম্যান অটো-বেতন ও কমিশন কর্তন তালিকা (চালান ক্লোজ থেকে স্বয়ংক্রিয়)</h2>
+        <span style="background:#ccfbf1; color:#115e59; padding:4px 10px; border-radius:6px; font-weight:bold; font-size:13px;">মূল ব্যালেন্স থেকে মোট বেতন কর্তন: ৳${totalNetDeducted}</span>
+      </div>
+      <div style="font-size:12.5px; color:#115e59; margin-bottom:8px;">
+        ℹ️ ভ্যান ও রুট সেল ট্যাবে চালান ক্লোজ করার সাথে সাথেই (ফিক্সড বেতন + কমিশন − জরিমানা) হিসাব হয়ে এখানে অটোমেটিক বসে যায় এবং মূল ক্যাশ ব্যালেন্স থেকে কর্তন হয়।
+      </div>
+      <div style="overflow-x:auto;">
+        <table style="width:100%; border-collapse:collapse; font-size:13px;">
+          <thead>
+            <tr style="background:#ccfbf1; color:#115e59;">
+              <th style="padding:7px; text-align:left;">তারিখ</th>
+              <th style="padding:7px; text-align:left;">ডেলিভারিম্যান</th>
+              <th style="padding:7px; text-align:right;">মোট সেল</th>
+              <th style="padding:7px; text-align:right;">বেতন+কমিশন</th>
+              <th style="padding:7px; text-align:right;">জরিমানা বাদ</th>
+              <th style="padding:7px; text-align:right;">নিট বেতন কর্তন</th>
+              <th style="padding:7px; text-align:center;">মুছুন</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${rowsHtml || '<tr><td colspan="7" style="text-align:center; padding:12px; color:#64748b;">এখনো কোনো চালান ক্লোজ থেকে অটো-বেতন তৈরি হয়নি।</td></tr>'}
+          </tbody>
+        </table>
+      </div>
+    `;
+  }
+
+  // ২. চালান ক্লোজ ফাংশনকে অটো-বেতন ও মূল ব্যালেন্স কর্তনের সাথে যুক্ত করা
+  const prevFinalizeVanChallan = window.iceFinalizeVanChallanDay;
+  window.iceFinalizeVanChallanDay = function(date, vanMan) {
+    // মূল চালান ক্লোজ ফাংশন আগে চলবে
+    if (typeof prevFinalizeVanChallan === 'function') {
+      prevFinalizeVanChallan(date, vanMan);
+    }
+
+    // চালানটি সফলভাবে ক্লোজ হয়েছে কি না তা যাচাই করা
+    const loadsAfter = (iceDB.vanLoads || []).filter(v => v.date === date && v.vanMan === vanMan);
+    const isNowSettled = loadsAfter.length > 0 && loadsAfter.every(l => l.finalSettled);
+    if (!isNowSettled) return;
+
+    // ওই দিনের ফিক্সড বেতন + কমিশন এবং জরিমানা/ঘাটতি হিসাব বের করা
+    const breakdown = (typeof window.iceCalculateSalesmanEarningBreakdown === 'function')
+      ? window.iceCalculateSalesmanEarningBreakdown(vanMan, date, date)
+      : { totalRangeSale: 0, totalFixedSalaryTk: 0, totalDailyCommTk: 0, totalDeduction: 0, netPayableSalary: 0 };
+
+    const grossEarned = (Number(breakdown.totalFixedSalaryTk) || 0) + (Number(breakdown.totalDailyCommTk) || 0);
+    const totalFine = Number(breakdown.totalDeduction) || 0;
+    const netSalaryPayable = Math.max(0, grossEarned - totalFine);
+
+    if (!Array.isArray(iceDB.staffSalaryPayments)) iceDB.staffSalaryPayments = [];
+    if (!Array.isArray(iceDB.expenses)) iceDB.expenses = [];
+    if (!Array.isArray(iceDB.deliverymanLedger)) iceDB.deliverymanLedger = [];
+
+    // একই তারিখ ও ডেলিভারিম্যানের পুরোনো অটো-বেতন থাকলে আগে পরিষ্কার করা (যাতে ডাবল না হয়)
+    const autoPayId = `AUTO-SAL-${date}-${vanMan}`;
+    const autoExpId = `AUTO-EXP-${date}-${vanMan}`;
+
+    iceDB.staffSalaryPayments = iceDB.staffSalaryPayments.filter(p => p.id !== autoPayId);
+    iceDB.expenses = iceDB.expenses.filter(e => e.id !== autoExpId);
+
+    // বেতন ও কমিশন রেকর্ড সেভ করা
+    iceDB.staffSalaryPayments.unshift({
+      id: autoPayId,
+      expenseId: autoExpId,
+      date: date,
+      staffName: vanMan,
+      contractType: 'auto_challan',
+      totalSale: breakdown.totalRangeSale || 0,
+      grossEarned: grossEarned,
+      deductedFine: totalFine,
+      amount: netSalaryPayable,
+      periodNote: `চালান ক্লোজ অটো-বেতন (সেল: ৳${breakdown.totalRangeSale || 0}, কমিশন+বেতন: ৳${grossEarned}, জরিমানা বাদ: ৳${totalFine})`
+    });
+
+    // যদি জরিমানা বাদ দিয়ে ডেলিভারিম্যানের নিট বেতন ০ টাকার বেশি হয়, তবে মূল ব্যালেন্স (খরচ খাতা) থেকে অটোমেটিক কর্তন হবে
+    if (netSalaryPayable > 0) {
+      iceDB.expenses.unshift({
+        id: autoExpId,
+        date: date,
+        category: 'ড্রাইভার ও স্টাফ নাস্তা/বেতন',
+        note: `অটো-বেতন ও কমিশন — ${vanMan} (আয় ৳${grossEarned} − জরিমানা ৳${totalFine})`,
+        amount: netSalaryPayable,
+        salaryPaymentId: autoPayId
+      });
+    }
+
+    // ডেলিভারিম্যানের ব্যক্তিগত লেজারেও অর্জিত আয় সমন্বয় করে দেওয়া (যদি আগে যোগ না হয়ে থাকে)
+    const alreadyInLedger = iceDB.deliverymanLedger.some(e => e.type === 'salary_credit' && e.date === date && e.vanMan === vanMan);
+    if (!alreadyInLedger && grossEarned > 0) {
+      iceDB.deliverymanLedger.unshift({
+        id: 'SAL-LED-' + Date.now().toString().slice(-5),
+        date: date,
+        vanMan: vanMan,
+        type: 'salary_credit',
+        note: `💰 অটো স্যালারি ও কমিশন অর্জিত (${date})`,
+        debit: 0,
+        credit: grossEarned
+      });
+    }
+
+    if (typeof window.iceSaveDB === 'function') window.iceSaveDB();
+    renderAutoDeliverymanSalaryHistoryCard();
+
+    alert(
+      `💼 অটো-বেতন ও মূল ব্যালেন্স সমন্বয় সম্পন্ন (${vanMan}):\n` +
+      `• মোট বেতন + কমিশন: ৳${grossEarned}\n` +
+      `• ঘাটতি / জরিমানা বাদ: -৳${totalFine}\n` +
+      `• নিট প্রাপ্য বেতন (মূল ব্যালেন্স থেকে কর্তন): ৳${netSalaryPayable}`
+    );
+  };
+
+  // অটো-বেতন রেকর্ড মুছলে মূল ব্যালেন্সে টাকা ফেরত যোগ করা
+  window.iceDeleteAutoSalaryRecord = function(payId) {
+    if (!confirm('আপনি কি এই অটো-বেতন এন্ট্রিটি মুছে ফেলতে চান? মুছে ফেললে মূল ক্যাশ ব্যালেন্স থেকে কাটা টাকা ফেরত যোগ হবে।')) return;
+    if (!Array.isArray(iceDB.staffSalaryPayments)) return;
+
+    const target = iceDB.staffSalaryPayments.find(p => p.id === payId);
+    iceDB.staffSalaryPayments = iceDB.staffSalaryPayments.filter(p => p.id !== payId);
+
+    if (target && Array.isArray(iceDB.expenses)) {
+      iceDB.expenses = iceDB.expenses.filter(e => e.id !== target.expenseId && e.salaryPaymentId !== payId);
+    }
+
+    if (typeof window.iceSaveDB === 'function') window.iceSaveDB();
+    renderAutoDeliverymanSalaryHistoryCard();
+  };
+
+  // UI রিফ্রেশের সাথে যুক্ত করা
+  const prevRefreshAll = window.iceRefreshAllUI;
+  window.iceRefreshAllUI = function() {
+    if (typeof prevRefreshAll === 'function') prevRefreshAll();
+    renderAutoDeliverymanSalaryHistoryCard();
+  };
+
+  setTimeout(renderAutoDeliverymanSalaryHistoryCard, 1600);
+})();
+</script>
 
 </body>
 </html>
