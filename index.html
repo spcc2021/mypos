@@ -32855,6 +32855,107 @@ setTimeout(function initIceCreamModuleFinal() {
   setInterval(enforceLast3OrdersBox, 1500);
 })();
 </script>
+<!-- ==================== অর্ডার স্ট্যাটাস কাঁপা (Jiggle) ১০০% বন্ধ করার স্থায়ী সমাধান ==================== -->
+<style>
+  /* পুরোনো টাইমার যে বক্সটি বারবার বদলায় সেটিকে সম্পূর্ণ হাইড করা */
+  #sp-my-orders-list,
+  #sp-orders-container {
+    display: none !important;
+  }
+</style>
+
+<script>
+(function stopOrderStatusJiggleForever() {
+  const bnDigits = ['০','১','২','৩','৪','৫','৬','৭','৮','৯'];
+  function toBn(n) { return String(n).replace(/[0-9]/g, d => bnDigits[d]); }
+
+  let lastRenderedSignature = '';
+
+  function renderZeroJiggleOrders() {
+    const oldContainer = document.getElementById('sp-my-orders-list') || document.getElementById('sp-orders-container');
+    if (!oldContainer || !oldContainer.parentElement || typeof window.iceDB === 'undefined') return;
+
+    // সম্পূর্ণ আলাদা নতুন কন্টেইনার তৈরি যেখানে পুরোনো কোনো টাইমার হাত দেবে না
+    let stableBox = document.getElementById('sp-stable-final-orders-box');
+    if (!stableBox) {
+      stableBox = document.createElement('div');
+      stableBox.id = 'sp-stable-final-orders-box';
+      oldContainer.parentElement.insertBefore(stableBox, oldContainer.nextSibling);
+    }
+
+    const savedId = sessionStorage.getItem('ice_shop_portal_cust_id');
+    if (!savedId) return;
+
+    const allMyOrders = (iceDB.shopOrders || []).filter(o => String(o.customerId) === String(savedId));
+    const last3 = allMyOrders.slice(0, 3);
+
+    const currentSig = JSON.stringify(last3.map(o => ({
+      id: o.orderId,
+      st: o.status,
+      van: o.assignedVanMan,
+      amt: o.totalAmount
+    })));
+
+    // ডাটা পরিবর্তন না হলে পর্দায় কোনো হাত দেবে না—ফলে ০% কাঁপা বা ফ্ল্যাশ হবে
+    if (currentSig === lastRenderedSignature && stableBox.innerHTML.trim() !== '') {
+      return;
+    }
+    lastRenderedSignature = currentSig;
+
+    if (last3.length === 0) {
+      stableBox.innerHTML = '<div style="color:#64748b; font-size:13px; text-align:center; padding:12px;">এখনো কোনো অর্ডার পাঠানো হয়নি।</div>';
+      return;
+    }
+
+    const headerNote = `<div style="font-size:12px; color:#5b21b6; font-weight:bold; margin-bottom:8px; background:#f5f3ff; padding:6px 8px; border-radius:6px; border:1px solid #ddd6fe;">ℹ️ এখানে আপনার সর্বশেষ ${toBn(last3.length)}টি অর্ডারের অবস্থা দেখানো হচ্ছে (পুরোনো সব হিসাব "📒 আমার খাতা" অপশনে পাবেন):</div>`;
+
+    const cardsHtml = last3.map(o => {
+      let badge = '<span style="background:#fef3c7; color:#b45309; padding:3px 8px; border-radius:6px; font-size:11.5px; font-weight:bold;">⏳ মালিকের অনুমোদনের অপেক্ষায়</span>';
+      let cancelBtn = `<button type="button" class="btn btn-danger btn-sm" style="margin-top:6px;" onclick="iceShopCancelPendingOrder('${o.orderId}')">❌ অর্ডার বাতিল করুন</button>`;
+
+      if (o.status === 'approved_for_van') {
+        badge = `<span style="background:#e0f2fe; color:#0369a1; padding:3px 8px; border-radius:6px; font-size:11.5px; font-weight:bold;">🚐 অনুমোদিত (ভ্যান: ${o.assignedVanMan})</span>`;
+        cancelBtn = '';
+      } else if (o.status === 'completed') {
+        badge = '<span style="background:#dcfce7; color:#15803d; padding:3px 8px; border-radius:6px; font-size:11.5px; font-weight:bold;">✅ ডেলিভারি সম্পন্ন</span>';
+        cancelBtn = '';
+      } else if (o.status === 'rejected' || o.status === 'cancelled_by_shop') {
+        badge = '<span style="background:#fee2e2; color:#b91c1c; padding:3px 8px; border-radius:6px; font-size:11.5px; font-weight:bold;">❌ বাতিল হয়েছে</span>';
+        cancelBtn = '';
+      }
+
+      const itemsList = (o.items || []).map(i =>
+        `${i.productName} (${i.cartons}কা ${i.pieces}পি${i.bonus > 0 ? ` +${i.bonus} ফ্রি` : ''})`
+      ).join(', ');
+
+      return `
+        <div style="border:1px solid #cbd5e1; border-left:4px solid #7c3aed; border-radius:8px; padding:10px; margin-bottom:8px; background:#f8fafc;">
+          <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:6px; margin-bottom:5px;">
+            <strong>#${o.orderId} <small style="color:#64748b;">(${o.date} ${o.time || ''})</small></strong>
+            ${badge}
+          </div>
+          <div style="font-size:13px; color:#334155; margin-bottom:4px;">${itemsList}</div>
+          <div style="font-size:13.5px; font-weight:bold; color:#0f172a;">মোট মূল্য: ৳${o.totalAmount}</div>
+          ${cancelBtn}
+        </div>
+      `;
+    }).join('');
+
+    stableBox.innerHTML = headerNote + cardsHtml;
+  }
+
+  // অর্ডার বাতিল বা নতুন অর্ডার পাঠালে সাথে সাথে আপডেট হবে
+  const prevCancel = window.iceShopCancelPendingOrder;
+  window.iceShopCancelPendingOrder = function(orderId) {
+    if (typeof prevCancel === 'function') prevCancel(orderId);
+    lastRenderedSignature = '';
+    renderZeroJiggleOrders();
+  };
+
+  setTimeout(renderZeroJiggleOrders, 400);
+  setInterval(renderZeroJiggleOrders, 1500);
+})();
+</script>
 
 </body>
 </html>
