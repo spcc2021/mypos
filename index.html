@@ -30496,6 +30496,333 @@ setTimeout(function initIceCreamModuleFinal() {
   setInterval(syncShopkeeperMonthlyCampaignView, 2000);
 })();
 </script>
+<!-- ==================== বাৎসরিক সেরা দোকানদার র‍্যাঙ্কিং (১ম, ২য়, ৩য়) ও মেগা পুরস্কার ==================== -->
+<script>
+(function initAnnualLeaderboardAndMegaRewards() {
+  const bnDigits = ['০','১','২','৩','৪','৫','৬','৭','৮','৯'];
+  function toBn(n) {
+    return String(n).replace(/[0-9]/g, d => bnDigits[d]);
+  }
+  function getRankLabel(rank) {
+    if (rank === 1) return '🥇 ১ম স্থান';
+    if (rank === 2) return '🥈 ২য় স্থান';
+    if (rank === 3) return '🥉 ৩য় স্থান';
+    return `🏅 ${toBn(rank)} তম স্থান`;
+  }
+  function getCurrentYear() {
+    return String(new Date().getFullYear());
+  }
+
+  // ১. নির্দিষ্ট বছরের সব দোকানদারের র‍্যাঙ্কিং তালিকা তৈরি করা
+  window.iceGetAnnualShopRankings = function(targetYear) {
+    if (typeof window.iceDB === 'undefined') return [];
+    const yr = String(targetYear || iceDB.settings?.activeLeaderboardYear || getCurrentYear());
+    const customers = (iceDB.customers || []).filter(c => c.id != 1);
+
+    const list = customers.map(c => {
+      const yearlyTotal = (iceDB.sales || []).filter(s => {
+        const matchCust = String(s.customerId) === String(c.id) ||
+          (s.customerName && s.customerName.trim() === (c.name || '').trim());
+        const matchYear = (s.date || '').startsWith(yr);
+        return matchCust && matchYear;
+      }).reduce((sum, s) => sum + Number(s.netTotal ?? s.grandTotal ?? s.total ?? 0), 0);
+
+      return {
+        customerId: c.id,
+        name: c.name,
+        route: c.route || '',
+        phone: c.phone || '',
+        yearlyTotal: yearlyTotal
+      };
+    });
+
+    // সর্বোচ্চ ক্রয়ের ভিত্তিতে বড় থেকে ছোট সাজানো
+    list.sort((a, b) => b.yearlyTotal - a.yearlyTotal);
+
+    let currentRank = 0;
+    let lastAmt = -1;
+    list.forEach((item, idx) => {
+      if (item.yearlyTotal !== lastAmt) {
+        currentRank = idx + 1;
+        lastAmt = item.yearlyTotal;
+      }
+      item.rank = currentRank;
+    });
+
+    return list;
+  };
+
+  // ২. মালিকের 'ক্যাম্পেইন' ট্যাবে বাৎসরিক লিডারবোর্ড ও মেগা পুরস্কার কার্ড বসানো
+  function renderOwnerAnnualLeaderboardUI() {
+    const campTab = document.getElementById('ice-campaigns');
+    if (!campTab || typeof window.iceDB === 'undefined') return;
+
+    if (!iceDB.settings) iceDB.settings = {};
+    if (!iceDB.settings.activeLeaderboardYear) iceDB.settings.activeLeaderboardYear = getCurrentYear();
+    if (!iceDB.settings.megaPrizes) {
+      iceDB.settings.megaPrizes = {
+        first: '১ম মেগা পুরস্কার (যেমন: রেফ্রিজারেটর / স্মার্ট টিভি)',
+        second: '২য় মেগা পুরস্কার (যেমন: স্মার্টফোন / মাইক্রোওয়েভ ওভেন)',
+        third: '৩য় মেগা পুরস্কার (যেমন: ডিনার সেট / গিফট হ্যাম্পার)'
+      };
+    }
+    if (!iceDB.megaPrizeDeliveries) iceDB.megaPrizeDeliveries = {};
+
+    const yr = String(iceDB.settings.activeLeaderboardYear);
+    const rankings = window.iceGetAnnualShopRankings(yr);
+    const activeRankings = rankings.filter(r => r.yearlyTotal > 0);
+
+    let box = document.getElementById('ice-annual-leaderboard-card');
+    if (!box) {
+      box = document.createElement('div');
+      box.id = 'ice-annual-leaderboard-card';
+      box.className = 'card';
+      box.style.cssText = 'margin-bottom:14px; border-top:4px solid #f59e0b; background:#fffbeb;';
+      const monthlyBox = document.getElementById('ice-monthly-campaign-manager');
+      if (monthlyBox && monthlyBox.nextSibling) {
+        campTab.insertBefore(box, monthlyBox.nextSibling);
+      } else {
+        campTab.insertBefore(box, campTab.firstChild);
+      }
+    }
+
+    // বছরের ড্রপডাউন তৈরি (গত বছর, চলতি বছর, আগামী বছর)
+    const curY = parseInt(getCurrentYear(), 10);
+    const yearOptions = [curY - 1, curY, curY + 1].map(y =>
+      `<option value="${y}" ${String(y) === yr ? 'selected' : ''}>${toBn(y)}</option>`
+    ).join('');
+
+    const prizes = iceDB.settings.megaPrizes;
+
+    const rowsHtml = activeRankings.map(r => {
+      const isTop3 = r.rank <= 3;
+      const rowBg = r.rank === 1 ? '#fef3c7' : (r.rank === 2 ? '#f1f5f9' : (r.rank === 3 ? '#ffedd5' : '#ffffff'));
+      const prizeKey = `${yr}_${r.rank}_${r.customerId}`;
+      const isDelivered = Boolean(iceDB.megaPrizeDeliveries[prizeKey]);
+
+      let prizeCol = '<small style="color:#64748b;">-</small>';
+      if (isTop3) {
+        const prizeName = r.rank === 1 ? prizes.first : (r.rank === 2 ? prizes.second : prizes.third);
+        prizeCol = isDelivered
+          ? `<span style="background:#dcfce7; color:#15803d; padding:3px 8px; border-radius:6px; font-weight:bold; font-size:12px;">✅ পুরস্কার প্রদান সম্পন্ন (${prizeName})</span>`
+          : `<div style="font-size:12px; color:#b45309; font-weight:bold; margin-bottom:3px;">🎁 ${prizeName}</div>
+             <button type="button" class="btn btn-success btn-sm" onclick="iceMarkMegaPrizeDelivered('${yr}', ${r.rank}, ${r.customerId}, '${r.name.replace(/'/g, "\\'")}')">🏆 পুরস্কার প্রদান করুন</button>`;
+      }
+
+      return `
+        <tr style="border-bottom:1px solid #fde68a; background:${rowBg};">
+          <td style="padding:8px; font-weight:800; font-size:14px;">${getRankLabel(r.rank)}</td>
+          <td style="padding:8px;"><strong>${r.name}</strong><br><small style="color:#64748b;">${r.route} | ${r.phone}</small></td>
+          <td style="padding:8px; text-align:right; font-weight:800; color:#0f172a; font-size:14.5px;">৳${r.yearlyTotal}</td>
+          <td style="padding:8px;">${prizeCol}</td>
+        </tr>
+      `;
+    }).join('');
+
+    box.innerHTML = `
+      <div class="card-header" style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
+        <h2 style="color:#b45309; margin:0;">🏆 বাৎসরিক সেরা দোকানদার র‍্যাঙ্কিং ও মেগা পুরস্কার (${toBn(yr)})</h2>
+        <div style="display:flex; gap:6px; align-items:center;">
+          <label style="font-size:13px; font-weight:bold;">বছর:</label>
+          <select id="ice-lb-year-sel" style="padding:5px 10px; font-weight:bold; border-radius:6px; border:1.5px solid #d97706;" onchange="iceChangeLeaderboardYear()">
+            ${yearOptions}
+          </select>
+        </div>
+      </div>
+
+      <!-- ১ম, ২য়, ৩য় মেগা পুরস্কার সেটিংস -->
+      <div style="background:#ffffff; border:1px solid #fde68a; border-radius:8px; padding:10px; margin-bottom:12px;">
+        <div style="font-size:13px; font-weight:bold; color:#92400e; margin-bottom:6px;">🎁 বাৎসরিক মেগা পুরস্কারের বিবরণ সেট করুন (দোকানদাররা মোবাইলে দেখতে পাবে):</div>
+        <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap:8px;">
+          <div>
+            <label style="font-size:11.5px; font-weight:bold;">🥇 ১ম পুরস্কার:</label>
+            <input type="text" id="ice-mega-prize-1" value="${prizes.first || ''}" style="padding:6px 8px; font-size:13px;">
+          </div>
+          <div>
+            <label style="font-size:11.5px; font-weight:bold;">🥈 ২য় পুরস্কার:</label>
+            <input type="text" id="ice-mega-prize-2" value="${prizes.second || ''}" style="padding:6px 8px; font-size:13px;">
+          </div>
+          <div>
+            <label style="font-size:11.5px; font-weight:bold;">🥉 ৩য় পুরস্কার:</label>
+            <input type="text" id="ice-mega-prize-3" value="${prizes.third || ''}" style="padding:6px 8px; font-size:13px;">
+          </div>
+        </div>
+        <button type="button" class="btn btn-primary btn-sm" style="margin-top:8px;" onclick="iceSaveMegaPrizes()">💾 মেগা পুরস্কার সেভ করুন</button>
+      </div>
+
+      <!-- র‍্যাঙ্কিং টেবিল -->
+      <div style="overflow-x:auto;">
+        <table style="width:100%; border-collapse:collapse; font-size:13px;">
+          <thead>
+            <tr style="background:#fef3c7; color:#78350f;">
+              <th style="padding:8px; text-align:left;">অবস্থান</th>
+              <th style="padding:8px; text-align:left;">দোকানের নাম</th>
+              <th style="padding:8px; text-align:right;">বাৎসরিক মোট ক্রয়</th>
+              <th style="padding:8px; text-align:left;">মেগা পুরস্কার স্ট্যাটাস</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${rowsHtml || '<tr><td colspan="4" style="text-align:center; padding:14px; color:#64748b;">এই বছরে এখনো কোনো বিক্রির তথ্য পাওয়া যায়নি।</td></tr>'}
+          </tbody>
+        </table>
+      </div>
+    `;
+  }
+
+  window.iceChangeLeaderboardYear = function() {
+    const val = document.getElementById('ice-lb-year-sel')?.value;
+    if (!val) return;
+    if (!iceDB.settings) iceDB.settings = {};
+    iceDB.settings.activeLeaderboardYear = val;
+    if (typeof window.iceSaveDB === 'function') window.iceSaveDB();
+    renderOwnerAnnualLeaderboardUI();
+  };
+
+  window.iceSaveMegaPrizes = function() {
+    if (!iceDB.settings) iceDB.settings = {};
+    iceDB.settings.megaPrizes = {
+      first: (document.getElementById('ice-mega-prize-1')?.value || '').trim(),
+      second: (document.getElementById('ice-mega-prize-2')?.value || '').trim(),
+      third: (document.getElementById('ice-mega-prize-3')?.value || '').trim()
+    };
+    if (typeof window.iceSaveDB === 'function') window.iceSaveDB();
+    renderOwnerAnnualLeaderboardUI();
+    alert('✅ বাৎসরিক ১ম, ২য় ও ৩য় মেগা পুরস্কারের তালিকা সেভ হয়েছে!');
+  };
+
+  window.iceMarkMegaPrizeDelivered = function(yr, rank, custId, custName) {
+    if (!confirm(`আপনি কি নিশ্চিত "${custName}"-কে ${toBn(yr)} সালের ${getRankLabel(rank)}-এর মেগা পুরস্কার প্রদান সম্পন্ন করেছেন?`)) return;
+    if (!iceDB.megaPrizeDeliveries) iceDB.megaPrizeDeliveries = {};
+    iceDB.megaPrizeDeliveries[`${yr}_${rank}_${custId}`] = {
+      deliveredDate: (typeof iceTodayStr === 'function') ? iceTodayStr() : new Date().toISOString().split('T')[0],
+      rank: rank,
+      customerName: custName
+    };
+    if (typeof window.iceSaveDB === 'function') window.iceSaveDB();
+    renderOwnerAnnualLeaderboardUI();
+    alert(`🎉 "${custName}"-এর মেগা পুরস্কার প্রদান রেকর্ড করা হয়েছে!`);
+  };
+
+  // ৩. দোকানদারের মোবাইল পোর্টালে (?shop) তার বাৎসরিক অবস্থান ও মেগা পুরস্কার কার্ড দেখানো
+  function syncShopkeeperAnnualRankCard() {
+    const dash = document.getElementById('sp-dashboard-screen');
+    const campBanner = document.getElementById('sp-dash-camp-banner');
+    if (!dash || dash.style.display === 'none' || !campBanner || typeof window.iceDB === 'undefined') return;
+
+    const savedId = sessionStorage.getItem('ice_shop_portal_cust_id');
+    if (!savedId) return;
+
+    const yr = String(iceDB.settings?.activeLeaderboardYear || getCurrentYear());
+    const rankings = window.iceGetAnnualShopRankings(yr);
+    const myIndex = rankings.findIndex(r => String(r.customerId) === String(savedId));
+    if (myIndex === -1) return;
+
+    const me = rankings[myIndex];
+    const totalShops = rankings.length;
+
+    let rankCard = document.getElementById('sp-annual-rank-card');
+    if (!rankCard) {
+      rankCard = document.createElement('div');
+      rankCard.id = 'sp-annual-rank-card';
+      rankCard.className = 'sp-card';
+      rankCard.style.cssText = 'background:linear-gradient(135deg, #fffbeb 0%, #fef3c7 100%); border:1.5px solid #f59e0b; padding:12px 14px; margin-bottom:12px;';
+      campBanner.parentNode.insertBefore(rankCard, campBanner.nextSibling);
+    }
+
+    // ঠিক উপরের র‍্যাঙ্কে থাকা দোকানদার বা ৩য় স্থানে উঠতে কত টাকা লাগবে তার হিসাব
+    let gapHtml = '';
+    if (me.yearlyTotal === 0) {
+      gapHtml = `<div style="margin-top:5px; font-size:12.5px; color:#92400e;">💡 এই বছরে এখনো কোনো অর্ডার সম্পন্ন হয়নি। অর্ডার করে সেরা ৩-এ জায়গা করে নিন!</div>`;
+    } else if (me.rank === 1) {
+      const secondPlace = rankings.find(r => r.rank > 1);
+      const lead = secondPlace ? (me.yearlyTotal - secondPlace.yearlyTotal) : me.yearlyTotal;
+      gapHtml = `<div style="margin-top:5px; font-size:12.5px; color:#15803d; font-weight:bold;">🎉 দারুণ! আপনি ২য় স্থানের চেয়ে ৳${lead} এগিয়ে থেকে শীর্ষে আছেন!</div>`;
+    } else {
+      const personAbove = rankings[myIndex - 1];
+      const needForNext = (personAbove.yearlyTotal - me.yearlyTotal) + 1;
+      const thirdPlace = rankings.find(r => r.rank === 3);
+      const needForTop3 = (thirdPlace && me.rank > 3) ? ((thirdPlace.yearlyTotal - me.yearlyTotal) + 1) : 0;
+
+      gapHtml = `<div style="margin-top:5px; font-size:12.5px; color:#92400e;">
+        🚀 <strong>${getRankLabel(personAbove.rank)}</strong>-এ উঠতে আর মাত্র <b>৳${needForNext}</b> টাকার অর্ডার প্রয়োজন!
+        ${needForTop3 > 0 ? `<br>🏆 সেরা ৩-এ (🥉 ৩য় স্থান) ঢুকতে আর <b>৳${needForTop3}</b> প্রয়োজন।` : ''}
+      </div>`;
+    }
+
+    const prizes = iceDB.settings?.megaPrizes || {};
+    const prizeSummary = (prizes.first || prizes.second || prizes.third) ? `
+      <div style="margin-top:8px; padding-top:7px; border-top:1px dashed #d97706; font-size:12px; color:#78350f;">
+        <strong>🎁 ${toBn(yr)} সালের মেগা পুরস্কারসমূহ:</strong><br>
+        ${prizes.first ? `🥇 ১ম: ${prizes.first}<br>` : ''}
+        ${prizes.second ? `🥈 ২য়: ${prizes.second}<br>` : ''}
+        ${prizes.third ? `🥉 ৩য়: ${prizes.third}` : ''}
+      </div>
+    ` : '';
+
+    rankCard.innerHTML = `
+      <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:6px;">
+        <div>
+          <div style="font-size:11.5px; font-weight:bold; color:#b45309;">🏆 বাৎসরিক সেরা দোকানদার র‍্যাঙ্কিং (${toBn(yr)})</div>
+          <div style="font-size:18px; font-weight:800; color:#78350f; margin-top:2px;">
+            ${me.yearlyTotal > 0 ? getRankLabel(me.rank) : 'অবস্থান নির্ধারিত হয়নি'}
+            <span style="font-size:12px; font-weight:normal; color:#92400e;">(মোট ${toBn(totalShops)} টি দোকানের মধ্যে)</span>
+          </div>
+        </div>
+        <div style="text-align:right;">
+          <div style="font-size:11px; color:#92400e;">বাৎসরিক মোট ক্রয়</div>
+          <div style="font-size:16px; font-weight:800; color:#b45309;">৳ ${me.yearlyTotal}</div>
+        </div>
+      </div>
+      ${gapHtml}
+      ${prizeSummary}
+    `;
+  }
+
+  // ৪. Firebase ক্লাউড সিঙ্কে মেগা পুরস্কার ও র‍্যাঙ্কিং সেটিংস যুক্ত করা
+  const prevMergeLeaderboard = window.iceMergeCloudDataSafely;
+  window.iceMergeCloudDataSafely = function(cloudDB) {
+    let changed = (typeof prevMergeLeaderboard === 'function') ? prevMergeLeaderboard(cloudDB) : false;
+    if (!cloudDB || typeof cloudDB !== 'object' || typeof window.iceDB === 'undefined') return changed;
+
+    if (cloudDB.settings?.megaPrizes && JSON.stringify(iceDB.settings?.megaPrizes) !== JSON.stringify(cloudDB.settings.megaPrizes)) {
+      if (!iceDB.settings) iceDB.settings = {};
+      iceDB.settings.megaPrizes = cloudDB.settings.megaPrizes;
+      changed = true;
+    }
+    if (cloudDB.settings?.activeLeaderboardYear && iceDB.settings?.activeLeaderboardYear !== cloudDB.settings.activeLeaderboardYear) {
+      if (!iceDB.settings) iceDB.settings = {};
+      iceDB.settings.activeLeaderboardYear = cloudDB.settings.activeLeaderboardYear;
+      changed = true;
+    }
+    if (cloudDB.megaPrizeDeliveries && typeof cloudDB.megaPrizeDeliveries === 'object') {
+      if (!iceDB.megaPrizeDeliveries) iceDB.megaPrizeDeliveries = {};
+      Object.keys(cloudDB.megaPrizeDeliveries).forEach(k => {
+        if (!iceDB.megaPrizeDeliveries[k]) {
+          iceDB.megaPrizeDeliveries[k] = cloudDB.megaPrizeDeliveries[k];
+          changed = true;
+        }
+      });
+    }
+
+    syncShopkeeperAnnualRankCard();
+    return changed;
+  };
+
+  // মালিক ও দোকানদারের UI রিফ্রেশের সাথে যুক্ত করা
+  const prevRefreshLeaderboard = window.iceRefreshAllUI;
+  window.iceRefreshAllUI = function() {
+    if (typeof prevRefreshLeaderboard === 'function') prevRefreshLeaderboard();
+    renderOwnerAnnualLeaderboardUI();
+    syncShopkeeperAnnualRankCard();
+  };
+
+  setTimeout(() => {
+    renderOwnerAnnualLeaderboardUI();
+    syncShopkeeperAnnualRankCard();
+  }, 1300);
+  setInterval(syncShopkeeperAnnualRankCard, 2500);
+})();
+</script>
 
 </body>
 </html>
