@@ -30180,6 +30180,322 @@ setTimeout(function initIceCreamModuleFinal() {
   setTimeout(bootShopOrMain, 1300);
 })();
 </script>
+<!-- ==================== মাসিক ক্যাম্পেইন, রিডিম ব্যালেন্স, ৩-দিন এলার্ট ও ক্যারি-ফরওয়ার্ড ==================== -->
+<script>
+(function initMonthlyCampaignSystem() {
+  const bnMonths = ['জানুয়ারি','ফেব্রুয়ারি','মার্চ','এপ্রিল','মে','জুন','জুলাই','আগস্ট','সেপ্টেম্বর','অক্টোবর','নভেম্বর','ডিসেম্বর'];
+  const bnDigits = ['০','১','২','৩','৪','৫','৬','৭','৮','৯'];
+  function toBnNum(n) {
+    return String(n).replace(/[0-9]/g, d => bnDigits[d]);
+  }
+  function formatMonthLabel(ym) {
+    if (!ym || !ym.includes('-')) return ym;
+    const [y, m] = ym.split('-');
+    const mIdx = parseInt(m, 10) - 1;
+    return `${bnMonths[mIdx] || m} ${toBnNum(y)}`;
+  }
+  function getCurrentYM() {
+    const now = new Date();
+    const y = now.getFullYear();
+    const m = String(now.getMonth() + 1).padStart(2, '0');
+    return `${y}-${m}`;
+  }
+  function getNextYM(ym) {
+    const [y, m] = ym.split('-').map(Number);
+    const d = new Date(y, m, 1);
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+  }
+  function getDaysLeftInMonth() {
+    const now = new Date();
+    const lastDay = new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate();
+    return lastDay - now.getDate();
+  }
+
+  // ১. কোনো নির্দিষ্ট দোকানদার ও নির্দিষ্ট মাসের প্রকৃত ক্যাম্পেইন ব্যালেন্স হিসাব করা
+  window.iceCalcMonthlyCampaignBalance = function(custId, targetYM) {
+    if (typeof window.iceDB === 'undefined') return { salesTotal: 0, carryIn: 0, redeemed: 0, available: 0 };
+    const ym = targetYM || iceDB.settings?.activeCampaignMonth || getCurrentYM();
+    const cust = (iceDB.customers || []).find(c => String(c.id) === String(custId));
+
+    // ওই মাসের সব বিলের যোগফল
+    const salesTotal = (iceDB.sales || []).filter(s => {
+      const matchCust = String(s.customerId) === String(custId) ||
+        (cust && s.customerName && s.customerName.trim() === (cust.name || '').trim());
+      const matchMonth = (s.date || '').startsWith(ym);
+      return matchCust && matchMonth;
+    }).reduce((sum, s) => sum + Number(s.netTotal ?? s.grandTotal ?? s.total ?? 0), 0);
+
+    // মালিক কর্তৃক পূর্ববর্তী মাস থেকে ট্রান্সফার করা টাকা
+    const carryList = Array.isArray(iceDB.campaignCarryForwards) ? iceDB.campaignCarryForwards : [];
+    const carryIn = carryList
+      .filter(cf => String(cf.customerId) === String(custId) && cf.toMonth === ym)
+      .reduce((sum, cf) => sum + (Number(cf.amount) || 0), 0);
+
+    // ওই মাসে ভাঙ্গানো (Redeemed) ক্যাম্পেইনের টাকা
+    const redeemList = Array.isArray(iceDB.campaignRedemptions) ? iceDB.campaignRedemptions : [];
+    const redeemed = redeemList
+      .filter(r => String(r.customerId) === String(custId) && r.month === ym)
+      .reduce((sum, r) => sum + (Number(r.amount) || 0), 0);
+
+    const available = Math.max(0, (salesTotal + carryIn) - redeemed);
+    return { salesTotal, carryIn, redeemed, available, month: ym };
+  };
+
+  // ২. মালিক কর্তৃক ক্যাম্পেইন ভাঙ্গানো (Redeem) ফাংশন
+  window.iceRedeemCustomerCampaign = function(custId, targetAmt, campName, rewardText) {
+    const cust = (iceDB.customers || []).find(c => String(c.id) === String(custId));
+    if (!cust) return;
+    const activeYM = iceDB.settings?.activeCampaignMonth || getCurrentYM();
+    const bal = window.iceCalcMonthlyCampaignBalance(custId, activeYM);
+
+    if (bal.available < targetAmt) {
+      alert(`⚠️ পর্যাপ্ত ব্যালেন্স নেই! বর্তমান ব্যালেন্স ৳${bal.available}, প্রয়োজন ৳${targetAmt}।`);
+      return;
+    }
+
+    const rem = bal.available - targetAmt;
+    if (!confirm(`🏪 দোকান: ${cust.name}\n🎁 পুরস্কার: ${campName} (${rewardText})\n💰 কাটা হবে: ৳${targetAmt}\n✅ অবশিষ্ট থাকবে: ৳${rem}\n\nআপনি কি নিশ্চিত এই ক্যাম্পেইনটি ভাঙ্গাতে (Redeem) চান?`)) return;
+
+    if (!Array.isArray(iceDB.campaignRedemptions)) iceDB.campaignRedemptions = [];
+    iceDB.campaignRedemptions.push({
+      id: 'RED-' + Date.now(),
+      date: (typeof iceTodayStr === 'function') ? iceTodayStr() : new Date().toISOString().split('T')[0],
+      month: activeYM,
+      customerId: cust.id,
+      customerName: cust.name,
+      campaignName: campName,
+      reward: rewardText,
+      amount: Number(targetAmt)
+    });
+
+    if (typeof window.iceSaveDB === 'function') window.iceSaveDB();
+    renderOwnerMonthlyCampaignUI();
+    alert(`✅ সফলভাবে ৳${targetAmt} ক্যাম্পেইন ভাঙ্গানো হয়েছে!\nদোকানদারের বর্তমান অবশিষ্ট ক্যাম্পেইন ব্যালেন্স: ৳${rem}`);
+  };
+
+  // ৩. মালিক কর্তৃক অবশিষ্ট টাকা পরবর্তী মাসে যোগ করা (Carry Forward)
+  window.iceCarryForwardCampaignBalance = function(custId) {
+    const cust = (iceDB.customers || []).find(c => String(c.id) === String(custId));
+    if (!cust) return;
+    const activeYM = iceDB.settings?.activeCampaignMonth || getCurrentYM();
+    const nextYM = getNextYM(activeYM);
+    const bal = window.iceCalcMonthlyCampaignBalance(custId, activeYM);
+
+    if (bal.available <= 0) {
+      alert('⚠️ এই দোকানদারের কোনো অবশিষ্ট ক্যাম্পেইন ব্যালেন্স নেই!');
+      return;
+    }
+
+    if (!confirm(`🏪 ${cust.name}-এর ${formatMonthLabel(activeYM)} মাসের অবশিষ্ট ৳${bal.available} কি পরবর্তী মাস (${formatMonthLabel(nextYM)})-এ যোগ করতে চান?`)) return;
+
+    if (!Array.isArray(iceDB.campaignCarryForwards)) iceDB.campaignCarryForwards = [];
+    if (!Array.isArray(iceDB.campaignRedemptions)) iceDB.campaignRedemptions = [];
+
+    // চলতি মাস থেকে কেটে পরবর্তী মাসে জমা করা
+    iceDB.campaignRedemptions.push({
+      id: 'CF-OUT-' + Date.now(),
+      date: (typeof iceTodayStr === 'function') ? iceTodayStr() : new Date().toISOString().split('T')[0],
+      month: activeYM,
+      customerId: cust.id,
+      customerName: cust.name,
+      campaignName: `পরবর্তী মাসে স্থানান্তর (${formatMonthLabel(nextYM)})`,
+      reward: 'Carry Forward',
+      amount: bal.available
+    });
+
+    iceDB.campaignCarryForwards.push({
+      id: 'CF-IN-' + Date.now(),
+      fromMonth: activeYM,
+      toMonth: nextYM,
+      customerId: cust.id,
+      customerName: cust.name,
+      amount: bal.available
+    });
+
+    if (typeof window.iceSaveDB === 'function') window.iceSaveDB();
+    renderOwnerMonthlyCampaignUI();
+    alert(`✅ ৳${bal.available} সফলভাবে ${formatMonthLabel(nextYM)} মাসের ক্যাম্পেইনে যোগ করা হয়েছে!`);
+  };
+
+  // ৪. মালিকের 'ক্যাম্পেইন' ট্যাবে মাস নির্বাচন, ৩-দিনের এলার্ট ও রিডিম/ট্রান্সফার টেবিল বসানো
+  function renderOwnerMonthlyCampaignUI() {
+    const campTab = document.getElementById('ice-campaigns');
+    if (!campTab || typeof window.iceDB === 'undefined') return;
+
+    if (!iceDB.settings) iceDB.settings = {};
+    if (!iceDB.settings.activeCampaignMonth) iceDB.settings.activeCampaignMonth = getCurrentYM();
+    const activeYM = iceDB.settings.activeCampaignMonth;
+
+    let managerBox = document.getElementById('ice-monthly-campaign-manager');
+    if (!managerBox) {
+      managerBox = document.createElement('div');
+      managerBox.id = 'ice-monthly-campaign-manager';
+      managerBox.className = 'card';
+      managerBox.style.cssText = 'margin-bottom:14px; border-top:4px solid #7c3aed; background:#faf5ff;';
+      campTab.insertBefore(managerBox, campTab.firstChild);
+    }
+
+    const daysLeft = getDaysLeftInMonth();
+    const isEndingSoon = (activeYM === getCurrentYM() && daysLeft <= 3);
+
+    const alertHtml = isEndingSoon ? `
+      <div style="background:#fef2f2; border:2px solid #ef4444; color:#991b1b; padding:10px 12px; border-radius:8px; margin-bottom:12px; font-weight:bold; font-size:13.5px;">
+        ⚠️ সতর্কবার্তা: চলতি মাসের (${formatMonthLabel(activeYM)}) ক্যাম্পেইন শেষ হতে আর মাত্র <u>${toBnNum(daysLeft)} দিন</u> বাকি! মাস শেষ হলে অবশিষ্ট ক্যাম্পেইন ব্যালেন্স ০ হয়ে যাবে। চাইলে নিচের তালিকা থেকে যেকোনো দোকানদারের অবশিষ্ট টাকা পরবর্তী মাসে যোগ করতে পারেন।
+      </div>
+    ` : '';
+
+    // সব দোকানদারের চলতি মাসের হিসাব বের করা
+    const customers = (iceDB.customers || []).filter(c => c.id != 1);
+    const campaigns = (iceDB.campaigns || []).slice().sort((a, b) => a.targetAmount - b.targetAmount);
+
+    const rowsHtml = customers.map(c => {
+      const bal = window.iceCalcMonthlyCampaignBalance(c.id, activeYM);
+      if (bal.salesTotal === 0 && bal.carryIn === 0 && bal.redeemed === 0) return '';
+
+      // কোন ক্যাম্পেইন টার্গেট পূর্ণ হয়েছে তা দেখা
+      const eligibleCamps = campaigns.filter(cp => bal.available >= cp.targetAmount);
+      const redeemBtns = eligibleCamps.map(cp =>
+        `<button type="button" class="btn btn-success btn-sm" style="margin:2px;" onclick="iceRedeemCustomerCampaign(${c.id}, ${cp.targetAmount}, '${cp.name}', '${cp.reward}')">🎁 ভাঙ্গান: ${cp.name} (-৳${cp.targetAmount})</button>`
+      ).join('');
+
+      const cfBtn = bal.available > 0
+        ? `<button type="button" class="btn btn-primary btn-sm" style="margin:2px;" onclick="iceCarryForwardCampaignBalance(${c.id})">↪️ পরের মাসে যোগ</button>`
+        : '';
+
+      return `
+        <tr style="border-bottom:1px solid #e2e8f0; background:#fff;">
+          <td style="padding:8px;"><strong>${c.name}</strong><br><small style="color:#64748b;">${c.route || ''}</small></td>
+          <td style="padding:8px; text-align:right;">৳${bal.salesTotal}${bal.carryIn > 0 ? `<br><small style="color:#0284c7;">+৳${bal.carryIn} (পূর্বের)</small>` : ''}</td>
+          <td style="padding:8px; text-align:right; color:#b45309; font-weight:bold;">৳${bal.redeemed}</td>
+          <td style="padding:8px; text-align:right; color:#15803d; font-weight:800; font-size:15px;">৳${bal.available}</td>
+          <td style="padding:8px;">${redeemBtns || '<small style="color:#64748b;">টার্গেট পূর্ণ হয়নি</small>'} ${cfBtn}</td>
+        </tr>
+      `;
+    }).join('');
+
+    managerBox.innerHTML = `
+      <div class="card-header" style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
+        <h2 style="color:#5b21b6; margin:0;">📅 মাসিক ক্যাম্পেইন কন্ট্রোল (${formatMonthLabel(activeYM)})</h2>
+        <div style="display:flex; gap:8px; align-items:center;">
+          <label style="font-size:13px; font-weight:bold;">ক্যাম্পেইন মাস:</label>
+          <input type="month" id="ice-camp-month-picker" value="${activeYM}" style="padding:6px 10px; font-weight:bold; border-radius:6px; border:1.5px solid #7c3aed;">
+          <button type="button" class="btn btn-primary btn-sm" onclick="iceChangeActiveCampaignMonth()">✅ মাস সেট করুন</button>
+        </div>
+      </div>
+      ${alertHtml}
+      <div style="overflow-x:auto;">
+        <table style="width:100%; border-collapse:collapse; font-size:13px;">
+          <thead>
+            <tr style="background:#ede9fe; color:#4c1d95;">
+              <th style="padding:8px; text-align:left;">দোকানের নাম</th>
+              <th style="padding:8px; text-align:right;">মাসিক ক্রয়</th>
+              <th style="padding:8px; text-align:right;">ভাঙ্গানো হয়েছে</th>
+              <th style="padding:8px; text-align:right;">অবশিষ্ট ব্যালেন্স</th>
+              <th style="padding:8px; text-align:left;">অ্যাকশন (ভাঙ্গানো / পরের মাসে নেওয়া)</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${rowsHtml || '<tr><td colspan="5" style="text-align:center; padding:14px; color:#64748b;">এই মাসে এখনো কোনো দোকানদারের ক্যাম্পেইন ক্রয় নেই।</td></tr>'}
+          </tbody>
+        </table>
+      </div>
+    `;
+  }
+
+  window.iceChangeActiveCampaignMonth = function() {
+    const val = document.getElementById('ice-camp-month-picker')?.value;
+    if (!val) return;
+    if (!iceDB.settings) iceDB.settings = {};
+    iceDB.settings.activeCampaignMonth = val;
+    if (typeof window.iceSaveDB === 'function') window.iceSaveDB();
+    renderOwnerMonthlyCampaignUI();
+    alert(`✅ ক্যাম্পেইন মাস "${formatMonthLabel(val)}" সেট করা হয়েছে!`);
+  };
+
+  // ৫. দোকানদার পোর্টাল (?shop)-এ মাসিক ক্যাম্পেইন, অবশিষ্ট ব্যালেন্স ও ৩-দিনের এলার্ট দেখানো
+  function syncShopkeeperMonthlyCampaignView() {
+    const dash = document.getElementById('sp-dashboard-screen');
+    if (!dash || dash.style.display === 'none' || typeof window.iceDB === 'undefined') return;
+
+    const savedId = sessionStorage.getItem('ice_shop_portal_cust_id');
+    if (!savedId) return;
+    const cust = (iceDB.customers || []).find(c => String(c.id) === String(savedId));
+    if (!cust) return;
+
+    const activeYM = iceDB.settings?.activeCampaignMonth || getCurrentYM();
+    const bal = window.iceCalcMonthlyCampaignBalance(cust.id, activeYM);
+
+    const dueEl = document.getElementById('sp-dash-due');
+    if (dueEl) dueEl.innerText = '৳ ' + (Number(cust.due) || 0);
+
+    const campEl = document.getElementById('sp-dash-camp-spend');
+    if (campEl) {
+      campEl.innerHTML = `৳ ${bal.available} <div style="font-size:11px; font-weight:normal; color:#475569;">(${formatMonthLabel(activeYM)} | ভাঙ্গানো: ৳${bal.redeemed})</div>`;
+    }
+
+    const campBanner = document.getElementById('sp-dash-camp-banner');
+    if (campBanner && typeof iceGetCustomerCampaignInfo === 'function') {
+      const cInfo = iceGetCustomerCampaignInfo(bal.available);
+      const daysLeft = getDaysLeftInMonth();
+      const warningHtml = (activeYM === getCurrentYM() && daysLeft <= 3)
+        ? `<div style="background:#fef2f2; border:1.5px solid #ef4444; color:#991b1b; padding:7px 10px; border-radius:6px; margin-bottom:8px; font-weight:bold;">⚠️ জরুরি সতর্কবার্তা: ${formatMonthLabel(activeYM)} মাসের ক্যাম্পেইন শেষ হতে আর মাত্র ${toBnNum(daysLeft)} দিন বাকি! মাস শেষ হলে অবশিষ্ট ৳${bal.available} ব্যালেন্স ০ হয়ে যাবে।</div>`
+        : '';
+
+      campBanner.innerHTML = `
+        ${warningHtml}
+        <div>📅 <strong>চলতি ক্যাম্পেইন মাস:</strong> ${formatMonthLabel(activeYM)} (মোট ক্রয়: ৳${bal.salesTotal}${bal.carryIn > 0 ? ` + পূর্বের ৳${bal.carryIn}` : ''} | ভাঙ্গানো হয়েছে: ৳${bal.redeemed})</div>
+        <div style="margin-top:4px;">🏆 <strong>বর্তমান অর্জিত অফার:</strong> ${cInfo.current ? `${cInfo.current.name} (🎁 ${cInfo.current.reward})` : 'এখনো টার্গেট পূর্ণ হয়নি'}</div>
+        <div style="margin-top:4px;">🎯 <strong>পরবর্তী টার্গেট:</strong> ${cInfo.next ? `${cInfo.next.name} (${cInfo.next.reward}) পেতে আর <b>৳${cInfo.needed}</b> অর্ডার করুন!` : '🎉 সর্বোচ্চ টার্গেট অর্জিত!'}</div>
+      `;
+    }
+  }
+
+  // ৬. Firebase ক্লাউড সিঙ্কে campaignRedemptions ও campaignCarryForwards যুক্ত করা
+  const prevMergeCamp = window.iceMergeCloudDataSafely;
+  window.iceMergeCloudDataSafely = function(cloudDB) {
+    let changed = (typeof prevMergeCamp === 'function') ? prevMergeCamp(cloudDB) : false;
+    if (!cloudDB || typeof cloudDB !== 'object' || typeof window.iceDB === 'undefined') return changed;
+
+    ['campaignRedemptions', 'campaignCarryForwards'].forEach(key => {
+      if (Array.isArray(cloudDB[key])) {
+        if (!Array.isArray(iceDB[key])) iceDB[key] = [];
+        const map = new Map();
+        iceDB[key].forEach(item => map.set(String(item.id), item));
+        cloudDB[key].forEach(cItem => {
+          if (!map.has(String(cItem.id))) {
+            map.set(String(cItem.id), cItem);
+            changed = true;
+          }
+        });
+        iceDB[key] = Array.from(map.values());
+      }
+    });
+
+    if (cloudDB.settings?.activeCampaignMonth && iceDB.settings?.activeCampaignMonth !== cloudDB.settings.activeCampaignMonth) {
+      if (!iceDB.settings) iceDB.settings = {};
+      iceDB.settings.activeCampaignMonth = cloudDB.settings.activeCampaignMonth;
+      changed = true;
+    }
+
+    syncShopkeeperMonthlyCampaignView();
+    return changed;
+  };
+
+  // মালিক ও দোকানদারের UI-এর সাথে সংযুক্ত করা
+  const prevRefreshCamp = window.iceRefreshAllUI;
+  window.iceRefreshAllUI = function() {
+    if (typeof prevRefreshCamp === 'function') prevRefreshCamp();
+    renderOwnerMonthlyCampaignUI();
+    syncShopkeeperMonthlyCampaignView();
+  };
+
+  setTimeout(() => {
+    renderOwnerMonthlyCampaignUI();
+    syncShopkeeperMonthlyCampaignView();
+  }, 1200);
+  setInterval(syncShopkeeperMonthlyCampaignView, 2000);
+})();
+</script>
 
 </body>
 </html>
