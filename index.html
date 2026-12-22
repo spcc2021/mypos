@@ -32657,6 +32657,112 @@ setTimeout(function initIceCreamModuleFinal() {
   }, 2000);
 })();
 </script>
+<!-- ==================== দোকানদার পোর্টাল: ফ্রি সহ প্রতি পিস দাম ও স্মার্ট কার্টন লাভ সাজেশন ==================== -->
+<script>
+(function initSmartCartonProfitAdvisorForShopkeeper() {
+  const bnDigits = ['০','১','২','৩','৪','৫','৬','৭','৮','৯'];
+  function toBn(n) { return String(n).replace(/[0-9]/g, d => bnDigits[d]); }
+
+  window.iceShopUpdatePreview = function() {
+    if (typeof window.iceDB === 'undefined') return;
+    const prodId = parseInt(document.getElementById('sp-order-prod')?.value, 10);
+    const cartons = parseInt(document.getElementById('sp-order-carton')?.value, 10) || 0;
+    const pieces = parseInt(document.getElementById('sp-order-piece')?.value, 10) || 0;
+    const prod = (iceDB.products || []).find(p => Number(p.id) === prodId);
+    const box = document.getElementById('sp-order-preview');
+    if (!prod || !box) return;
+
+    const ppc = Number(prod.ppc) || 1;
+    const sellCarton = Number(prod.sellCarton) || 0;
+    const sellPiece = Number(prod.sellPiece) || 0;
+
+    // বর্তমান নির্বাচিত পরিমাণের হিসাব
+    const curBonus = (typeof iceCalculateBonus === 'function') ? iceCalculateBonus(prod.id, cartons) : 0;
+    const curTotalPcs = (cartons * ppc) + pieces + curBonus;
+    const curTotalTk = (cartons * sellCarton) + (pieces * sellPiece);
+    const curUnitRate = curTotalPcs > 0 ? (curTotalTk / curTotalPcs).toFixed(2) : sellPiece.toFixed(2);
+    const curSavedTk = Math.max(0, Math.round((curTotalPcs * sellPiece) - curTotalTk));
+
+    // ১ কার্টন, ২ কার্টন ও ওই প্রোডাক্টের সব অফার ধাপ বিশ্লেষণ করা
+    const prodOffers = (iceDB.offers || [])
+      .filter(o => Number(o.productId) === prod.id)
+      .sort((a, b) => Number(a.minCarton) - Number(b.minCarton));
+
+    // তুলনামূলক কার্টন তালিকা তৈরি (কমপক্ষে ১ কার্টন ও ২ কার্টন + বড় অফার ধাপ)
+    const sampleCartons = new Set([1, 2]);
+    prodOffers.forEach(o => sampleCartons.add(Number(o.minCarton)));
+    const sortedSampleCartons = Array.from(sampleCartons).filter(c => c > 0).sort((a, b) => a - b);
+
+    const tierLinesHtml = sortedSampleCartons.map(cQty => {
+      const bPcs = (typeof iceCalculateBonus === 'function') ? iceCalculateBonus(prod.id, cQty) : 0;
+      const totPcs = (cQty * ppc) + bPcs;
+      const totCost = cQty * sellCarton;
+      const perPcCost = totPcs > 0 ? (totCost / totPcs).toFixed(2) : sellPiece.toFixed(2);
+      const isSelected = (cQty === cartons && pieces === 0);
+
+      return `
+        <div style="display:flex; justify-content:space-between; align-items:center; padding:5px 8px; border-radius:6px; margin-bottom:4px; background:${isSelected ? '#dbeafe' : '#ffffff'}; border:1px solid ${isSelected ? '#3b82f6' : '#e2e8f0'}; font-size:12.5px;">
+          <span>
+            <strong>${toBn(cQty)} কার্টন নিলে:</strong>
+            ${bPcs > 0 ? `<span style="background:#dcfce7; color:#15803d; padding:1px 6px; border-radius:4px; font-weight:bold;">${toBn(bPcs)} পিস ফ্রি সহ</span>` : 'ফ্রি ছাড়া'}
+            মোট ${toBn(totPcs)} পিস = <strong>৳${totCost}</strong>
+          </span>
+          <span style="color:#0369a1; font-weight:800; white-space:nowrap;">(প্রতি পিস ৳${perPcCost})</span>
+        </div>
+      `;
+    }).join('');
+
+    // স্মার্ট লাভজনক সাজেশন বের করা (দোকানদার যে কার্টন দিয়েছে তার পরের সেরা অফার ধাপ)
+    let smartSuggestionHtml = '';
+    const nextBetterOffer = prodOffers.find(o => Number(o.minCarton) > cartons);
+
+    if (cartons === 0 && pieces > 0) {
+      const b1 = (typeof iceCalculateBonus === 'function') ? iceCalculateBonus(prod.id, 1) : 0;
+      const r1 = (sellCarton / (ppc + b1)).toFixed(2);
+      smartSuggestionHtml = `
+        <div style="background:#fef3c7; border:1.5px solid #f59e0b; color:#92400e; padding:8px 10px; border-radius:7px; margin-top:8px; font-size:12.5px; font-weight:bold;">
+          💡 লাভজনক সাজেশন: খুচরা পিস (৳${sellPiece}/পিস) না নিয়ে <strong>১ কার্টন</strong> নিলে ${b1 > 0 ? `<strong>${toBn(b1)} পিস ফ্রি সহ</strong> ` : ''}প্রতি পিস পড়বে মাত্র <strong>৳${r1}</strong> — এতে আপনার অনেক বেশি লাভ থাকবে!
+        </div>
+      `;
+    } else if (nextBetterOffer) {
+      const targetC = Number(nextBetterOffer.minCarton);
+      const addMoreC = targetC - cartons;
+      const targetBonus = (typeof iceCalculateBonus === 'function') ? iceCalculateBonus(prod.id, targetC) : Number(nextBetterOffer.freePieces);
+      const targetTotPcs = (targetC * ppc) + targetBonus;
+      const targetRate = ((targetC * sellCarton) / targetTotPcs).toFixed(2);
+
+      smartSuggestionHtml = `
+        <div style="background:#dcfce7; border:1.5px solid #16a34a; color:#14532d; padding:8px 10px; border-radius:7px; margin-top:8px; font-size:12.5px; font-weight:bold;">
+          🚀 স্পেশাল লাভ সাজেশন: আপনি আর মাত্র <strong>${toBn(addMoreC)} কার্টন</strong> বাড়িয়ে মোট <strong>${toBn(targetC)} কার্টন</strong> নিলে মোট <strong>${toBn(targetBonus)} পিস ফ্রি</strong> পাবেন এবং প্রতি পিসের দাম কমে মাত্র <strong>৳${targetRate}</strong> পড়বে!
+        </div>
+      `;
+    } else if (cartons > 0 && curBonus > 0) {
+      smartSuggestionHtml = `
+        <div style="background:#dcfce7; border:1px solid #86efac; color:#15803d; padding:7px 10px; border-radius:7px; margin-top:8px; font-size:12.5px; font-weight:bold;">
+          🎉 দারুণ! আপনি এই আইটেমে সর্বোচ্চ বোনাস অফার (${toBn(curBonus)} পিস ফ্রি) পাচ্ছেন!
+        </div>
+      `;
+    }
+
+    box.innerHTML = `
+      <div style="font-weight:bold; color:#0369a1; margin-bottom:6px; font-size:13px;">
+        📊 কার্টন অনুযায়ী ফ্রি বোনাস ও প্রতি পিস খরচের হিসাব:
+      </div>
+      ${tierLinesHtml}
+      <div style="background:#eff6ff; border:1px solid #93c5fd; padding:7px 10px; border-radius:6px; margin-top:6px; font-size:13px; color:#1e3a8a;">
+        ✅ <strong>আপনার বর্তমান নির্বাচন:</strong> মোট <b>${toBn(curTotalPcs)} পিস</b> (${curBonus > 0 ? `<span style="color:#15803d;">${toBn(curBonus)} পিস ফ্রি সহ</span>` : 'ফ্রি নেই'}) | মোট মূল্য: <b>৳${curTotalTk}</b> | প্রতি পিস পড়ছে: <b>৳${curUnitRate}</b>
+        ${curSavedTk > 0 ? `<br><span style="color:#15803d; font-weight:bold;">💰 খুচরা দামের চেয়ে এই অর্ডারে আপনার মোট সাশ্রয়: ৳${curSavedTk}</span>` : ''}
+      </div>
+      ${smartSuggestionHtml}
+    `;
+  };
+
+  // পোর্টাল ওপেন হলেই প্রথমবার প্রিভিউ আপডেট করা
+  setTimeout(() => {
+    if (typeof window.iceShopUpdatePreview === 'function') window.iceShopUpdatePreview();
+  }, 1500);
+})();
+</script>
 
 </body>
 </html>
