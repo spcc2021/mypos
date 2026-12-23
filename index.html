@@ -951,7 +951,7 @@
                     <div>
                         <div class="prod-price">${p.sell.toFixed(2)} ৳</div>
                         <div class="prod-buy-tag">ক্রয়: ${p.buy.toFixed(2)} ৳</div>
-                        <div class="prod-stock ${p.stock <= 5 ? 'low' : ''}">স্টক: ${p.stock}</div>
+                        <div class="prod-stock ${p.stock <= 1 ? 'low' : ''}">স্টক: ${p.stock}</div>
                     </div>
                 `;
                 if (p.stock > 0) {
