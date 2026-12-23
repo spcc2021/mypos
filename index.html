@@ -1305,7 +1305,7 @@
                 const profit = p.sell - p.buy;
                 let statusBadge = `<span style="color:var(--success); font-weight:bold;">In Stock</span>`;
                 if (p.stock <= 0) statusBadge = `<span style="color:var(--danger); font-weight:bold;">Out of Stock</span>`;
-                else if (p.stock <= 5) statusBadge = `<span style="color:var(--warning); font-weight:bold;">Low Stock</span>`;
+                else if (p.stock <= 1) statusBadge = `<span style="color:var(--warning); font-weight:bold;">Low Stock</span>`;
 
                 tbody.innerHTML += `
                     <tr>
@@ -5223,7 +5223,7 @@ function getStockAndExpiryStats() {
     products.forEach(p => {
         const stock = Number(p.stock) || 0;
         if (stock <= 0) outOfStockCount++;
-        else if (stock <= 5) lowStockCount++;
+        else if (stock <= 1) lowStockCount++;
 
         if (p.expiry) {
             const diffDays = Math.ceil((new Date(p.expiry) - todayDate) / (1000 * 60 * 60 * 24));
@@ -5257,7 +5257,7 @@ function updateProductAlertBadges() {
             panel.style.display = 'flex';
             const parts = [];
             if (stats.outOfStockCount > 0) parts.push(`🔴 স্টক শেষ: <b>${stats.outOfStockCount} টি</b>`);
-            if (stats.lowStockCount > 0) parts.push(`🟠 লো-স্টক (≤১): <b>${stats.lowStockCount} টি</b>`);
+            if (stats.lowStockCount > 0) parts.push(`🟠 লো-স্টক (১টি): <b>${stats.lowStockCount} টি</b>`);
             if (stats.expiredCount > 0) parts.push(`⛔ মেয়াদোত্তীর্ণ: <b>${stats.expiredCount} টি</b>`);
             if (stats.expiringSoonCount > 0) parts.push(`⏳ ৩০ দিনের মধ্যে মেয়াদ শেষ: <b>${stats.expiringSoonCount} টি</b>`);
             details.innerHTML = parts.join(' &nbsp;|&nbsp; ');
