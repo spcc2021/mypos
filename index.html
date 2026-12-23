@@ -5257,7 +5257,7 @@ function updateProductAlertBadges() {
             panel.style.display = 'flex';
             const parts = [];
             if (stats.outOfStockCount > 0) parts.push(`🔴 স্টক শেষ: <b>${stats.outOfStockCount} টি</b>`);
-            if (stats.lowStockCount > 0) parts.push(`🟠 লো-স্টক (≤৫): <b>${stats.lowStockCount} টি</b>`);
+            if (stats.lowStockCount > 0) parts.push(`🟠 লো-স্টক (≤১): <b>${stats.lowStockCount} টি</b>`);
             if (stats.expiredCount > 0) parts.push(`⛔ মেয়াদোত্তীর্ণ: <b>${stats.expiredCount} টি</b>`);
             if (stats.expiringSoonCount > 0) parts.push(`⏳ ৩০ দিনের মধ্যে মেয়াদ শেষ: <b>${stats.expiringSoonCount} টি</b>`);
             details.innerHTML = parts.join(' &nbsp;|&nbsp; ');
