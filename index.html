@@ -33122,6 +33122,326 @@ setTimeout(function initIceCreamModuleFinal() {
 </script>
 </body>
 </html>
+<!-- ==================== ফিক্স: স্বাভাবিক Google AI-এর মতো শুধু বারকোড দিয়ে সার্চ ==================== -->
+<script>
+setTimeout(function() {
+  var oldCodeInput = document.getElementById('p-code');
+  if (!oldCodeInput) return;
+
+  var wrap = oldCodeInput.parentElement;
+  if (!wrap) return;
+
+  // আগের সব ডুপ্লিকেট বাটন ও ইভেন্ট পরিষ্কার করা
+  wrap.querySelectorAll('button').forEach(function(b) { b.remove(); });
+  var codeInput = oldCodeInput.cloneNode(true);
+  codeInput.style.cssText = 'flex:1; min-width:160px; margin:0;';
+  wrap.replaceChild(codeInput, oldCodeInput);
+
+  // পরিচ্ছন্ন ✨ Google AI বাটন তৈরি
+  var gBtn = document.createElement('button');
+  gBtn.type = 'button';
+  gBtn.className = 'btn btn-primary btn-sm';
+  gBtn.style.cssText = 'white-space:nowrap; background:#1e40af; padding:8px 14px; margin:0; font-weight:bold;';
+  gBtn.innerText = '✨ Google AI';
+  gBtn.title = 'স্বাভাবিক Google AI-তে শুধু বারকোড দিয়ে খুঁজুন';
+  wrap.appendChild(gBtn);
+
+  function searchExactBarcodeInGoogleAI() {
+    var rawVal = codeInput.value.trim();
+    if (!rawVal) {
+      alert('⚠️ আগে পণ্যের বারকোড স্ক্যান করুন বা লিখুন!');
+      codeInput.focus();
+      return;
+    }
+
+    // বাংলা সংখ্যা থাকলে ইংরেজিতে রূপান্তর
+    var bnToEn = { '০':'0','১':'1','২':'2','৩':'3','৪':'4','৫':'5','৬':'6','৭':'7','৮':'8','৯':'9' };
+    var cleanCode = rawVal.replace(/[০-৯]/g, function(d) { return bnToEn[d]; });
+    codeInput.value = cleanCode;
+
+    // দোকানের স্টকে আগে থেকেই থাকলে এডিট মোডে লোড করবে
+    if (typeof products !== 'undefined') {
+      var existingIdx = products.findIndex(function(p) { return p.code === cleanCode; });
+      if (existingIdx > -1) {
+        if (typeof editProduct === 'function') editProduct(existingIdx);
+        if (typeof playPosTone === 'function') playPosTone('beep');
+        return;
+      }
+    }
+
+    // ভাসমান কপি-পেস্ট বক্স চালু রাখা
+    var floatBox = document.getElementById('ai-floating-paste-box');
+    if (floatBox) floatBox.style.display = 'block';
+
+    // লম্বা ইংরেজি বাক্য বাদ দিয়ে শুধুমাত্র বারকোড নম্বর দিয়ে স্বাভাবিক Google AI ওপেন করা
+    var aiModeUrl = 'https://google.com' + encodeURIComponent(cleanCode);
+    window.open(aiModeUrl, '_blank');
+  }
+
+  gBtn.onclick = searchExactBarcodeInGoogleAI;
+
+  // স্ক্যানার দিয়ে স্ক্যান করে Enter চাপলেও একইভাবে কাজ করবে
+  codeInput.addEventListener('keydown', function(e) {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      searchExactBarcodeInGoogleAI();
+    }
+  });
+}, 5200);
+</script>
+<!-- ==================== ফিক্স: স্বাভাবিক Google AI সার্চ + এক-ক্লিক স্মার্ট পেস্ট + ভুল অটো-বাংলা বন্ধ ==================== -->
+<script>
+setTimeout(function() {
+  var oldCodeInput = document.getElementById('p-code');
+  var oldBnInput = document.getElementById('p-name');
+  var oldEnInput = document.getElementById('p-name-en');
+  var suppInput = document.getElementById('p-supplier');
+  var buyInput = document.getElementById('p-buy');
+  var sellInput = document.getElementById('p-sell');
+
+  if (!oldCodeInput || !oldBnInput || !oldEnInput) return;
+
+  // ১. ইংরেজি ঘরে লিখলে ভুল বাংলা অনুবাদ হওয়া সম্পূর্ণ বন্ধ করা (দুটি ঘরই এখন স্বাধীন থাকবে)
+  var bnInput = oldBnInput.cloneNode(true);
+  var enInput = oldEnInput.cloneNode(true);
+  oldBnInput.parentNode.replaceChild(bnInput, oldBnInput);
+  oldEnInput.parentNode.replaceChild(enInput, oldEnInput);
+
+  // ২. বারকোড ইনপুট ও ✨ Google AI বাটন পরিচ্ছন্নভাবে সেট করা
+  var wrap = oldCodeInput.parentElement;
+  if (wrap) {
+    wrap.querySelectorAll('button').forEach(function(b) { b.remove(); });
+    var codeInput = oldCodeInput.cloneNode(true);
+    codeInput.style.cssText = 'flex:1; min-width:160px; margin:0;';
+    wrap.replaceChild(codeInput, oldCodeInput);
+
+    var gBtn = document.createElement('button');
+    gBtn.type = 'button';
+    gBtn.className = 'btn btn-primary btn-sm';
+    gBtn.style.cssText = 'white-space:nowrap; background:#1e40af; padding:8px 14px; margin:0; font-weight:bold;';
+    gBtn.innerText = '✨ Google AI';
+    gBtn.title = 'স্বাভাবিক Google AI-তে শুধু বারকোড দিয়ে খুঁজুন';
+    wrap.appendChild(gBtn);
+
+    function searchExactBarcodeInGoogleAI() {
+      var rawVal = codeInput.value.trim();
+      if (!rawVal) {
+        alert('⚠️ আগে পণ্যের বারকোড স্ক্যান করুন বা লিখুন!');
+        codeInput.focus();
+        return;
+      }
+
+      var bnToEn = { '০':'0','১':'1','২':'2','৩':'3','৪':'4','৫':'5','৬':'6','৭':'7','৮':'8','৯':'9' };
+      var cleanCode = rawVal.replace(/[০-৯]/g, function(d) { return bnToEn[d]; });
+      codeInput.value = cleanCode;
+
+      // দোকানের স্টকে আগে থেকেই থাকলে এডিট মোডে লোড করবে
+      if (typeof products !== 'undefined') {
+        var existingIdx = products.findIndex(function(p) { return p.code === cleanCode; });
+        if (existingIdx > -1) {
+          if (typeof editProduct === 'function') editProduct(existingIdx);
+          if (typeof playPosTone === 'function') playPosTone('beep');
+          return;
+        }
+      }
+
+      // এক-ক্লিক স্মার্ট পেস্ট বক্স চালু করা
+      var floatBox = document.getElementById('ai-floating-paste-box');
+      if (floatBox) {
+        floatBox.style.display = 'block';
+        var ta = document.getElementById('ai-smart-raw-textarea');
+        if (ta) ta.value = '';
+      }
+
+      // শুধুমাত্র বারকোড নম্বর দিয়ে স্বাভাবিক Google AI ওপেন করা
+      var aiModeUrl = 'https://google.com' + encodeURIComponent(cleanCode);
+      window.open(aiModeUrl, '_blank');
+    }
+
+    gBtn.onclick = searchExactBarcodeInGoogleAI;
+
+    codeInput.addEventListener('keydown', function(e) {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        searchExactBarcodeInGoogleAI();
+      }
+    });
+  }
+
+  // ৩. ভাসমান বক্সে ৫টি আলাদা বাটনের বদলে "এক ক্লিকে পুরো তথ্য বসানোর" স্মার্ট বক্স তৈরি
+  var floatBox = document.getElementById('ai-floating-paste-box');
+  if (!floatBox) {
+    floatBox = document.createElement('div');
+    floatBox.id = 'ai-floating-paste-box';
+    document.body.appendChild(floatBox);
+  }
+
+  floatBox.style.cssText = 'display:none; position:fixed; top:70px; left:18px; width:340px; background:#0f172a; color:#fff; border:2px solid #38bdf8; border-radius:12px; padding:14px; z-index:999999; box-shadow:0 15px 35px rgba(0,0,0,0.45);';
+  floatBox.innerHTML =
+    '<div style="display:flex; justify-content:space-between; align-items:center; border-bottom:1px solid #334155; padding-bottom:8px; margin-bottom:8px;">' +
+      '<strong style="font-size:13.5px; color:#38bdf8;">✨ এক ক্লিকে পণ্যের সব তথ্য বসান</strong>' +
+      '<button type="button" id="btn-close-float-ai" style="background:#dc2626; color:#fff; border:none; border-radius:4px; padding:2px 8px; cursor:pointer; font-weight:bold;">✕</button>' +
+    '</div>' +
+    '<div style="font-size:11.5px; color:#cbd5e1; margin-bottom:8px; line-height:1.45;">' +
+      'Google AI থেকে পণ্যের বিবরণটি সিলেক্ট করে <b>Ctrl+C</b> চাপুন, তারপর নিচের সবুজ বাটনে ক্লিক করুন:' +
+    '</div>' +
+    '<textarea id="ai-smart-raw-textarea" rows="3" placeholder="অথবা কপি করা লেখা এখানে পেস্ট (Ctrl+V) করুন..." style="width:100%; background:#1e293b; color:#f8fafc; border:1px solid #475569; border-radius:6px; padding:7px; font-size:12px; margin-bottom:9px; box-sizing:border-box;"></textarea>' +
+    '<button type="button" id="btn-oneclick-smart-fill" class="btn btn-success" style="width:100%; font-size:14px; padding:10px; justify-content:center; font-weight:bold;">⚡ এক ক্লিকে সব তথ্য বসান</button>';
+
+  document.getElementById('btn-close-float-ai').onclick = function() {
+    floatBox.style.display = 'none';
+  };
+
+  // ৪. কপি করা পুরো লেখা বিশ্লেষণ করে বাংলা নাম, ইংরেজি নাম, কোম্পানি ও দাম আলাদা করে বসানোর ইঞ্জিন
+  function parseAndFillProductInfo(rawText) {
+    var text = String(rawText || '').trim();
+    if (!text) return false;
+
+    var bnToEn = { '০':'0','১':'1','২':'2','৩':'3','৪':'4','৫':'5','৬':'6','৭':'7','৮':'8','৯':'9' };
+    var lines = text.split(/\r?\n/).map(function(l) {
+      return l.replace(/[*#•\-]/g, ' ').replace(/\s+/g, ' ').trim();
+    }).filter(Boolean);
+
+    var foundBn = '';
+    var foundEn = '';
+    var foundBrand = '';
+    var foundMrp = 0;
+    var foundBuy = 0;
+
+    // পরিচিত কোম্পানি/ব্র্যান্ড তালিকা (বাংলাদেশ ও আন্তর্জাতিক)
+    var knownBrands = [
+      'PRAN', 'প্রাণ', 'Square', 'স্কয়ার', 'Radhuni', 'রাঁধুনী', 'ACI', 'এসিআই',
+      'Unilever', 'ইউনিলিভার', 'Lux', 'লাক্স', 'Lifebuoy', 'লাইফবয়', 'Sunsilk', 'সানসিল্ক',
+      'Fresh', 'ফ্রেশ', 'Teer', 'তীর', 'Bashundhara', 'বসুন্ধরা', 'Olympic', 'অলিম্পিক',
+      'Aarong', 'আড়ং', 'Dano', 'ডানো', 'Marks', 'মার্কস', 'Ispahani', 'ইস্পাহানি',
+      'Marico', 'মেরিকো', 'Parachute', 'প্যারাসুট', 'Rupchanda', 'রূপচাঁদা', 'Akij', 'আকিজ',
+      'Igloo', 'ইগলু', 'Polar', 'পোলার', 'Kwality', 'কোয়ালিটি', 'Nestle', 'নেসলে', 'Maggi', 'ম্যাগি',
+      'Coca-Cola', 'Pepsi', 'Dettol', 'ডেটল', 'Closeup', 'Pepsodent', 'Wheel', 'Rin', 'Surf Excel'
+    ];
+
+    lines.forEach(function(line) {
+      var lower = line.toLowerCase();
+
+      // ক. দাম (MRP / Retail / Price / ৳ / BDT) শনাক্ত করা
+      var normDigitsLine = line.replace(/[০-৯]/g, function(d) { return bnToEn[d]; });
+      if (/(mrp|retail|selling|price|bdt|tk|৳|দাম|মূল্য|খুচরা)/i.test(normDigitsLine)) {
+        var priceMatches = normDigitsLine.match(/(?:৳|tk|bdt|mrp|price|দাম|মূল্য)[:\s-]*(\d+(?:\.\d+)?)|(\d+(?:\.\d+)?)\s*(?:৳|tk|bdt|টাকা)/i);
+        if (priceMatches) {
+          var val = parseFloat(priceMatches[1] || priceMatches[2]);
+          if (val > 0) {
+            if (/(wholesale|buy|পাইকারি|কেনা|ক্রয়)/i.test(normDigitsLine)) {
+              foundBuy = val;
+            } else if (!foundMrp) {
+              foundMrp = val;
+            }
+          }
+        }
+      }
+
+      // খ. কোম্পানি বা ব্র্যান্ড শনাক্ত করা
+      if (!foundBrand) {
+        var brandLabelMatch = line.match(/^(?:brand|company|manufacturer|কোম্পানি|ব্র্যান্ড)[:\s-]+(.+)$/i);
+        if (brandLabelMatch && brandLabelMatch[1]) {
+          foundBrand = brandLabelMatch[1].trim();
+        } else {
+          for (var i = 0; i < knownBrands.length; i++) {
+            if (lower.includes(knownBrands[i].toLowerCase())) {
+              foundBrand = knownBrands[i];
+              break;
+            }
+          }
+        }
+      }
+
+      // গ. লেবেলযুক্ত বাংলা বা ইংরেজি নাম শনাক্ত করা
+      var bnLabel = line.match(/^(?:bengali name|bangla name|বাংলা নাম|পণ্যের নাম)[:\s-]+(.+)$/i);
+      if (bnLabel && bnLabel[1] && !foundBn) {
+        foundBn = bnLabel[1].trim();
+        return;
+      }
+      var enLabel = line.match(/^(?:english name|product name|name|ইংরেজি নাম)[:\s-]+(.+)$/i);
+      if (enLabel && enLabel[1] && !foundEn) {
+        foundEn = enLabel[1].trim();
+        return;
+      }
+
+      // ঘ. লেবেল ছাড়া সরাসরি লাইন থেকে বাংলা ও ইংরেজি নাম আলাদা করা
+      var isMetaLine = /^(barcode|brand|company|price|mrp|wholesale|retail|origin|country|বারকোড|কোম্পানি|দাম|মূল্য|উৎপাদন)/i.test(line);
+      if (!isMetaLine && line.length >= 3 && line.length <= 90) {
+        var hasBangla = /[\u0980-\u09FF]/.test(line);
+        var hasEnglish = /[a-zA-Z]{2,}/.test(line);
+
+        if (hasBangla && !hasEnglish && !foundBn) {
+          foundBn = line;
+        } else if (hasEnglish && !hasBangla && !foundEn) {
+          foundEn = line;
+        } else if (hasBangla && hasEnglish) {
+          // একই লাইনে "বাংলা নাম (English Name)" থাকলে দুটি আলাদা করা
+          var parenMatch = line.match(/^([^\(\)]+)\(([^\(\)]+)\)/);
+          if (parenMatch) {
+            var p1 = parenMatch[1].trim();
+            var p2 = parenMatch[2].trim();
+            if (/[\u0980-\u09FF]/.test(p1) && !foundBn) foundBn = p1;
+            if (/[a-zA-Z]/.test(p2) && !foundEn) foundEn = p2;
+          }
+        }
+      }
+    });
+
+    // যদি একটিমাত্র ছোট নাম কপি করা হয় (যেমন শুধু ইংরেজি বা শুধু বাংলা)
+    if (!foundEn && !foundBn && lines.length > 0) {
+      var firstClean = lines[0];
+      if (/[\u0980-\u09FF]/.test(firstClean)) foundBn = firstClean;
+      else foundEn = firstClean;
+    }
+
+    // নির্ধারিত ঘরগুলোতে তথ্য বসিয়ে দেওয়া
+    if (foundBn) bnInput.value = foundBn;
+    if (foundEn) enInput.value = foundEn;
+    if (foundBrand && suppInput) suppInput.value = foundBrand;
+    if (foundBuy > 0 && buyInput) buyInput.value = foundBuy;
+    if (foundMrp > 0 && sellInput) sellInput.value = foundMrp;
+
+    return Boolean(foundBn || foundEn || foundBrand || foundMrp > 0);
+  }
+
+  // ৫. "⚡ এক ক্লিকে সব তথ্য বসান" বাটনের কাজ
+  document.getElementById('btn-oneclick-smart-fill').onclick = async function() {
+    var ta = document.getElementById('ai-smart-raw-textarea');
+    var rawText = ta ? ta.value.trim() : '';
+
+    // টেক্সটবক্স ফাঁকা থাকলে সরাসরি ক্লিপবোর্ড (Ctrl+C করা লেখা) থেকে পড়ে নেবে
+    if (!rawText) {
+      try {
+        rawText = await navigator.clipboard.readText();
+        if (ta && rawText) ta.value = rawText;
+      } catch (err) {
+        alert('⚠️ ব্রাউজার ক্লিপবোর্ড ব্লক করেছে! অনুগ্রহ করে উপরের বক্সে লেখাটি পেস্ট (Ctrl+V) করে আবার এই বাটনে চাপুন।');
+        if (ta) ta.focus();
+        return;
+      }
+    }
+
+    if (!rawText || !rawText.trim()) {
+      alert('⚠️ আগে Google AI থেকে পণ্যের নাম/তথ্য কপি (Ctrl+C) করুন!');
+      return;
+    }
+
+    var success = parseAndFillProductInfo(rawText);
+    if (success) {
+      if (typeof playPosTone === 'function') playPosTone('beep');
+      floatBox.style.display = 'none';
+      // ফাঁকা থাকা ঘরে ফোকাস নিয়ে যাওয়া
+      if (!bnInput.value.trim()) bnInput.focus();
+      else if (!enInput.value.trim()) enInput.focus();
+      else if (buyInput && !buyInput.value) buyInput.focus();
+      else if (document.getElementById('p-stock')) document.getElementById('p-stock').focus();
+    } else {
+      alert('⚠️ লেখাটি থেকে নাম আলাদা করা যায়নি। অনুগ্রহ করে সঠিক পণ্যের নাম কপি করে আবার চেষ্টা করুন।');
+    }
+  };
+}, 5500);
+</script>
 
 </body>
 </html>
