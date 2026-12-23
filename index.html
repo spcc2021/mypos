@@ -33474,6 +33474,104 @@ setTimeout(function initIceCreamModuleFinal() {
   setTimeout(bootSeparateCompanySystem, 2200);
 })();
 </script>
+<!-- ==================== আপডেট: ডেলিভারিম্যান বকেয়া/পাওনা লেজার ও জমা আদায়ে এডিট ও ডিলিট বাটন ==================== -->
+<script>
+(function initStaffDueLedgerEditDelete() {
+  if (typeof window.iceDB === 'undefined') return;
 
+  // ১. বকেয়া বা জমা আদায় এডিট করার ফাংশন
+  window.iceEditStaffDueLog = function(logId) {
+    const log = (iceDB.staffDueLogs || []).find(l => Number(l.id) === Number(logId));
+    if (!log) return;
+
+    const label = log.type === 'deposit' ? 'জমা আদায়' : 'নতুন বকেয়া';
+    const newAmtStr = prompt(`✏️ "${log.vanMan}"-এর ${label}-এর সঠিক টাকা লিখুন:`, log.amount);
+    if (newAmtStr === null) return;
+
+    const newAmt = parseFloat(newAmtStr);
+    if (isNaN(newAmt) || newAmt <= 0) {
+      alert('⚠️ সঠিক টাকার পরিমাণ লিখুন!');
+      return;
+    }
+
+    const newNote = prompt('📝 বিবরণ / নোট লিখুন (ঐচ্ছিক):', log.note || '');
+    if (newNote === null) return;
+
+    log.amount = newAmt;
+    log.note = newNote.trim();
+
+    if (typeof iceSaveDB === 'function') iceSaveDB();
+    renderStaffDueLogsWithActions();
+    alert('✅ হিসাবটি সফলভাবে আপডেট হয়েছে!');
+  };
+
+  // ২. বকেয়া বা জমা আদায় স্থায়ীভাবে ডিলিট করার ফাংশন
+  window.iceDeleteStaffDueLog = function(logId) {
+    const log = (iceDB.staffDueLogs || []).find(l => Number(l.id) === Number(logId));
+    if (!log) return;
+
+    const label = log.type === 'deposit' ? 'জমা আদায়' : 'বকেয়া';
+    if (!confirm(`⚠️ আপনি কি নিশ্চিত "${log.vanMan}"-এর ৳${log.amount} (${label}) হিসাবটি স্থায়ীভাবে ডিলিট করতে চান?`)) {
+      return;
+    }
+
+    iceDB.staffDueLogs = (iceDB.staffDueLogs || []).filter(l => Number(l.id) !== Number(logId));
+
+    if (typeof iceSaveDB === 'function') iceSaveDB();
+    renderStaffDueLogsWithActions();
+    alert('🗑️ হিসাবটি স্থায়ীভাবে ডিলিট করা হয়েছে!');
+  };
+
+  // ৩. লেজার টেবিলে এডিট ও ডিলিট বাটনসহ সারিগুলো দেখানো
+  function renderStaffDueLogsWithActions() {
+    const tbody = document.getElementById('ice-staff-due-logs-tbody');
+    if (!tbody) return;
+
+    const table = tbody.closest('table');
+    const headRow = table ? table.querySelector('thead tr') : null;
+    if (headRow && !headRow.innerHTML.includes('অ্যাকশন')) {
+      const th = document.createElement('th');
+      th.innerText = 'অ্যাকশন';
+      headRow.appendChild(th);
+    }
+
+    const filterMan = document.getElementById('ice-due-ledger-filter-man')?.value || '';
+    const logs = (iceDB.staffDueLogs || []).filter(l => !filterMan || l.vanMan === filterMan);
+
+    if (logs.length === 0) {
+      tbody.innerHTML = '<tr><td colspan="6" style="text-align:center; color:#64748b;">কোনো লেনদেন পাওয়া যায়নি</td></tr>';
+      return;
+    }
+
+    tbody.innerHTML = logs.map(l => {
+      const isDep = l.type === 'deposit';
+      return `
+        <tr>
+          <td>${l.date}</td>
+          <td><b>${l.vanMan}</b></td>
+          <td><span class="ice-badge ${isDep ? 'ib-green' : 'ib-red'}">${isDep ? '💵 জমা আদায়' : '➕ বকেয়া যোগ'}</span></td>
+          <td style="font-weight:bold; color:${isDep ? '#15803d' : '#b91c1c'};">৳${l.amount}</td>
+          <td>${l.note || '-'}</td>
+          <td style="white-space:nowrap;">
+            <button type="button" class="btn btn-warning btn-sm" onclick="iceEditStaffDueLog(${l.id})">✏️ এডিট</button>
+            <button type="button" class="btn btn-danger btn-sm" onclick="iceDeleteStaffDueLog(${l.id})">🗑️ ডিলিট</button>
+          </td>
+        </tr>
+      `;
+    }).join('');
+  }
+
+  // মূল রিফ্রেশ ফাংশনের সাথে যুক্ত রাখা যাতে সবসময় বাটনগুলো থাকে
+  if (typeof window.iceRefreshAllUI === 'function') {
+    const prevRefresh = window.iceRefreshAllUI;
+    window.iceRefreshAllUI = function() {
+      prevRefresh();
+      renderStaffDueLogsWithActions();
+    };
+  }
+
+  setTimeout(renderStaffDueLogsWithActions, 1500);
+})();
+</script>
 </body>
 </html>
