@@ -33983,6 +33983,167 @@ setTimeout(function initIceCreamModuleFinal() {
   };
 })();
 </script>
-   
+ <!-- ==================== নিখুঁত স্যাটেলাইট GPS ও সঠিক Google Maps ফিক্স ==================== -->
+<script>
+(function enforceHighAccuracyStaffGpsAndMap() {
+  if (typeof window.iceDB === 'undefined') return;
+
+  // ১. দশমিক বিন্দু (.) ঠিক করার ফাংশন
+  function fixCoordDecimal(val, isLat) {
+    let num = parseFloat(String(val || '').replace(/[^0-9.-]/g, ''));
+    if (isNaN(num)) return null;
+    const maxLimit = isLat ? 90 : 180;
+    while (Math.abs(num) > maxLimit) {
+      num = num / 10;
+    }
+    return Number(num.toFixed(6));
+  }
+
+  // ২. সঠিক Google Maps পিন লোকেশন ওপেন করা
+  window.iceOpenSaleLocationMap = function(lat, lng) {
+    const cleanLat = fixCoordDecimal(lat, true);
+    const cleanLng = fixCoordDecimal(lng, false);
+    if (!cleanLat || !cleanLng) {
+      alert('⚠️ এই বিলের সাথে সঠিক GPS কো-অর্ডিনেট পাওয়া যায়নি।');
+      return;
+    }
+    const mapsUrl = ['https://google.com', '/maps?q=', cleanLat, ',', cleanLng].join('');
+    window.open(mapsUrl, '_blank', 'noopener,noreferrer');
+  };
+
+  // ৩. স্যাটেলাইট থেকে সবচেয়ে নিখুঁত GPS লোকেশন সংগ্রহ করার ফাংশন (মোবাইল টাওয়ারের ভুল লোকেশন এড়াতে)
+  function getBestSatellitePosition(onSuccess, onError) {
+    let bestPos = null;
+    let finished = false;
+
+    const watchId = navigator.geolocation.watchPosition(
+      function(pos) {
+        if (finished) return;
+        const acc = pos.coords.accuracy || 9999;
+        if (!bestPos || acc < (bestPos.coords.accuracy || 9999)) {
+          bestPos = pos;
+        }
+        // যদি ৫০ মিটারের মধ্যে নিখুঁত স্যাটেলাইট পিন পাওয়া যায়, সাথে সাথে সেভ করবে
+        if (acc <= 50) {
+          finished = true;
+          navigator.geolocation.clearWatch(watchId);
+          onSuccess(bestPos);
+        }
+      },
+      function(err) {
+        if (finished) return;
+        finished = true;
+        navigator.geolocation.clearWatch(watchId);
+        if (bestPos) onSuccess(bestPos);
+        else onError(err);
+      },
+      { enableHighAccuracy: true, timeout: 9000, maximumAge: 0 }
+    );
+
+    // সর্বোচ্চ ৪.৫ সেকেন্ড অপেক্ষা করে পাওয়া সেরা লোকেশনটি নেবে
+    setTimeout(function() {
+      if (finished) return;
+      finished = true;
+      navigator.geolocation.clearWatch(watchId);
+      if (bestPos) {
+        onSuccess(bestPos);
+      } else {
+        navigator.geolocation.getCurrentPosition(onSuccess, onError, {
+          enableHighAccuracy: true,
+          timeout: 6000,
+          maximumAge: 0
+        });
+      }
+    }, 4500);
+  }
+
+  const baseCompleteSale = window.iceCompleteSale;
+  let isCheckingGpsNow = false;
+
+  // ৪. ডেলিভারিম্যান মোডে বাধ্যতামূলক নিখুঁত GPS লক
+  window.iceCompleteSale = function() {
+    if (typeof iceUserRole === 'undefined' || iceUserRole !== 'staff') {
+      if (typeof baseCompleteSale === 'function') baseCompleteSale();
+      return;
+    }
+
+    if (!Array.isArray(iceCart) || iceCart.length === 0) {
+      alert('⚠️ বিলে কোনো আইসক্রিম যুক্ত করা হয়নি!');
+      return;
+    }
+
+    if (!('geolocation' in navigator)) {
+      alert('🚫 আপনার মোবাইল ব্রাউজার GPS সাপোর্ট করে না!');
+      return;
+    }
+
+    if (isCheckingGpsNow) return;
+    isCheckingGpsNow = true;
+
+    const saveBtn = document.querySelector('#ice-pos button[onclick*="iceCompleteSale"]');
+    const origBtnText = saveBtn ? saveBtn.innerHTML : '';
+    if (saveBtn) {
+      saveBtn.disabled = true;
+      saveBtn.innerHTML = '🛰️ স্যাটেলাইট GPS নির্ণয় হচ্ছে...';
+    }
+
+    getBestSatellitePosition(
+      function(pos) {
+        isCheckingGpsNow = false;
+        if (saveBtn) {
+          saveBtn.disabled = false;
+          saveBtn.innerHTML = origBtnText;
+        }
+
+        const freshGps = {
+          lat: fixCoordDecimal(pos.coords.latitude, true),
+          lng: fixCoordDecimal(pos.coords.longitude, false),
+          acc: Math.round(pos.coords.accuracy || 0),
+          time: new Date().toLocaleTimeString('bn-BD', { hour: '2-digit', minute: '2-digit' })
+        };
+        window.iceLatestGpsCoords = freshGps;
+
+        const beforeLen = (iceDB.sales || []).length;
+        const isEdit = Boolean(iceEditingSaleId);
+        const editId = iceEditingSaleId;
+
+        if (typeof baseCompleteSale === 'function') {
+          baseCompleteSale();
+        }
+
+        const targetSale = !isEdit
+          ? ((iceDB.sales || []).length > beforeLen ? iceDB.sales[0] : null)
+          : (iceDB.sales || []).find(s => String(s.id) === String(editId));
+
+        if (targetSale) {
+          targetSale.gpsLocation = freshGps;
+          if (Array.isArray(iceDB.staffAuditLogs) && iceDB.staffAuditLogs.length > 0) {
+            const log = iceDB.staffAuditLogs[0];
+            if (log && log.detail) {
+              log.detail = log.detail.replace(/\s*\|\s*📍 GPS:.*$/, '') +
+                ` | 📍 GPS: ${freshGps.lat}, ${freshGps.lng} (±${freshGps.acc}m)`;
+            }
+          }
+          iceSaveDB();
+        }
+      },
+      function(err) {
+        isCheckingGpsNow = false;
+        if (saveBtn) {
+          saveBtn.disabled = false;
+          saveBtn.innerHTML = origBtnText;
+        }
+
+        let reasonMsg = 'আপনার মোবাইলের Location (GPS) বন্ধ আছে!';
+        if (err && err.code === 1) reasonMsg = 'ব্রাউজারে Location পারমিশন ব্লক (Deny) করা আছে!';
+        else if (err && err.code === 3) reasonMsg = 'GPS সিগন্যাল পাওয়া যাচ্ছে না (দোকানের বাইরে খোলা আকাশের নিচে এসে চেষ্টা করুন)!';
+
+        alert('🚫 বিল সেভ বন্ধ করা হয়েছে!\n\nকারণ: ' + reasonMsg);
+      }
+    );
+  };
+})();
+</script>
+  
 </body>
 </html>
