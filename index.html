@@ -34012,6 +34012,621 @@ setTimeout(function initIceCreamModuleFinal() {
   }, 3000);
 })();
 </script>
-  
+ <!-- ==================== দোকানদার অর্ডার ডকুমেন্ট/রিসিট, পুনরায় দেখা ও ক্যান্সেল সিস্টেম ==================== -->
+<script>
+(function fixShopOrderDocumentReopenAndCancelSystem() {
+  if (typeof window.iceDB === 'undefined') return;
+
+  if (!Array.isArray(iceDB.shopOrders)) iceDB.shopOrders = [];
+
+  // =========================================================================
+  // ১. সেটিংস ট্যাবে ডেলিভারিম্যানের মোবাইল নম্বর যোগ ও এডিট ব্যবস্থা
+  // =========================================================================
+  function setupStaffPhoneUI() {
+    const pinInp = document.getElementById('ice-new-staff-pin');
+    const routeInp = document.getElementById('ice-new-staff-route');
+    if (pinInp && routeInp && !document.getElementById('ice-new-staff-phone')) {
+      const grid = pinInp.closest('.ice-grid-3');
+      if (grid) {
+        grid.style.gridTemplateColumns = 'repeat(auto-fit, minmax(150px, 1fr))';
+        const phoneDiv = document.createElement('div');
+        phoneDiv.innerHTML = `<label style="font-size:12px; font-weight:bold;">মোবাইল নম্বর *</label><input type="text" id="ice-new-staff-phone" placeholder="017XXXXXXXX">`;
+        grid.insertBefore(phoneDiv, routeInp.parentElement);
+      }
+    }
+
+    const tbody = document.getElementById('ice-staff-users-tbody');
+    if (tbody) {
+      const headRow = tbody.closest('table')?.querySelector('thead tr');
+      if (headRow && !headRow.innerHTML.includes('মোবাইল')) {
+        const th = document.createElement('th');
+        th.innerText = 'মোবাইল নম্বর';
+        headRow.insertBefore(th, headRow.cells[2]);
+      }
+    }
+  }
+
+  window.iceAddStaffUser = function() {
+    const name = document.getElementById('ice-new-staff-name')?.value.trim();
+    const pin = document.getElementById('ice-new-staff-pin')?.value.trim();
+    const phone = document.getElementById('ice-new-staff-phone')?.value.trim() || '';
+    const route = document.getElementById('ice-new-staff-route')?.value.trim() || '';
+
+    if (!name || pin.length < 4) {
+      alert('⚠️ ডেলিভারিম্যানের নাম এবং কমপক্ষে ৪ সংখ্যার পিন দিন!');
+      return;
+    }
+    if (!phone) {
+      alert('⚠️ ডেলিভারিম্যানের মোবাইল নম্বর দিন!');
+      return;
+    }
+    if (pin === iceDB.settings.ownerPin || (iceDB.staffUsers || []).some(s => s.pin === pin)) {
+      alert('❌ এই পিনটি ইতিমধ্যেই ব্যবহৃত হচ্ছে!');
+      return;
+    }
+
+    iceDB.staffUsers.push({ id: Date.now(), name, pin, phone, route });
+    document.getElementById('ice-new-staff-name').value = '';
+    document.getElementById('ice-new-staff-pin').value = '';
+    if (document.getElementById('ice-new-staff-phone')) document.getElementById('ice-new-staff-phone').value = '';
+    document.getElementById('ice-new-staff-route').value = '';
+    iceSaveDB();
+    alert(`✅ ডেলিভারিম্যান "${name}" (মোবা: ${phone}) সেভ হয়েছে!`);
+  };
+
+  window.iceEditStaffUser = function(staffId) {
+    const st = (iceDB.staffUsers || []).find(s => String(s.id) === String(staffId));
+    if (!st) return;
+
+    const newName = prompt('ডেলিভারিম্যানের নাম:', st.name);
+    if (newName === null) return;
+    const newPhone = prompt('মোবাইল নম্বর (দোকানদার কল দেওয়ার জন্য):', st.phone || '');
+    if (newPhone === null) return;
+    const newPin = prompt('লগইন পিন (৪-৬ সংখ্যা):', st.pin);
+    if (newPin === null) return;
+    const newRoute = prompt('নির্দিষ্ট রুট / এলাকা:', st.route || '');
+    if (newRoute === null) return;
+
+    if (newName.trim()) st.name = newName.trim();
+    st.phone = newPhone.trim();
+    if (newPin.trim().length >= 4) st.pin = newPin.trim();
+    st.route = newRoute.trim();
+
+    iceSaveDB();
+    alert('✅ ডেলিভারিম্যানের তথ্য ও মোবাইল নম্বর আপডেট হয়েছে!');
+  };
+
+  window.iceGetDriverPhoneByName = function(driverName) {
+    if (!driverName) return '';
+    const st = (iceDB.staffUsers || []).find(s => (s.name || '').trim() === String(driverName).trim());
+    if (st && st.phone) return st.phone.trim();
+    if (driverName.includes('মালিক') || driverName.toLowerCase().includes('owner')) {
+      const m = (iceDB.settings.companyInfo || '').match(/01[0-9-]{9,11}/);
+      return m ? m[0].replace(/-/g, '') : '';
+    }
+    return '';
+  };
+
+  // =========================================================================
+  // ২. মালিক মোডে সকল অর্ডার (নতুন, চলমান, সম্পন্ন ও বাতিল) স্থায়ীভাবে দেখা ও নিয়ন্ত্রণ
+  // =========================================================================
+  function ensureOwnerOrdersMasterCard() {
+    const iceTab = document.getElementById('icecream-tab');
+    if (!iceTab || document.getElementById('ice-owner-all-orders-card')) return;
+
+    // পুরোনো কোনো এককালীন অর্ডার বক্স থাকলে লুকিয়ে ফেলা
+    const oldBox = document.getElementById('ice-owner-shop-orders-card');
+    if (oldBox) oldBox.remove();
+
+    const card = document.createElement('div');
+    card.id = 'ice-owner-all-orders-card';
+    card.className = 'card ice-owner-only';
+    card.style.cssText = 'border:2px solid #7c3aed; background:#faf5ff; margin-bottom:14px;';
+    const mount = document.getElementById('ice-subtabs-mount');
+    if (mount) iceTab.insertBefore(card, mount);
+  }
+
+  window.iceRenderOwnerAllOrdersMasterPanel = function() {
+    ensureOwnerOrdersMasterCard();
+    const card = document.getElementById('ice-owner-all-orders-card');
+    if (!card) return;
+
+    if (typeof iceUserRole !== 'undefined' && iceUserRole !== 'owner') {
+      card.style.display = 'none';
+      return;
+    }
+
+    // সব অর্ডার অ্যারে থেকে অর্ডার একত্র করা
+    const allOrders = iceDB.shopOrders || [];
+    card.style.display = 'block';
+
+    const filterStatus = window._iceOwnerOrderFilter || 'active'; // active | all | completed | cancelled
+    const pendingCount = allOrders.filter(o => o.status === 'pending').length;
+    const assignedCount = allOrders.filter(o => o.status === 'assigned').length;
+    const completedCount = allOrders.filter(o => o.status === 'completed').length;
+    const cancelledCount = allOrders.filter(o => o.status === 'cancelled').length;
+
+    const filteredOrders = allOrders.filter(o => {
+      if (filterStatus === 'active') return o.status === 'pending' || o.status === 'assigned';
+      if (filterStatus === 'completed') return o.status === 'completed';
+      if (filterStatus === 'cancelled') return o.status === 'cancelled';
+      return true;
+    });
+
+    const staffOptions = (iceDB.staffUsers || []).map(s =>
+      `<option value="staff:${s.name}">🚐 ডেলিভারিম্যান: ${s.name} (${s.phone || 'নম্বর নেই'})</option>`
+    ).join('');
+
+    let listHtml = '';
+    if (filteredOrders.length === 0) {
+      listHtml = `<div style="background:#fff; padding:12px; border-radius:8px; text-align:center; color:#64748b; font-size:13px;">এই ক্যাটাগরিতে বর্তমানে কোনো অর্ডার নেই। উপরের ফিল্টার বাটনে ক্লিক করে পুরোনো বা সম্পন্ন হওয়া অর্ডার দেখতে পারেন।</div>`;
+    } else {
+      listHtml = filteredOrders.map(ord => {
+        const itemsStr = (ord.items || []).map(i =>
+          `${i.productName} (${i.cartons || 0}কা ${i.pieces || 0}পি${i.bonus ? ' +' + i.bonus + 'ফ্রি' : ''})`
+        ).join(', ');
+
+        let statusBadge = '';
+        if (ord.status === 'pending') statusBadge = '<span class="ice-badge ib-amber">⏳ নতুন অর্ডার (অপেক্ষমাণ)</span>';
+        else if (ord.status === 'assigned') statusBadge = `<span class="ice-badge ib-blue">🚚 ডেলিভারির পথে (${ord.assignedDriverName})</span>`;
+        else if (ord.status === 'completed') statusBadge = `<span class="ice-badge ib-green">✅ ডেলিভারি সম্পন্ন (মেমো #${ord.invoiceId || ord.id})</span>`;
+        else statusBadge = '<span class="ice-badge ib-red">❌ মালিক কর্তৃক বাতিল</span>';
+
+        const driverInfoLine = ord.assignedDriverName
+          ? `<div style="font-size:12.5px; color:#1e40af; margin-top:3px;">
+               <strong>দায়িত্বপ্রাপ্ত:</strong> ${ord.assignedDriverName}
+               ${ord.assignedDriverPhone ? ` — <a href="tel:${ord.assignedDriverPhone}" style="color:#15803d; font-weight:bold; text-decoration:none;">📞 ${ord.assignedDriverPhone}</a>` : ''}
+             </div>`
+          : '';
+
+        // ডেলিভারি সম্পন্ন হলে ডকুমেন্ট/রিসিট দেখার ও প্রিন্ট করার বাটন
+        let actionButtonsHtml = '';
+        if (ord.status === 'completed') {
+          actionButtonsHtml = `
+            <div style="display:flex; gap:6px; flex-wrap:wrap; margin-top:8px;">
+              <button type="button" class="btn btn-primary btn-sm" onclick="iceViewOrderInvoiceDocument('${ord.id}')">🧾 ডেলিভারি ডকুমেন্ট / রিসিট প্রিন্ট</button>
+              <button type="button" class="btn btn-warning btn-sm" onclick="iceReopenShopOrder('${ord.id}')">↩️ পুনরায় চালু করুন</button>
+              <button type="button" class="btn btn-danger btn-sm" onclick="iceCancelOrDeleteShopOrder('${ord.id}', 'cancel')">❌ ক্যান্সেল করুন</button>
+            </div>
+          `;
+        } else if (ord.status === 'cancelled') {
+          actionButtonsHtml = `
+            <div style="display:flex; gap:6px; flex-wrap:wrap; margin-top:8px;">
+              <button type="button" class="btn btn-warning btn-sm" onclick="iceReopenShopOrder('${ord.id}')">↩️ পুনরায় চালু করুন</button>
+              <button type="button" class="btn btn-danger btn-sm" onclick="iceCancelOrDeleteShopOrder('${ord.id}', 'delete')">🗑️ স্থায়ী ডিলিট</button>
+            </div>
+          `;
+        } else {
+          // pending অথবা assigned অবস্থায় থাকলে ট্রান্সফার, ডেলিভারি সম্পন্ন (মেমো তৈরি) ও ক্যান্সেল বাটন দেখাবে
+          actionButtonsHtml = `
+            <div style="background:#f8fafc; border:1px solid #cbd5e1; padding:10px; border-radius:6px; margin-top:8px;">
+              <div style="display:grid; grid-template-columns: 2fr 1fr auto; gap:8px; align-items:end;">
+                <div>
+                  <label style="font-size:11.5px; font-weight:bold; color:#4c1d95;">ডেলিভারি দাতা নির্বাচন / পরিবর্তন করুন:</label>
+                  <select id="ord-assign-sel-${ord.id}" onchange="iceOnOrderAssignTypeChange('${ord.id}')">
+                    ${staffOptions}
+                    <option value="owner:self" ${ord.assignedType === 'owner' ? 'selected' : ''}>👑 মালিক নিজে ডেলিভারি দেবেন</option>
+                    <option value="other:person" ${ord.assignedType === 'other' ? 'selected' : ''}>🧑 অন্য লোকের কাছে পাঠান (নাম ও নম্বর লিখুন)</option>
+                  </select>
+                </div>
+                <div>
+                  <label style="font-size:11.5px; font-weight:bold;">মোবাইল নম্বর *</label>
+                  <input type="text" id="ord-driver-phone-${ord.id}" value="${ord.assignedDriverPhone || ''}" placeholder="017XXXXXXXX">
+                </div>
+                <button type="button" class="btn btn-primary btn-sm" style="background:#7c3aed; height:36px;" onclick="iceTransferShopOrder('${ord.id}')">🚀 ট্রান্সফার</button>
+              </div>
+
+              <div id="ord-custom-wrap-${ord.id}" style="display:${(ord.assignedType === 'owner' || ord.assignedType === 'other') ? 'block' : 'none'}; margin-top:8px;">
+                <label style="font-size:11.5px; font-weight:bold; color:#b45309;">ডেলিভারি দাতার নাম (দোকানদার দেখতে পাবে) *</label>
+                <input type="text" id="ord-custom-name-${ord.id}" value="${(ord.assignedType === 'owner' || ord.assignedType === 'other') ? (ord.assignedDriverName || '') : ''}" placeholder="যেমন: মালিক (অফিস) অথবা পার্ট-টাইম ভ্যান (আলমগীর)">
+              </div>
+
+              <div style="display:flex; gap:8px; flex-wrap:wrap; margin-top:10px; padding-top:8px; border-top:1px dashed #cbd5e1;">
+                <button type="button" class="btn btn-success btn-sm" style="font-weight:bold;" onclick="iceFinalizeOrderAndCreateDocument('${ord.id}')">✅ ডেলিভারি সম্পন্ন ও ডকুমেন্ট (ইনভয়েস) তৈরি করুন</button>
+                <button type="button" class="btn btn-danger btn-sm" onclick="iceCancelOrDeleteShopOrder('${ord.id}', 'cancel')">❌ অর্ডার ক্যান্সেল করুন</button>
+              </div>
+            </div>
+          `;
+        }
+
+        return `
+          <div style="background:#fff; border:1.5px solid #d8b4fe; border-radius:8px; padding:12px; margin-bottom:8px;">
+            <div style="display:flex; justify-content:space-between; align-items:flex-start; flex-wrap:wrap; gap:6px;">
+              <div>
+                ${statusBadge}
+                <strong style="font-size:15px; margin-left:6px;">🏪 ${ord.shopName}</strong>
+                <small style="color:#475569;">(${ord.shopRoute || 'সাধারণ'} | 📞 ${ord.shopPhone || 'নম্বর নেই'})</small>
+              </div>
+              <div style="font-size:13px;">
+                অর্ডার <b>#${ord.id}</b> | ${ord.date} | <strong style="color:#0284c7; font-size:15px;">৳${ord.totalAmount}</strong>
+              </div>
+            </div>
+            <div style="font-size:13px; color:#334155; margin-top:5px;">
+              <strong>আইটেম:</strong> ${itemsStr}
+            </div>
+            ${driverInfoLine}
+            ${actionButtonsHtml}
+          </div>
+        `;
+      }).join('');
+    }
+
+    card.innerHTML = `
+      <div class="card-header" style="color:#6b21a8;">
+        <h2>🛍️ দোকানদার অর্ডার ম্যানেজমেন্ট ও ডেলিভারি ডকুমেন্ট</h2>
+        <div style="display:flex; gap:5px; flex-wrap:wrap;">
+          <button type="button" class="btn btn-sm ${filterStatus === 'active' ? 'btn-primary' : ''}" style="${filterStatus !== 'active' ? 'background:#e2e8f0; color:#1e293b;' : ''}" onclick="window._iceOwnerOrderFilter='active'; iceRenderOwnerAllOrdersMasterPanel();">চলমান (${pendingCount + assignedCount})</button>
+          <button type="button" class="btn btn-sm ${filterStatus === 'completed' ? 'btn-success' : ''}" style="${filterStatus !== 'completed' ? 'background:#e2e8f0; color:#1e293b;' : ''}" onclick="window._iceOwnerOrderFilter='completed'; iceRenderOwnerAllOrdersMasterPanel();">সম্পন্ন ও ডকুমেন্ট (${completedCount})</button>
+          <button type="button" class="btn btn-sm ${filterStatus === 'cancelled' ? 'btn-danger' : ''}" style="${filterStatus !== 'cancelled' ? 'background:#e2e8f0; color:#1e293b;' : ''}" onclick="window._iceOwnerOrderFilter='cancelled'; iceRenderOwnerAllOrdersMasterPanel();">বাতিল (${cancelledCount})</button>
+          <button type="button" class="btn btn-sm ${filterStatus === 'all' ? 'btn-warning' : ''}" style="${filterStatus !== 'all' ? 'background:#e2e8f0; color:#1e293b;' : ''}" onclick="window._iceOwnerOrderFilter='all'; iceRenderOwnerAllOrdersMasterPanel();">সব অর্ডার (${allOrders.length})</button>
+        </div>
+      </div>
+      <div>${listHtml}</div>
+    `;
+  };
+
+  window.iceOnOrderAssignTypeChange = function(orderId) {
+    const sel = document.getElementById(`ord-assign-sel-${orderId}`);
+    const customWrap = document.getElementById(`ord-custom-wrap-${orderId}`);
+    const customNameInp = document.getElementById(`ord-custom-name-${orderId}`);
+    const phoneInp = document.getElementById(`ord-driver-phone-${orderId}`);
+    if (!sel || !phoneInp) return;
+
+    const val = sel.value;
+    if (val.startsWith('staff:')) {
+      if (customWrap) customWrap.style.display = 'none';
+      const sName = val.replace('staff:', '');
+      phoneInp.value = window.iceGetDriverPhoneByName(sName);
+    } else if (val === 'owner:self') {
+      if (customWrap) customWrap.style.display = 'block';
+      if (customNameInp) customNameInp.value = 'মালিক (' + (iceDB.settings.companyName || 'অফিস') + ')';
+      phoneInp.value = window.iceGetDriverPhoneByName('মালিক');
+    } else {
+      if (customWrap) customWrap.style.display = 'block';
+      if (customNameInp) { customNameInp.value = ''; customNameInp.focus(); }
+      phoneInp.value = '';
+    }
+  };
+
+  // ৩. অর্ডার ট্রান্সফার ফাংশন (দোকানদারের অর্ডার লিস্টে ডেলিভারি দাতার নাম ও কল নম্বর আপডেট হবে)
+  window.iceTransferShopOrder = function(orderId) {
+    const ord = (iceDB.shopOrders || []).find(o => String(o.id) === String(orderId));
+    if (!ord) return;
+
+    const selVal = document.getElementById(`ord-assign-sel-${orderId}`)?.value || '';
+    const phoneVal = document.getElementById(`ord-driver-phone-${orderId}`)?.value.trim() || '';
+
+    if (!phoneVal) {
+      alert('⚠️ ডেলিভারি দাতার মোবাইল নম্বর দিন যাতে দোকানদার সরাসরি কল করতে পারে!');
+      return;
+    }
+
+    if (selVal.startsWith('staff:')) {
+      ord.assignedType = 'staff';
+      ord.assignedDriverName = selVal.replace('staff:', '');
+    } else if (selVal === 'owner:self') {
+      const cName = document.getElementById(`ord-custom-name-${orderId}`)?.value.trim() || 'মালিক (সরাসরি ডেলিভারি)';
+      ord.assignedType = 'owner';
+      ord.assignedDriverName = cName;
+    } else {
+      const otherName = document.getElementById(`ord-custom-name-${orderId}`)?.value.trim() || '';
+      if (!otherName) {
+        alert('⚠️ যার কাছে মাল পাঠাচ্ছেন তার নাম লিখুন!');
+        return;
+      }
+      ord.assignedType = 'other';
+      ord.assignedDriverName = otherName;
+    }
+
+    ord.assignedDriverPhone = phoneVal;
+    ord.status = 'assigned';
+    ord.assignedAt = new Date().toLocaleTimeString('bn-BD', { hour: '2-digit', minute: '2-digit' });
+
+    iceSaveDB();
+    alert(`✅ অর্ডার #${ord.id} সফলভাবে "${ord.assignedDriverName}" (${ord.assignedDriverPhone})-এর কাছে ট্রান্সফার হয়েছে!\nদোকানদার এখন তার লিস্টে নাম ও কল বাটন দেখতে পাবে।`);
+  };
+
+  // ৪. ডেলিভারি সম্পন্ন হলে স্বয়ংক্রিয়ভাবে ইনভয়েস ডকুমেন্ট তৈরি, স্টক ও লেজার আপডেট এবং রিসিট প্রিন্ট
+  window.iceFinalizeOrderAndCreateDocument = function(orderId) {
+    const ord = (iceDB.shopOrders || []).find(o => String(o.id) === String(orderId));
+    if (!ord) return;
+
+    // যদি আগে ট্রান্সফার বাটনে চাপ না দিয়ে সরাসরি ডেলিভারি সম্পন্ন চাপে, তবে ড্রপডাউন থেকে নাম-নম্বর নিয়ে নেওয়া
+    if (!ord.assignedDriverName) {
+      const selVal = document.getElementById(`ord-assign-sel-${orderId}`)?.value || '';
+      const phoneVal = document.getElementById(`ord-driver-phone-${orderId}`)?.value.trim() || '';
+      if (selVal.startsWith('staff:')) {
+        ord.assignedType = 'staff';
+        ord.assignedDriverName = selVal.replace('staff:', '');
+      } else if (selVal === 'owner:self') {
+        ord.assignedType = 'owner';
+        ord.assignedDriverName = document.getElementById(`ord-custom-name-${orderId}`)?.value.trim() || 'মালিক (সরাসরি ডেলিভারি)';
+      } else {
+        ord.assignedType = 'other';
+        ord.assignedDriverName = document.getElementById(`ord-custom-name-${orderId}`)?.value.trim() || 'পার্ট-টাইম ডেলিভারি';
+      }
+      ord.assignedDriverPhone = phoneVal;
+    }
+
+    const totalBill = Number(ord.totalAmount) || 0;
+    const paidStr = prompt(
+      `🧾 ডেলিভারি ডকুমেন্ট ও ইনভয়েস তৈরি (${ord.shopName})\n` +
+      `ডেলিভারি দাতা: ${ord.assignedDriverName}\n` +
+      `মোট বিল: ৳${totalBill}\n\n` +
+      `দোকানদার কত টাকা নগদ/ডিজিটাল পরিশোধ করেছে? (বাকি থাকলে 0 বা আংশিক টাকা লিখুন):`,
+      totalBill
+    );
+    if (paidStr === null) return;
+
+    const paidAmount = parseFloat(paidStr);
+    if (isNaN(paidAmount) || paidAmount < 0) {
+      alert('⚠️ সঠিক টাকার পরিমাণ দিন!');
+      return;
+    }
+
+    const dueAmount = totalBill - paidAmount;
+    const cust = (iceDB.customers || []).find(c => Number(c.id) === Number(ord.shopId));
+    const prevDue = cust ? (Number(cust.due) || 0) : 0;
+
+    // মূল স্টক মাইনাস ও ইনভয়েস আইটেম প্রস্তুত করা
+    const invoiceItems = (ord.items || []).map(it => {
+      const prod = (iceDB.products || []).find(p => Number(p.id) === Number(it.productId));
+      const ppc = prod ? (Number(prod.ppc) || 1) : (Number(it.ppc) || 1);
+      const cartons = Number(it.cartons) || 0;
+      const pieces = Number(it.pieces) || 0;
+      const bonus = (typeof iceCalculateBonus === 'function' && prod) ? iceCalculateBonus(prod.id, cartons) : 0;
+      const totalPieces = (cartons * ppc) + pieces + bonus;
+      const lineTotal = Number(it.lineTotal) || 0;
+      const effectiveRate = totalPieces > 0 ? (lineTotal / totalPieces) : 0;
+
+      if (prod) {
+        prod.stockPieces = Math.max(0, (Number(prod.stockPieces) || 0) - totalPieces);
+      }
+
+      return {
+        productId: it.productId,
+        productName: it.productName,
+        ppc,
+        cartons,
+        pieces,
+        bonus,
+        totalPieces,
+        lineTotal,
+        effectiveRate
+      };
+    });
+
+    if (cust) {
+      cust.due = prevDue + dueAmount;
+      cust.campaignSpend = (Number(cust.campaignSpend) || 0) + totalBill;
+    }
+
+    const invId = 'ORD-' + String(ord.id).replace(/^ORD-/, '');
+    const saleInvoice = {
+      id: invId,
+      date: typeof iceTodayStr === 'function' ? iceTodayStr() : new Date().toISOString().split('T')[0],
+      customerId: ord.shopId,
+      customerName: ord.shopName,
+      customerPhone: ord.shopPhone || '',
+      customerRoute: ord.shopRoute || '',
+      deliveryMan: ord.assignedDriverName,
+      assignedDriverPhone: ord.assignedDriverPhone || '',
+      payMethod: 'Cash',
+      items: invoiceItems,
+      subtotal: totalBill,
+      discount: 0,
+      netTotal: totalBill,
+      paid: paidAmount,
+      due: dueAmount,
+      prevDue: prevDue,
+      totalCustomerDue: cust ? cust.due : dueAmount,
+      campaignSpendAfter: cust ? cust.campaignSpend : totalBill,
+      pendingApproval: false
+    };
+
+    // মূল বিক্রির ইতিহাসে (iceDB.sales) ইনভয়েস ডকুমেন্ট সেভ করা
+    iceDB.sales = (iceDB.sales || []).filter(s => String(s.id) !== String(invId));
+    iceDB.sales.unshift(saleInvoice);
+
+    // অর্ডার স্ট্যাটাস 'completed' করা (যাতে দোকানদার পোর্টালে অপেক্ষা শেষ হয়ে ডেলিভারি সম্পন্ন ও ডকুমেন্ট দেখায়)
+    ord.status = 'completed';
+    ord.invoiceId = invId;
+    ord.deliveredAt = new Date().toLocaleTimeString('bn-BD', { hour: '2-digit', minute: '2-digit' });
+    ord.paidAmount = paidAmount;
+    ord.dueAmount = dueAmount;
+
+    iceSaveDB();
+
+    // সাথে সাথে ডেলিভারি ডকুমেন্ট / ৫৮মিমি রিসিট প্রিন্ট ওপেন করা
+    if (typeof window.iceOpenReceiptModal === 'function') {
+      window.iceOpenReceiptModal(saleInvoice);
+    }
+  };
+
+  // ৫. সম্পন্ন হওয়া অর্ডারের ডকুমেন্ট / রিসিট পুনরায় দেখা ও প্রিন্ট করা
+  window.iceViewOrderInvoiceDocument = function(orderId) {
+    const ord = (iceDB.shopOrders || []).find(o => String(o.id) === String(orderId));
+    if (!ord) return;
+
+    const invId = ord.invoiceId || ('ORD-' + String(ord.id).replace(/^ORD-/, ''));
+    const existingSale = (iceDB.sales || []).find(s => String(s.id) === String(invId));
+
+    if (existingSale && typeof window.iceOpenReceiptModal === 'function') {
+      window.iceOpenReceiptModal(existingSale);
+    } else {
+      alert('⚠️ এই অর্ডারের ইনভয়েস ডকুমেন্টটি পাওয়া যায়নি!');
+    }
+  };
+
+  // ৬. মালিক কর্তৃক অর্ডার পুনরায় চালু (Re-open) ও ক্যান্সেল/ডিলিট করার ক্ষমতা
+  window.iceReopenShopOrder = function(orderId) {
+    const ord = (iceDB.shopOrders || []).find(o => String(o.id) === String(orderId));
+    if (!ord) return;
+
+    if (!confirm(`আপনি কি অর্ডার #${ord.id} (${ord.shopName}) পুনরায় চলমান অবস্থায় ফিরিয়ে আনতে চান?`)) return;
+
+    // যদি আগে সম্পন্ন হয়ে ইনভয়েস তৈরি হয়ে থাকে, তবে স্টক ও কাস্টমার লেজার রিভার্স করা
+    if (ord.status === 'completed' && ord.invoiceId) {
+      if (typeof iceRevertSaleEffects === 'function') {
+        iceRevertSaleEffects(ord.invoiceId);
+      }
+      iceDB.sales = (iceDB.sales || []).filter(s => String(s.id) !== String(ord.invoiceId));
+    }
+
+    ord.status = 'pending';
+    ord.invoiceId = '';
+    iceSaveDB();
+    alert(`✅ অর্ডার #${ord.id} পুনরায় চালু করা হয়েছে! এখন আপনি নতুন করে ট্রান্সফার বা ডেলিভারি দিতে পারবেন।`);
+  };
+
+  window.iceCancelOrDeleteShopOrder = function(orderId, mode) {
+    const ord = (iceDB.shopOrders || []).find(o => String(o.id) === String(orderId));
+    if (!ord) return;
+
+    if (mode === 'delete') {
+      if (!confirm(`⚠️ সতর্কতা: আপনি কি অর্ডার #${ord.id} স্থায়ীভাবে মুছে ফেলতে চান?`)) return;
+      iceDB.shopOrders = (iceDB.shopOrders || []).filter(o => String(o.id) !== String(orderId));
+      iceSaveDB();
+      return;
+    }
+
+    if (!confirm(`⚠️ আপনি কি নিশ্চিত অর্ডার #${ord.id} (${ord.shopName}) ক্যান্সেল (Cancel) করতে চান?`)) return;
+
+    if (ord.status === 'completed' && ord.invoiceId) {
+      if (typeof iceRevertSaleEffects === 'function') {
+        iceRevertSaleEffects(ord.invoiceId);
+      }
+      iceDB.sales = (iceDB.sales || []).filter(s => String(s.id) !== String(ord.invoiceId));
+    }
+
+    ord.status = 'cancelled';
+    ord.cancelledAt = new Date().toLocaleTimeString('bn-BD', { hour: '2-digit', minute: '2-digit' });
+    iceSaveDB();
+    alert(`❌ অর্ডার #${ord.id} ক্যান্সেল করা হয়েছে। দোকানদার তার অর্ডার লিস্টে "বাতিল" দেখতে পাবে।`);
+  };
+
+  // =========================================================================
+  // ৭. দোকানদারের অর্ডার লিস্টে ডেলিভারি দাতার নাম, কল নাও বাটন ও ডকুমেন্ট আপডেট
+  // =========================================================================
+  function updateShopkeeperOrderListUI() {
+    const portalEl = document.getElementById('ice-shopkeeper-portal-app');
+    if (!portalEl || portalEl.style.display === 'none') return;
+
+    const ordersWrap = document.getElementById('sp-my-orders-list');
+    const custId = parseInt(sessionStorage.getItem('ice_shop_portal_cust_id') || '0', 10);
+    if (!ordersWrap || !custId) return;
+
+    const myOrders = (iceDB.shopOrders || []).filter(o => Number(o.shopId) === custId);
+    if (myOrders.length === 0) return;
+
+    ordersWrap.innerHTML = myOrders.map(ord => {
+      const itemsText = (ord.items || []).map(i => `${i.productName} (${i.cartons}কা ${i.pieces}পি)`).join(', ');
+      const dName = ord.assignedDriverName || '';
+      const dPhone = ord.assignedDriverPhone || window.iceGetDriverPhoneByName(dName);
+
+      let statusSection = '';
+      if (ord.status === 'pending') {
+        statusSection = `
+          <div style="background:#fef3c7; color:#92400e; padding:8px 10px; border-radius:6px; margin-top:8px; font-size:13px; font-weight:600;">
+            ⏳ অর্ডারটি মালিকের কাছে পৌঁছেছে। ডেলিভারি নির্ধারণের অপেক্ষায়...
+          </div>
+        `;
+      } else if (ord.status === 'assigned') {
+        statusSection = `
+          <div style="background:#eff6ff; border:1.5px solid #2563eb; padding:10px; border-radius:8px; margin-top:8px;">
+            <div style="font-size:13.5px; color:#1e3a8a; font-weight:800; margin-bottom:6px;">
+              🚚 ডেলিভারি নিয়ে আসছেন: ${dName}
+            </div>
+            ${dPhone ? `
+              <a href="tel:${dPhone}" class="btn btn-success" style="width:100%; justify-content:center; text-decoration:none; font-size:14px; font-weight:bold;">
+                📞 কল নাও (${dPhone})
+              </a>
+            ` : '<small style="color:#64748b;">মোবাইল নম্বর যুক্ত নেই</small>'}
+          </div>
+        `;
+      } else if (ord.status === 'completed') {
+        statusSection = `
+          <div style="background:#f0fdf4; border:1.5px solid #16a34a; padding:10px; border-radius:8px; margin-top:8px;">
+            <div style="font-size:13.5px; color:#15803d; font-weight:800;">
+              ✅ ডেলিভারি সম্পন্ন হয়েছে (মেমো #${ord.invoiceId || ord.id})
+            </div>
+            <div style="font-size:12.5px; color:#334155; margin-top:3px;">
+              ডেলিভারি দিয়েছেন: <b>${dName || 'অফিস'}</b> ${dPhone ? `(<a href="tel:${dPhone}" style="color:#15803d; font-weight:bold;">📞 ${dPhone}</a>)` : ''}<br>
+              মোট বিল: <b>৳${ord.totalAmount}</b> | পরিশোধ: <b>৳${ord.paidAmount ?? ord.totalAmount}</b> | বাকি: <b style="color:#dc2626;">৳${ord.dueAmount ?? 0}</b>
+            </div>
+            <button type="button" class="btn btn-primary btn-sm" style="margin-top:6px;" onclick="iceViewOrderInvoiceDocument('${ord.id}')">🧾 ডেলিভারি ডকুমেন্ট / রিসিট দেখুন</button>
+          </div>
+        `;
+      } else if (ord.status === 'cancelled') {
+        statusSection = `
+          <div style="background:#fef2f2; border:1px solid #fecaca; color:#b91c1c; padding:8px 10px; border-radius:6px; margin-top:8px; font-size:13px; font-weight:bold;">
+            ❌ এই অর্ডারটি মালিক কর্তৃক ক্যান্সেল (Cancel) করা হয়েছে।
+          </div>
+        `;
+      }
+
+      return `
+        <div class="shop-order-card">
+          <div style="display:flex; justify-content:space-between; font-size:13px;">
+            <strong>অর্ডার #${ord.id}</strong>
+            <span>${ord.date} ${ord.time || ''} | <b>৳${ord.totalAmount}</b></span>
+          </div>
+          <div style="font-size:13px; color:#334155; margin-top:4px;">${itemsText}</div>
+          ${statusSection}
+        </div>
+      `;
+    }).join('');
+  }
+
+  // =========================================================================
+  // ৮. মাস্টার UI রিফ্রেশ ও ক্লাউড সিঙ্কে সবকিছু যুক্ত রাখা
+  // =========================================================================
+  const prevRefreshAll = window.iceRefreshAllUI;
+  window.iceRefreshAllUI = function() {
+    if (typeof prevRefreshAll === 'function') prevRefreshAll();
+
+    // সেটিংস ট্যাবের ডেলিভারিম্যান টেবিলে মোবাইল নম্বর ও এডিট বাটন দেখানো
+    const staffTbody = document.getElementById('ice-staff-users-tbody');
+    if (staffTbody) {
+      staffTbody.innerHTML = (iceDB.staffUsers || []).map(s => `
+        <tr>
+          <td><strong>${s.name}</strong></td>
+          <td><span class="ice-badge ib-purple">${s.pin}</span></td>
+          <td><strong>${s.phone || '<span style="color:#dc2626;">নম্বর নেই</span>'}</strong></td>
+          <td>${s.route || 'সব রুট'}</td>
+          <td style="white-space:nowrap;">
+            <button type="button" class="btn btn-warning btn-sm" onclick="iceEditStaffUser(${s.id})">✏️ এডিট</button>
+            <button type="button" class="btn btn-danger btn-sm" onclick="iceDeleteStaffUser(${s.id})">✕</button>
+          </td>
+        </tr>
+      `).join('');
+    }
+
+    // মেনুবারে অপেক্ষমাণ অর্ডার সংখ্যা ব্যাজ দেখানো
+    const badge = document.getElementById('ice-live-alert-badge');
+    if (badge && iceUserRole === 'owner') {
+      const pendingShops = (iceDB.pendingCustomers || []).length;
+      const unreadAudits = (iceDB.staffAuditLogs || []).filter(l => !l.seenByOwner).length;
+      const pendingOrds = (iceDB.shopOrders || []).filter(o => o.status === 'pending' || o.status === 'assigned').length;
+      const total = pendingShops + unreadAudits + pendingOrds;
+      if (total > 0) {
+        badge.style.display = 'inline-block';
+        badge.innerText = '🔔 ' + total;
+      }
+    }
+
+    window.iceRenderOwnerAllOrdersMasterPanel();
+    updateShopkeeperOrderListUI();
+  };
+
+  setTimeout(function() {
+    setupStaffPhoneUI();
+    window.iceRefreshAllUI();
+  }, 1900);
+
+  setInterval(updateShopkeeperOrderListUI, 3000);
+})();
+</script>
+ 
 </body>
 </html>
