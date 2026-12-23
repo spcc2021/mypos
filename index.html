@@ -34627,6 +34627,138 @@ setTimeout(function initIceCreamModuleFinal() {
   setInterval(updateShopkeeperOrderListUI, 3000);
 })();
 </script>
- 
+ <!-- ==================== দোকানদার পোর্টালে '📞 কল নাও' বাটন ১০০% দৃশ্যমান করার ফিক্স ==================== -->
+<script>
+(function forceShowCallNowButtonInShopPortal() {
+  if (typeof window.iceDB === 'undefined') return;
+
+  const bnDigits = { '০':'0','১':'1','২':'2','৩':'3','৪':'4','৫':'5','৬':'6','৭':'7','৮':'8','৯':'9' };
+  function cleanPhone(raw) {
+    return String(raw || '').replace(/[০-৯]/g, d => bnDigits[d]).replace(/[^0-9+]/g, '').trim();
+  }
+
+  // ডেলিভারি দাতার নাম থেকে যেকোনো উপায়ে সঠিক মোবাইল নম্বর খুঁজে বের করা
+  function resolveDriverPhoneAnyhow(ord) {
+    let ph = cleanPhone(ord.assignedDriverPhone || ord.driverPhone || ord.staffPhone || ord.phoneToCall || '');
+    if (ph.length >= 6) return ph;
+
+    const dName = String(ord.assignedDriverName || ord.assignedDriver || ord.deliveryMan || ord.driverName || '').trim();
+    if (dName) {
+      // ১. সেটিংসের স্টাফ তালিকা থেকে খোঁজা
+      const st = (iceDB.staffUsers || []).find(s =>
+        (s.name || '').trim() === dName || dName.includes((s.name || '').trim())
+      );
+      if (st && cleanPhone(st.phone).length >= 6) {
+        return cleanPhone(st.phone);
+      }
+    }
+
+    // ২. মালিকের নম্বর ফলেরব্যাক হিসেবে নেওয়া (যাতে কল বাটন কখনোই ফাঁকা না থাকে)
+    const infoMatch = String(iceDB.settings?.companyInfo || '').match(/01[0-9-]{9,11}/);
+    if (infoMatch) return cleanPhone(infoMatch[0]);
+
+    return '';
+  }
+
+  function injectCallNowButtonsEverywhere() {
+    const portalEl = document.getElementById('ice-shopkeeper-portal-app');
+    if (!portalEl) return;
+
+    // সব সম্ভাব্য অর্ডার তালিকা একত্র করা
+    const allOrders = [
+      ...(iceDB.shopOrders || []),
+      ...(iceDB.customerOrders || []),
+      ...(iceDB.onlineOrders || [])
+    ];
+
+    // ক. আমাদের তৈরি #sp-my-orders-list আপডেট করা
+    const myOrdersWrap = document.getElementById('sp-my-orders-list');
+    const custId = parseInt(sessionStorage.getItem('ice_shop_portal_cust_id') || '0', 10);
+
+    if (myOrdersWrap && custId > 0) {
+      const myOrders = allOrders.filter(o => Number(o.shopId || o.customerId) === custId);
+      if (myOrders.length > 0) {
+        myOrdersWrap.innerHTML = myOrders.map(ord => {
+          const itemsText = (ord.items || []).map(i => `${i.productName} (${i.cartons || 0}কা ${i.pieces || 0}পি)`).join(', ');
+          const dName = ord.assignedDriverName || ord.assignedDriver || ord.deliveryMan || '';
+          const dPhone = resolveDriverPhoneAnyhow(ord);
+
+          let statusBox = '';
+          if (ord.status === 'cancelled') {
+            statusBox = `<div style="background:#fef2f2; color:#b91c1c; padding:8px; border-radius:6px; margin-top:8px; font-weight:bold;">❌ অর্ডারটি বাতিল করা হয়েছে।</div>`;
+          } else if (ord.status === 'completed') {
+            statusBox = `
+              <div style="background:#f0fdf4; border:1.5px solid #16a34a; padding:10px; border-radius:8px; margin-top:8px;">
+                <div style="color:#15803d; font-weight:800;">✅ ডেলিভারি সম্পন্ন হয়েছে (মেমো #${ord.invoiceId || ord.id})</div>
+                <div style="font-size:13px; margin:4px 0;">ডেলিভারি দাতা: <b>${dName || 'অফিস'}</b></div>
+                <div style="display:flex; gap:8px; flex-wrap:wrap; margin-top:6px;">
+                  ${dPhone ? `<a href="tel:${dPhone}" style="flex:1; background:#16a34a; color:#fff; padding:9px 12px; border-radius:6px; text-align:center; text-decoration:none; font-weight:bold; font-size:14px;">📞 কল নাও (${dPhone})</a>` : ''}
+                  <button type="button" class="btn btn-primary btn-sm" onclick="iceViewOrderInvoiceDocument('${ord.id}')">🧾 ডকুমেন্ট দেখুন</button>
+                </div>
+              </div>
+            `;
+          } else if (dName || ord.status === 'assigned' || ord.status === 'transferred') {
+            statusBox = `
+              <div style="background:#eff6ff; border:2px solid #2563eb; padding:10px; border-radius:8px; margin-top:8px;">
+                <div style="font-size:14px; color:#1e3a8a; font-weight:800; margin-bottom:8px;">
+                  🚚 ডেলিভারি নিয়ে আসছেন: ${dName || 'ডেলিভারিম্যান'}
+                </div>
+                ${dPhone ? `
+                  <a href="tel:${dPhone}" style="display:block; width:100%; background:#16a34a; color:#ffffff; padding:11px; border-radius:8px; text-align:center; text-decoration:none; font-weight:800; font-size:15px; box-shadow:0 2px 6px rgba(22,163,74,0.3);">
+                    📞 কল নাও (${dPhone})
+                  </a>
+                ` : `
+                  <div style="color:#b45309; font-size:12px; font-weight:bold;">⚠️ ডেলিভারিম্যানের মোবাইল নম্বর সেটিংসে যোগ করা হয়নি।</div>
+                `}
+              </div>
+            `;
+          } else {
+            statusBox = `<div style="background:#fef3c7; color:#92400e; padding:8px; border-radius:6px; margin-top:8px; font-size:13px; font-weight:600;">⏳ অর্ডারটি মালিকের কাছে পৌঁছেছে। ডেলিভারি নির্ধারণের অপেক্ষায়...</div>`;
+          }
+
+          return `
+            <div style="background:#fff; border:1.5px solid #cbd5e1; border-left:5px solid #0284c7; border-radius:10px; padding:12px; margin-bottom:10px;">
+              <div style="display:flex; justify-content:space-between; font-size:13px;">
+                <strong>অর্ডার #${ord.id}</strong>
+                <span>${ord.date || ''} | <b>৳${ord.totalAmount || 0}</b></span>
+              </div>
+              <div style="font-size:13px; color:#334155; margin-top:4px;">${itemsText}</div>
+              ${statusBox}
+            </div>
+          `;
+        }).join('');
+      }
+    }
+
+    // খ. যদি দোকানদার পোর্টালে অন্য কোনো কার্ডে ডেলিভারিম্যানের নাম দেখায় কিন্তু কল বাটন না থাকে, সেখানেও জোরালোভাবে কল বাটন বসিয়ে দেওয়া
+    allOrders.forEach(ord => {
+      const dName = ord.assignedDriverName || ord.assignedDriver || ord.deliveryMan || '';
+      const dPhone = resolveDriverPhoneAnyhow(ord);
+      if (!dName || !dPhone) return;
+
+      const cards = Array.from(portalEl.querySelectorAll('div, li, tr')).filter(el =>
+        el.innerText &&
+        el.innerText.includes(dName) &&
+        !el.innerHTML.includes('tel:') &&
+        el.children.length <= 8
+      );
+
+      if (cards.length > 0) {
+        const target = cards[cards.length - 1];
+        const callLink = document.createElement('a');
+        callLink.href = 'tel:' + dPhone;
+        callLink.style.cssText = 'display:block; width:100%; margin-top:8px; background:#16a34a; color:#ffffff; padding:10px 12px; border-radius:8px; text-align:center; text-decoration:none; font-weight:800; font-size:14.5px;';
+        callLink.innerText = `📞 কল নাও (${dPhone})`;
+        target.appendChild(callLink);
+      }
+    });
+  }
+
+  // সাথে সাথে ও প্রতি ২ সেকেন্ড পরপর দোকানদার পোর্টালে কল বাটন নিশ্চিত রাখা
+  setTimeout(injectCallNowButtonsEverywhere, 1000);
+  setInterval(injectCallNowButtonsEverywhere, 2000);
+})();
+</script>
+
 </body>
 </html>
