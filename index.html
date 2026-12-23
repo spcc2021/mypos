@@ -33474,6 +33474,211 @@ setTimeout(function initIceCreamModuleFinal() {
   setTimeout(bootSeparateCompanySystem, 2200);
 })();
 </script>
+<!-- ==================== ডেলিভারিম্যান লেজার এডিট/ডিলিট ও রহিম-করিম স্থায়ীভাবে বাদ ==================== -->
+<script>
+(function updateDeliverymanLedgerAndRemoveDefaultVans() {
+  if (typeof window.iceDB === 'undefined') return;
+
+  const BANNED_DEFAULT_VANS = ['রহিম (ভ্যান-০১)', 'করিম (ভ্যান-০২)'];
+  if (!Array.isArray(iceDB.deletedDmLedgerIds)) iceDB.deletedDmLedgerIds = [];
+
+  // ১. রহিম (ভ্যান-০১) ও করিম (ভ্যান-০২)-কে স্থায়ীভাবে পরিষ্কার করার ফাংশন
+  function purgeDefaultDemoVans() {
+    let changed = false;
+
+    if (Array.isArray(iceDB.staffUsers)) {
+      const before = iceDB.staffUsers.length;
+      iceDB.staffUsers = iceDB.staffUsers.filter(s => !BANNED_DEFAULT_VANS.includes((s.name || '').trim()));
+      if (iceDB.staffUsers.length !== before) changed = true;
+    }
+
+    if (Array.isArray(iceDB.deliverymanLedger)) {
+      const beforeL = iceDB.deliverymanLedger.length;
+      iceDB.deliverymanLedger = iceDB.deliverymanLedger.filter(e => !BANNED_DEFAULT_VANS.includes((e.vanMan || '').trim()));
+      if (iceDB.deliverymanLedger.length !== beforeL) changed = true;
+    }
+
+    if (Array.isArray(iceDB.vanLoads)) {
+      const beforeV = iceDB.vanLoads.length;
+      iceDB.vanLoads = iceDB.vanLoads.filter(v => !BANNED_DEFAULT_VANS.includes((v.vanMan || '').trim()));
+      if (iceDB.vanLoads.length !== beforeV) changed = true;
+    }
+
+    if (iceDB.salaryCommConfig && iceDB.salaryCommConfig.staffPayModes) {
+      BANNED_DEFAULT_VANS.forEach(name => {
+        if (iceDB.salaryCommConfig.staffPayModes[name]) {
+          delete iceDB.salaryCommConfig.staffPayModes[name];
+          changed = true;
+        }
+      });
+    }
+
+    return changed;
+  }
+
+  // ২. ডেলিভারিম্যান লেজার টেবিলের হেডারে 'অ্যাকশন' কলাম নিশ্চিত করা
+  function ensureDmLedgerActionHeader() {
+    const histBody = document.getElementById('ice-deliveryman-ledger-history-tbody');
+    if (!histBody) return;
+    const headRow = histBody.closest('table')?.querySelector('thead tr');
+    if (headRow && !headRow.innerHTML.includes('অ্যাকশন')) {
+      const th = document.createElement('th');
+      th.innerText = 'অ্যাকশন';
+      headRow.appendChild(th);
+    }
+  }
+
+  // ৩. ডেলিভারিম্যানের ব্যক্তিগত বকেয়া / পাওনা লেজার রেন্ডার (এডিট ও ডিলিট বাটনসহ)
+  window.iceRenderDeliverymanLedgerSection = function() {
+    ensureDmLedgerActionHeader();
+
+    const sumBody = document.getElementById('ice-deliveryman-due-summary-tbody');
+    const histBody = document.getElementById('ice-deliveryman-ledger-history-tbody');
+    const paySelect = document.getElementById('ice-dm-due-pay-man');
+    if (!sumBody || !histBody) return;
+
+    const allMen = [...new Set([
+      ...(iceDB.staffUsers || []).map(s => s.name),
+      ...(iceDB.deliverymanLedger || []).map(l => l.vanMan)
+    ])].filter(name => name && !BANNED_DEFAULT_VANS.includes(name.trim()));
+
+    if (paySelect) {
+      const pv = paySelect.value;
+      paySelect.innerHTML = allMen.length > 0
+        ? allMen.map(m => `<option value="${m}">${m}</option>`).join('')
+        : '<option value="">সেটিংস থেকে ডেলিভারিম্যান যোগ করুন</option>';
+      if (pv && allMen.includes(pv)) paySelect.value = pv;
+    }
+
+    sumBody.innerHTML = allMen.map(man => {
+      const staffInfo = (iceDB.staffUsers || []).find(s => s.name === man);
+      const entries = (iceDB.deliverymanLedger || []).filter(l => l.vanMan === man);
+      const totalDebit = entries.reduce((s, e) => s + (Number(e.debit) || 0), 0);
+      const totalCredit = entries.reduce((s, e) => s + (Number(e.credit) || 0), 0);
+      const balance = totalDebit - totalCredit;
+
+      return `
+        <tr>
+          <td><strong>🚐 ${man}</strong></td>
+          <td>${staffInfo?.route || 'সাধারণ'}</td>
+          <td><strong style="color:${balance > 0 ? '#dc2626' : '#16a34a'}; font-size:14px;">৳ ${balance}</strong></td>
+          <td>${balance > 0
+            ? `<button type="button" class="btn btn-success btn-sm" onclick="iceQuickSelectDmDuePay('${man.replace(/'/g, "\\'")}', ${balance})">💰 জমা নিন</button>`
+            : '<span class="ice-badge ib-green">ক্লিয়ার</span>'
+          }</td>
+        </tr>
+      `;
+    }).join('') || '<tr><td colspan="4" style="text-align:center; color:#64748b;">কোনো ডেলিভারিম্যান যুক্ত নেই। সেটিংস থেকে নতুন ডেলিভারিম্যান যোগ করুন।</td></tr>';
+
+    // রানিং ব্যালেন্স হিসাব করে এডিট ও ডিলিট বাটনসহ সারি তৈরি
+    const runningMap = {};
+    const chronological = [...(iceDB.deliverymanLedger || [])].reverse();
+    const computedRows = chronological.map(e => {
+      runningMap[e.vanMan] = (runningMap[e.vanMan] || 0) + (Number(e.debit) || 0) - (Number(e.credit) || 0);
+      return Object.assign({}, e, { balAfter: runningMap[e.vanMan] });
+    }).reverse();
+
+    histBody.innerHTML = computedRows.map(e => `
+      <tr>
+        <td>${e.date}</td>
+        <td><strong>${e.vanMan}</strong></td>
+        <td>${e.note || '-'}</td>
+        <td style="color:#dc2626; font-weight:bold;">${Number(e.debit) > 0 ? '+৳' + e.debit : '-'}</td>
+        <td style="color:#16a34a; font-weight:bold;">${Number(e.credit) > 0 ? '-৳' + e.credit : '-'}</td>
+        <td><strong>৳${e.balAfter}</strong></td>
+        <td style="white-space:nowrap;">
+          <button type="button" class="btn btn-warning btn-sm" onclick="iceEditDmLedgerEntry('${e.id}')" title="লেনদেন এডিট করুন">✏️ এডিট</button>
+          <button type="button" class="btn btn-danger btn-sm" onclick="iceDeleteDmLedgerEntry('${e.id}')" title="লেনদেন মুছে ফেলুন">🗑️ ডিলিট</button>
+        </td>
+      </tr>
+    `).join('') || '<tr><td colspan="7" style="text-align:center; color:#64748b; padding:12px;">এখনো কোনো লেজার এন্ট্রি নেই।</td></tr>';
+  };
+
+  // ৪. ডেলিভারিম্যান লেজার এন্ট্রি এডিট করার ফাংশন
+  window.iceEditDmLedgerEntry = function(entryId) {
+    const entry = (iceDB.deliverymanLedger || []).find(e => String(e.id) === String(entryId));
+    if (!entry) return;
+
+    const newDate = prompt('📅 লেনদেনের তারিখ পরিবর্তন করুন (YYYY-MM-DD):', entry.date);
+    if (newDate === null) return;
+    if (newDate.trim()) entry.date = newDate.trim();
+
+    const newNote = prompt('📝 বিবরণ / নোট পরিবর্তন করুন:', entry.note || '');
+    if (newNote === null) return;
+    entry.note = newNote.trim();
+
+    if (Number(entry.debit) > 0) {
+      const newDebitStr = prompt(`🔴 পাওনা যোগ (+) টাকার পরিমাণ পরিবর্তন করুন (বর্তমান: ৳${entry.debit}):`, entry.debit);
+      if (newDebitStr === null) return;
+      const val = parseFloat(newDebitStr);
+      if (isNaN(val) || val < 0) return alert('⚠️ সঠিক টাকার পরিমাণ দিন!');
+      entry.debit = Math.round(val);
+    } else {
+      const newCreditStr = prompt(`🟢 নগদ জমা / ক্রেডিট (-) টাকার পরিমাণ পরিবর্তন করুন (বর্তমান: ৳${entry.credit}):`, entry.credit);
+      if (newCreditStr === null) return;
+      const val = parseFloat(newCreditStr);
+      if (isNaN(val) || val < 0) return alert('⚠️ সঠিক টাকার পরিমাণ দিন!');
+      entry.credit = Math.round(val);
+    }
+
+    iceSaveDB();
+    alert('✅ ডেলিভারিম্যান লেজারের তথ্য সফলভাবে আপডেট হয়েছে!');
+  };
+
+  // ৫. ডেলিভারিম্যান লেজার এন্ট্রি ডিলিট করার ফাংশন (ক্লাউডেও স্থায়ীভাবে মুছবে)
+  window.iceDeleteDmLedgerEntry = function(entryId) {
+    const entry = (iceDB.deliverymanLedger || []).find(e => String(e.id) === String(entryId));
+    if (!entry) return;
+
+    const amt = Number(entry.debit) > 0 ? `পাওনা +৳${entry.debit}` : `জমা -৳${entry.credit}`;
+    if (!confirm(`⚠️ আপনি কি নিশ্চিত "${entry.vanMan}"-এর এই লেজার এন্ট্রিটি ডিলিট করতে চান?\n(${entry.date} | ${amt} | ${entry.note || ''})`)) {
+      return;
+    }
+
+    const cleanId = String(entry.id);
+    if (!Array.isArray(iceDB.deletedDmLedgerIds)) iceDB.deletedDmLedgerIds = [];
+    if (!iceDB.deletedDmLedgerIds.includes(cleanId)) {
+      iceDB.deletedDmLedgerIds.push(cleanId);
+    }
+
+    iceDB.deliverymanLedger = (iceDB.deliverymanLedger || []).filter(e => String(e.id) !== cleanId);
+    iceSaveDB();
+    alert('🗑️ লেজার এন্ট্রিটি স্থায়ীভাবে ডিলিট করা হয়েছে!');
+  };
+
+  // ৬. ক্লাউড সিঙ্কে রহিম-করিম ও ডিলিট করা লেজার এন্ট্রি যেন আর ফিরে না আসে তা নিশ্চিত করা
+  const prevMerge = window.iceMergeCloudDataSafely;
+  window.iceMergeCloudDataSafely = function(cloudDB) {
+    const changed = (typeof prevMerge === 'function') ? prevMerge(cloudDB) : false;
+    if (!cloudDB || typeof window.iceDB === 'undefined') return changed;
+
+    if (Array.isArray(cloudDB.deletedDmLedgerIds)) {
+      iceDB.deletedDmLedgerIds = [...new Set([...(iceDB.deletedDmLedgerIds || []), ...cloudDB.deletedDmLedgerIds])];
+    }
+
+    let extraChanged = purgeDefaultDemoVans();
+
+    if (Array.isArray(iceDB.deletedDmLedgerIds) && iceDB.deletedDmLedgerIds.length > 0) {
+      const delSet = new Set(iceDB.deletedDmLedgerIds.map(String));
+      const beforeLen = (iceDB.deliverymanLedger || []).length;
+      iceDB.deliverymanLedger = (iceDB.deliverymanLedger || []).filter(e => !delSet.has(String(e.id)));
+      if (iceDB.deliverymanLedger.length !== beforeLen) extraChanged = true;
+    }
+
+    return changed || extraChanged;
+  };
+
+  // পেজ লোড হওয়ার সাথে সাথে রহিম-করিমকে মুছে সব তালিকা রিফ্রেশ করা
+  setTimeout(function() {
+    const didPurge = purgeDefaultDemoVans();
+    if (didPurge && typeof iceSaveDB === 'function') {
+      iceSaveDB();
+    } else if (typeof window.iceRefreshAllUI === 'function') {
+      window.iceRefreshAllUI();
+    }
+  }, 1500);
+})();
+</script>
 
 </body>
 </html>
