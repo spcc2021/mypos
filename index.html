@@ -33120,6 +33120,370 @@ setTimeout(function initIceCreamModuleFinal() {
   }
 })();
 </script>
+<!-- ==================== নতুন ফিচার: আলাদা কোম্পানি (Company / Brand) ম্যানেজমেন্ট সিস্টেম ==================== -->
+<script>
+(function initSeparateCompanySystem() {
+  window.savedCompanies = JSON.parse(localStorage.getItem('pos_saved_companies')) || [
+    { id: 1, name: 'PRAN (প্রাণ)', note: '' },
+    { id: 2, name: 'Square (স্কয়ার)', note: '' },
+    { id: 3, name: 'Unilever (ইউনিলিভার)', note: '' },
+    { id: 4, name: 'ACI (এসিআই)', note: '' },
+    { id: 5, name: 'Fresh (ফ্রেশ)', note: '' }
+  ];
+
+  function saveCompaniesToStorage() {
+    localStorage.setItem('pos_saved_companies', JSON.stringify(window.savedCompanies));
+    syncAllCompanyViews();
+  }
+
+  // ১. সব জায়গার কোম্পানি সাজেশন (datalist) ও টেবিল আপডেট করা
+  window.syncAllCompanyViews = function() {
+    let compList = document.getElementById('company-suggestions-list');
+    if (!compList) {
+      compList = document.createElement('datalist');
+      compList.id = 'company-suggestions-list';
+      document.body.appendChild(compList);
+    }
+
+    const nameSet = new Set();
+    (window.savedCompanies || []).forEach(c => { if (c.name) nameSet.add(c.name.trim()); });
+    if (typeof products !== 'undefined' && Array.isArray(products)) {
+      products.forEach(p => { if (p.company) nameSet.add(p.company.trim()); });
+    }
+
+    compList.innerHTML = Array.from(nameSet).sort().map(n => `<option value="${n}">`).join('');
+
+    renderContactsTabCompanyTable();
+    renderProdTabCompanyManagerTable();
+    if (typeof renderProductsTable === 'function') renderProductsTable();
+  };
+
+  // ২. কাস্টমার ও সাপ্লায়ার ট্যাবে আলাদা "কোম্পানি / ব্র্যান্ড তালিকা" কার্ড তৈরি
+  function setupContactsTabCompanyCard() {
+    const contactsTab = document.getElementById('contacts-tab');
+    if (!contactsTab || document.getElementById('separate-company-card')) return;
+
+    const card = document.createElement('div');
+    card.id = 'separate-company-card';
+    card.className = 'card';
+    card.style.marginTop = '16px';
+    card.style.borderTop = '4px solid #6d28d9';
+    card.innerHTML = `
+      <div class="card-header">
+        <h2 style="color:#5b21b6;">🏢 কোম্পানি / ব্র্যান্ড ম্যানেজমেন্ট (সাপ্লায়ার থেকে আলাদা)</h2>
+      </div>
+      <div style="display:grid; grid-template-columns: 1.5fr 1.5fr auto; gap:8px; margin-bottom:12px;">
+        <input type="text" id="new-comp-name" placeholder="কোম্পানি বা ব্র্যান্ডের নাম * (যেমন: PRAN, Square)">
+        <input type="text" id="new-comp-note" placeholder="বিবরণ / নোট (ঐচ্ছিক)">
+        <button type="button" class="btn btn-primary" style="background:#6d28d9; white-space:nowrap;" onclick="addNewSeparateCompany()">➕ কোম্পানি যোগ</button>
+      </div>
+      <div style="max-height:280px; overflow-y:auto;">
+        <table>
+          <thead>
+            <tr>
+              <th>ক্রম</th>
+              <th>কোম্পানি / ব্র্যান্ডের নাম</th>
+              <th>বিবরণ / নোট</th>
+              <th>মোট পণ্য সংখ্যা</th>
+              <th>অ্যাকশন</th>
+            </tr>
+          </thead>
+          <tbody id="saved-companies-tbody"></tbody>
+        </table>
+      </div>
+    `;
+
+    // কাস্টমার-সাপ্লায়ার গ্রিডের ঠিক নিচে বসানো
+    const firstGrid = contactsTab.querySelector('.pos-grid');
+    if (firstGrid && firstGrid.nextSibling) {
+      contactsTab.insertBefore(card, firstGrid.nextSibling);
+    } else {
+      contactsTab.appendChild(card);
+    }
+  }
+
+  // ৩. নতুন কোম্পানি যোগ, এডিট ও ডিলিট ফাংশন
+  window.addNewSeparateCompany = function() {
+    const nameEl = document.getElementById('new-comp-name');
+    const noteEl = document.getElementById('new-comp-note');
+    const name = (nameEl?.value || '').trim();
+    const note = (noteEl?.value || '').trim();
+
+    if (!name) {
+      alert('⚠️ কোম্পানির নাম লিখুন!');
+      if (nameEl) nameEl.focus();
+      return;
+    }
+
+    const exists = window.savedCompanies.some(c => c.name.trim().toLowerCase() === name.toLowerCase());
+    if (exists) {
+      alert('ℹ️ এই কোম্পানিটি ইতিমধ্যেই তালিকায় আছে!');
+      return;
+    }
+
+    window.savedCompanies.unshift({ id: Date.now(), name, note });
+    if (nameEl) nameEl.value = '';
+    if (noteEl) noteEl.value = '';
+    saveCompaniesToStorage();
+    alert(`✅ কোম্পানি "${name}" সফলভাবে যুক্ত হয়েছে!`);
+  };
+
+  window.editSeparateCompany = function(id) {
+    const comp = window.savedCompanies.find(c => String(c.id) === String(id));
+    if (!comp) return;
+
+    const oldName = comp.name.trim();
+    const newNameRaw = prompt('✏️ কোম্পানির নতুন নাম লিখুন:', oldName);
+    if (newNameRaw === null) return;
+    const newName = newNameRaw.trim();
+    if (!newName) return alert('⚠️ কোম্পানির নাম খালি রাখা যাবে না!');
+
+    const newNote = prompt('📝 বিবরণ / নোট লিখুন (ঐচ্ছিক):', comp.note || '');
+    if (newNote === null) return;
+
+    comp.name = newName;
+    comp.note = newNote.trim();
+
+    // পণ্যের তালিকায় এই কোম্পানি থাকলে সেখানেও নাম আপডেট করে দেওয়া
+    if (oldName !== newName && typeof products !== 'undefined' && Array.isArray(products)) {
+      products.forEach(p => {
+        if ((p.company || '').trim() === oldName) {
+          p.company = newName;
+        }
+      });
+      localStorage.setItem('pos_products', JSON.stringify(products));
+    }
+
+    saveCompaniesToStorage();
+    alert('✅ কোম্পানির তথ্য আপডেট হয়েছে!');
+  };
+
+  window.deleteSeparateCompany = function(id) {
+    const comp = window.savedCompanies.find(c => String(c.id) === String(id));
+    if (!comp) return;
+
+    if (!confirm(`⚠️ আপনি কি নিশ্চিত "${comp.name}" কোম্পানিটি তালিকা থেকে ডিলিট করতে চান?`)) return;
+
+    window.savedCompanies = window.savedCompanies.filter(c => String(c.id) !== String(id));
+    saveCompaniesToStorage();
+    alert(`🗑️ কোম্পানি "${comp.name}" ডিলিট করা হয়েছে!`);
+  };
+
+  function renderContactsTabCompanyTable() {
+    const tbody = document.getElementById('saved-companies-tbody');
+    if (!tbody) return;
+
+    if (window.savedCompanies.length === 0) {
+      tbody.innerHTML = '<tr><td colspan="5" style="text-align:center; color:#64748b; padding:12px;">কোনো কোম্পানি সেভ করা নেই।</td></tr>';
+      return;
+    }
+
+    tbody.innerHTML = window.savedCompanies.map((c, idx) => {
+      const prodCount = (typeof products !== 'undefined')
+        ? products.filter(p => (p.company || '').trim().toLowerCase() === c.name.trim().toLowerCase()).length
+        : 0;
+
+      return `
+        <tr>
+          <td><b>${idx + 1}.</b></td>
+          <td><b style="color:#5b21b6;">🏢 ${c.name}</b></td>
+          <td>${c.note || '-'}</td>
+          <td><span style="background:#f3e8ff; color:#6b21a8; padding:2px 8px; border-radius:10px; font-weight:bold; font-size:12px;">${prodCount} টি পণ্য</span></td>
+          <td style="white-space:nowrap;">
+            <button type="button" class="btn btn-warning btn-sm" onclick="editSeparateCompany(${c.id})">✏️ এডিট</button>
+            <button type="button" class="btn btn-danger btn-sm" onclick="deleteSeparateCompany(${c.id})">🗑️ ডিলিট</button>
+          </td>
+        </tr>
+      `;
+    }).join('');
+  }
+
+  // ৪. পণ্য ও স্টক ট্যাবে সাপ্লায়ারের পাশাপাশি আলাদা "কোম্পানি" ইনপুট, কুইক যোগ ও এডিট/ডিলিট প্যানেল
+  function setupProductTabCompanyField() {
+    const prodForm = document.getElementById('product-form');
+    const productsTab = document.getElementById('products-tab');
+    if (!prodForm || !productsTab || document.getElementById('p-company')) return;
+
+    const suppInput = document.getElementById('p-supplier');
+    const anchorDiv = suppInput ? suppInput.parentElement : document.getElementById('p-category')?.parentElement;
+    if (!anchorDiv) return;
+
+    const compDiv = document.createElement('div');
+    compDiv.innerHTML = `
+      <label style="font-size:12px; font-weight:bold; color:#5b21b6;">কোম্পানি / ব্র্যান্ড (ঐচ্ছিক)</label>
+      <input type="text" id="p-company" list="company-suggestions-list" placeholder="কোম্পানি বাছুন বা লিখুন">
+      <div style="display:flex; gap:4px; margin-top:5px;">
+        <button type="button" class="btn btn-primary btn-sm" style="flex:1; background:#6d28d9; padding:4px 6px; font-size:11px;" onclick="quickAddCompanyFromProductTab()">➕ নতুন কোম্পানি</button>
+        <button type="button" class="btn btn-warning btn-sm" style="flex:1; padding:4px 6px; font-size:11px;" onclick="toggleProdCompanyManager()">✏️ এডিট/মুছুন</button>
+      </div>
+    `;
+    anchorDiv.parentElement.insertBefore(compDiv, anchorDiv.nextSibling);
+
+    // পণ্যের ফর্মে কোম্পানি ম্যানেজার প্যানেল তৈরি
+    if (!document.getElementById('prod-company-manager-panel')) {
+      const panel = document.createElement('div');
+      panel.id = 'prod-company-manager-panel';
+      panel.className = 'card';
+      panel.style.cssText = 'display:none; margin-bottom:16px; background:#f5f3ff; border:1px solid #ddd6fe; border-top:4px solid #6d28d9;';
+      panel.innerHTML = `
+        <div class="card-header">
+          <h2 style="color:#5b21b6;">🏢 কোম্পানি তালিকা (এডিট ও ডিলিট)</h2>
+          <button type="button" class="btn btn-danger btn-sm" onclick="document.getElementById('prod-company-manager-panel').style.display='none'">✕ বন্ধ করুন</button>
+        </div>
+        <div style="overflow-x:auto; max-height:240px; overflow-y:auto;">
+          <table style="background:#fff;">
+            <thead><tr><th>কোম্পানি নাম</th><th>নোট</th><th>অ্যাকশন</th></tr></thead>
+            <tbody id="prod-comp-manager-tbody"></tbody>
+          </table>
+        </div>
+      `;
+      const cards = productsTab.querySelectorAll('.card');
+      if (cards.length > 1) productsTab.insertBefore(panel, cards[1]);
+      else productsTab.appendChild(panel);
+    }
+
+    // পণ্যের মূল টেবিলের হেডারে "কোম্পানি" কলাম যুক্ত করা
+    const headRow = document.getElementById('products-tbody')?.closest('table')?.querySelector('thead tr');
+    if (headRow && !headRow.innerHTML.includes('কোম্পানি')) {
+      const th = document.createElement('th');
+      th.innerText = 'কোম্পানি';
+      // পণ্যের নাম বা সাপ্লায়ারের পরে বসানো
+      const insertPos = headRow.innerHTML.includes('সাপ্লায়ার') ? 3 : 2;
+      headRow.insertBefore(th, headRow.cells[insertPos]);
+    }
+  }
+
+  window.toggleProdCompanyManager = function() {
+    const panel = document.getElementById('prod-company-manager-panel');
+    if (!panel) return;
+    panel.style.display = (panel.style.display === 'none') ? 'block' : 'none';
+    renderProdTabCompanyManagerTable();
+  };
+
+  function renderProdTabCompanyManagerTable() {
+    const tbody = document.getElementById('prod-comp-manager-tbody');
+    if (!tbody) return;
+    if (window.savedCompanies.length === 0) {
+      tbody.innerHTML = '<tr><td colspan="3" style="text-align:center; color:#64748b;">কোনো কোম্পানি নেই</td></tr>';
+      return;
+    }
+    tbody.innerHTML = window.savedCompanies.map(c => `
+      <tr>
+        <td><b>${c.name}</b></td>
+        <td>${c.note || '-'}</td>
+        <td style="white-space:nowrap;">
+          <button type="button" class="btn btn-warning btn-sm" onclick="editSeparateCompany(${c.id})">✏️ এডিট</button>
+          <button type="button" class="btn btn-danger btn-sm" onclick="deleteSeparateCompany(${c.id})">🗑️ ডিলিট</button>
+        </td>
+      </tr>
+    `).join('');
+  }
+
+  window.quickAddCompanyFromProductTab = function() {
+    const compInput = document.getElementById('p-company');
+    const prefill = compInput ? compInput.value.trim() : '';
+    const name = prompt('🏢 নতুন কোম্পানি / ব্র্যান্ডের নাম লিখুন *:', prefill);
+    if (name === null) return;
+    const cleanName = name.trim();
+    if (!cleanName) return alert('⚠️ কোম্পানির নাম খালি রাখা যাবে না!');
+
+    const exists = window.savedCompanies.some(c => c.name.trim().toLowerCase() === cleanName.toLowerCase());
+    if (!exists) {
+      window.savedCompanies.unshift({ id: Date.now(), name: cleanName, note: '' });
+      saveCompaniesToStorage();
+    }
+    if (compInput) compInput.value = cleanName;
+  };
+
+  // ৫. পণ্য সেভ, এডিট ও তালিকা প্রদর্শনে কোম্পানি যুক্ত করা
+  if (typeof saveProduct === 'function') {
+    const prevSaveProdForComp = saveProduct;
+    saveProduct = function(e) {
+      const compVal = (document.getElementById('p-company')?.value || '').trim();
+      const codeVal = (document.getElementById('p-code')?.value || '').trim();
+
+      prevSaveProdForComp(e);
+
+      const savedProd = products.find(p => p.code === codeVal);
+      if (savedProd) {
+        savedProd.company = compVal;
+        localStorage.setItem('pos_products', JSON.stringify(products));
+
+        // নতুন কোম্পানি টাইপ করে সেভ করলে অটোমেটিক কোম্পানি লিস্টেও সেভ রাখা
+        if (compVal && !window.savedCompanies.some(c => c.name.trim().toLowerCase() === compVal.toLowerCase())) {
+          window.savedCompanies.unshift({ id: Date.now(), name: compVal, note: '' });
+          saveCompaniesToStorage();
+        }
+        renderProductsTable();
+      }
+    };
+  }
+
+  if (typeof editProduct === 'function') {
+    const prevEditProdForComp = editProduct;
+    editProduct = function(idx) {
+      prevEditProdForComp(idx);
+      const compInp = document.getElementById('p-company');
+      if (compInp) compInp.value = products[idx]?.company || '';
+    };
+  }
+
+  if (typeof renderProductsTable === 'function') {
+    const prevRenderProdForComp = renderProductsTable;
+    renderProductsTable = function() {
+      prevRenderProdForComp();
+      const tbody = document.getElementById('products-tbody');
+      const headRow = tbody?.closest('table')?.querySelector('thead tr');
+      if (!tbody || !headRow) return;
+
+      const totalHeaders = headRow.cells.length;
+      const insertPos = headRow.innerHTML.includes('সাপ্লায়ার') ? 3 : 2;
+      const query = (document.getElementById('stock-search')?.value || '').toLowerCase();
+      const filtered = products.filter(p =>
+        p.code.toLowerCase().includes(query) ||
+        p.name.toLowerCase().includes(query) ||
+        (p.nameEn && p.nameEn.toLowerCase().includes(query))
+      );
+
+      Array.from(tbody.rows).forEach((row, i) => {
+        const p = filtered[i];
+        if (!p) return;
+        if (row.cells.length < totalHeaders) {
+          const td = row.insertCell(insertPos);
+          td.innerHTML = p.company
+            ? `<span style="background:#f3e8ff; color:#6b21a8; border:1px solid #d8b4fe; padding:2px 6px; border-radius:4px; font-size:12px; font-weight:600;">🏢 ${p.company}</span>`
+            : '<span style="color:#94a3b8; font-size:12px;">-</span>';
+        }
+      });
+    };
+  }
+
+  // ৬. মাস্টার ব্যাকআপে কোম্পানি ডাটা যুক্ত রাখা
+  if (typeof buildCompleteMasterBackupObject === 'function') {
+    const prevMasterForComp = buildCompleteMasterBackupObject;
+    buildCompleteMasterBackupObject = function(typeLabel) {
+      const obj = prevMasterForComp(typeLabel);
+      obj.savedCompanies = JSON.parse(localStorage.getItem('pos_saved_companies')) || window.savedCompanies;
+      return obj;
+    };
+  }
+
+  function bootSeparateCompanySystem() {
+    setupContactsTabCompanyCard();
+    setupProductTabCompanyField();
+    syncAllCompanyViews();
+  }
+
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', bootSeparateCompanySystem);
+  } else {
+    bootSeparateCompanySystem();
+  }
+  setTimeout(bootSeparateCompanySystem, 2200);
+})();
+</script>
+</body>
+</html>
 
 </body>
 </html>
