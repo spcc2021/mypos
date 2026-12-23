@@ -32992,6 +32992,136 @@ setTimeout(function initIceCreamModuleFinal() {
   setInterval(() => renderRockSolidLast3Orders(false), 3000);
 })();
 </script>
+    date >= fromDate && date <= toDate
+    );
+
+    iceSaveDB();
+    alert(`🗑️ "${vanMan}"-এর ${fromDate} থেকে ${toDate} তারিখের স্যালারি ও কর্তন হিসাব ডিলিট করা হয়েছে!`);
+  };
+})();
+</script>
+
+<!-- ==================== নতুন ফিচার: মূল POS-এ মেয়াদোত্তীর্ণ পণ্য স্ক্যান করলে ওয়ার্নিং পপ-আপ স্ক্রিন ==================== -->
+<script>
+(function initMainPosExpiredProductPopup() {
+  // ১. মেয়াদোত্তীর্ণ সতর্কবার্তা পপ-আপ স্ক্রিন (Modal) তৈরি
+  if (!document.getElementById('pos-expired-warning-modal')) {
+    const modal = document.createElement('div');
+    modal.id = 'pos-expired-warning-modal';
+    modal.style.cssText = 'display:none; position:fixed; inset:0; background:rgba(15, 23, 42, 0.78); z-index:999999; align-items:center; justify-content:center; padding:16px;';
+    modal.innerHTML = `
+      <div style="background:#ffffff; border-top:6px solid #dc2626; border-radius:12px; max-width:430px; width:100%; padding:22px; box-shadow:0 20px 40px rgba(0,0,0,0.4); text-align:center;">
+        <div style="font-size:44px; line-height:1; margin-bottom:8px;">⚠️</div>
+        <h3 style="margin:0 0 8px 0; color:#b91c1c; font-size:20px; font-weight:800;">সতর্কতা: পণ্যের মেয়াদ উত্তীর্ণ!</h3>
+        <div id="pos-exp-modal-details" style="background:#fef2f2; border:1.5px solid #fecaca; color:#7f1d1d; padding:12px; border-radius:8px; font-size:14px; line-height:1.6; margin:12px 0 18px 0; text-align:left;"></div>
+        <div style="display:flex; gap:10px; justify-content:center;">
+          <button type="button" id="btn-exp-modal-cancel" class="btn btn-danger" style="flex:1; padding:11px; font-size:15px; justify-content:center;">❌ বাদ দিন</button>
+          <button type="button" id="btn-exp-modal-add" class="btn btn-warning" style="flex:1; padding:11px; font-size:15px; justify-content:center; background:#d97706;">⚠️ তবুও এড করুন</button>
+        </div>
+      </div>
+    `;
+    document.body.appendChild(modal);
+  }
+
+  // ২. কোনো পণ্যের মেয়াদ উত্তীর্ণ হয়েছে কি না তা যাচাই করার ফাংশন (সাধারণ ও ব্যাচ স্টক উভয়ই চেক করবে)
+  function checkProductExpiryStatus(prod) {
+    if (!prod) return null;
+    const todayStr = new Date().toISOString().split('T')[0];
+    const todayDate = new Date(todayStr);
+
+    let expiredDateFound = '';
+
+    // ব্যাচ স্টক থাকলে সবচেয়ে পুরোনো সক্রিয় ব্যাচের মেয়াদ চেক করা
+    if (Array.isArray(prod.batches) && prod.batches.length > 0) {
+      const expiredBatch = prod.batches.find(b =>
+        (Number(b.qty) || 0) > 0 &&
+        b.hasRealExpiry &&
+        b.expiry &&
+        b.expiry !== '2099-12-31' &&
+        b.expiry < todayStr
+      );
+      if (expiredBatch) {
+        expiredDateFound = expiredBatch.expiry;
+      }
+    }
+
+    // সাধারণ মেয়াদ (expiry) চেক করা
+    if (!expiredDateFound && prod.expiry && prod.expiry < todayStr) {
+      expiredDateFound = prod.expiry;
+    }
+
+    if (!expiredDateFound) return null;
+
+    const diffDays = Math.abs(Math.floor((todayDate - new Date(expiredDateFound)) / (1000 * 60 * 60 * 24)));
+    return {
+      expiryDate: expiredDateFound,
+      daysAgo: diffDays
+    };
+  }
+
+  // ৩. মূল POS-এর addToCart ফাংশন আপগ্রেড করা
+  const baseAddToCart = window.addToCart;
+  if (typeof baseAddToCart === 'function') {
+    window.addToCart = function(code) {
+      const prod = (typeof products !== 'undefined') ? products.find(p => p.code === code) : null;
+      if (!prod || (Number(prod.stock) || 0) <= 0) {
+        baseAddToCart(code);
+        return;
+      }
+
+      const expInfo = checkProductExpiryStatus(prod);
+
+      // মেয়াদ ঠিক থাকলে সরাসরি কার্টে যোগ হবে
+      if (!expInfo) {
+        baseAddToCart(code);
+        return;
+      }
+
+      // মেয়াদ উত্তীর্ণ হলে সতর্কতা সাউন্ড বাজিয়ে পপ-আপ স্ক্রিন দেখানো
+      if (typeof playPosTone === 'function') playPosTone('error');
+
+      const modal = document.getElementById('pos-expired-warning-modal');
+      const detailsEl = document.getElementById('pos-exp-modal-details');
+      const cancelBtn = document.getElementById('btn-exp-modal-cancel');
+      const addBtn = document.getElementById('btn-exp-modal-add');
+
+      const displayName = (typeof getLocalizedProductName === 'function') ? getLocalizedProductName(prod) : prod.name;
+
+      detailsEl.innerHTML = `
+        <div><strong>পণ্যের নাম:</strong> ${displayName} <small>(#${prod.code})</small></div>
+        <div><strong>মেয়াদ শেষের তারিখ:</strong> <span style="color:#dc2626; font-weight:800;">${expInfo.expiryDate}</span></div>
+        <div><strong>অবস্থা:</strong> ${expInfo.daysAgo === 0 ? 'আজই মেয়াদ শেষ হয়েছে' : `<b>${expInfo.daysAgo} দিন আগে</b> মেয়াদ উত্তীর্ণ হয়েছে`}</div>
+        <div style="margin-top:8px; font-size:13px; color:#334155;">আপনি কি পণ্যটি বিলে এড করতে চান নাকি বাদ দিতে চান?</div>
+      `;
+
+      modal.style.display = 'flex';
+
+      // 'বাদ দিন' বাটনে চাপলে কার্টে যোগ হবে না
+      cancelBtn.onclick = function() {
+        modal.style.display = 'none';
+        const bcInput = document.getElementById('barcode-input');
+        if (bcInput) {
+          bcInput.value = '';
+          bcInput.focus();
+        }
+      };
+
+      // 'তবুও এড করুন' বাটনে চাপলে বিলে যোগ হবে
+      addBtn.onclick = function() {
+        modal.style.display = 'none';
+        baseAddToCart(code);
+        const bcInput = document.getElementById('barcode-input');
+        if (bcInput) {
+          bcInput.value = '';
+          bcInput.focus();
+        }
+      };
+    };
+  }
+})();
+</script>
+</body>
+</html>
 
 </body>
 </html>
