@@ -33482,6 +33482,184 @@ setTimeout(function initIceCreamModuleFinal() {
   setTimeout(bootSeparateCompanySystem, 2200);
 })();
 </script>
+<!-- ==================== প্লাগ-ইন: বিদ্যমান অর্ডার স্ট্যাটাসে ডেলিভারিম্যানের মোবাইল কল ও লাইভ GPS ম্যাপ ==================== -->
+<script>
+(function attachLiveGpsAndCallToExistingOrders() {
+  const DB_SUB = "mysupershoppos-default-rtdb";
+  const DB_DOM = "firebaseio.com";
+  const LIVE_GPS_NODE = "https://" + DB_SUB + "." + DB_DOM + "/ice_live_van_gps";
 
+  // ১. স্টাফ সেটিংসে ডেলিভারিম্যানের মোবাইল নম্বর যোগ ও এডিট করার সুবিধা
+  function syncStaffPhoneUI() {
+    if (typeof window.iceDB === 'undefined') return;
+    const stTbody = document.getElementById('ice-staff-users-tbody');
+    if (stTbody && Array.isArray(iceDB.staffUsers)) {
+      Array.from(stTbody.rows).forEach((row, idx) => {
+        const s = iceDB.staffUsers[idx];
+        if (!s || !row.cells[0] || row.cells[0].querySelector('.ice-st-phone-tag')) return;
+        const span = document.createElement('span');
+        span.className = 'ice-st-phone-tag';
+        span.innerHTML = `<br><small style="color:#0284c7; font-weight:bold;">📞 ${s.phone || 'নম্বর নেই'}</small> ` +
+          `<button type="button" class="btn btn-primary btn-sm" style="padding:1px 6px; font-size:10px;" onclick="iceSetStaffMobileNumber(${s.id})">✏️ নম্বর</button>`;
+        row.cells[0].appendChild(span);
+      });
+    }
+  }
+
+  window.iceSetStaffMobileNumber = function(staffId) {
+    const st = (iceDB.staffUsers || []).find(s => Number(s.id) === Number(staffId));
+    if (!st) return;
+    const ph = prompt(`🚐 ${st.name}-এর মোবাইল নম্বর লিখুন:`, st.phone || '');
+    if (ph !== null) {
+      st.phone = ph.trim();
+      if (typeof iceSaveDB === 'function') iceSaveDB();
+      syncStaffPhoneUI();
+    }
+  };
+
+  // ২. ডেলিভারিম্যানের মোবাইল থেকে প্রতি ৮ সেকেন্ডে লাইভ GPS লোকেশন ক্লাউডে পাঠানো
+  function sendDeliverymanLiveGps() {
+    if (typeof iceUserRole === 'undefined' || iceUserRole !== 'staff' || !iceActiveStaff) return;
+    if (!('geolocation' in navigator) || !navigator.onLine) return;
+
+    const myName = iceActiveStaff.name;
+    // ডেলিভারিম্যানের কাছে কোনো চলমান অর্ডার আছে কি না চেক করা (অর্ডার শেষ হলে অটো বন্ধ থাকবে)
+    const allOrders = (iceDB.shopOrders || iceDB.onlineOrders || iceDB.customerOrders || []);
+    const hasOngoingDelivery = allOrders.some(o => {
+      const assigned = o.assignedStaff || o.deliveryMan || o.vanMan || '';
+      const st = String(o.status || '').toLowerCase();
+      return assigned === myName && st !== 'delivered' && st !== 'completed' && st !== 'cancelled';
+    });
+
+    if (!hasOngoingDelivery) return;
+
+    navigator.geolocation.getCurrentPosition(
+      async function(pos) {
+        const safeKey = myName.replace(/[.#$\[\]\/]/g, '_');
+        const staffRecord = (iceDB.staffUsers || []).find(s => s.name === myName);
+        const phone = (staffRecord && staffRecord.phone) ? staffRecord.phone : (iceActiveStaff.phone || '');
+
+        const payload = {
+          name: myName,
+          phone: phone,
+          lat: Number(pos.coords.latitude.toFixed(6)),
+          lng: Number(pos.coords.longitude.toFixed(6)),
+          time: new Date().toLocaleTimeString('bn-BD', { hour: '2-digit', minute: '2-digit', second: '2-digit' })
+        };
+
+        try {
+          await fetch(`${LIVE_GPS_NODE}/${encodeURIComponent(safeKey)}.json`, {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload)
+          });
+        } catch (e) {}
+      },
+      function() {},
+      { enableHighAccuracy: true, timeout: 7000, maximumAge: 4000 }
+    );
+  }
+
+  setInterval(sendDeliverymanLiveGps, 8000);
+
+  // ৩. দোকানদারের পোর্টালে চলমান অর্ডারের নিচে ডেলিভারিম্যানের কল বাটন ও লাইভ ম্যাপ দেখানো
+  let cachedLiveGps = {};
+
+  async function fetchLiveGpsData() {
+    const portal = document.getElementById('ice-shopkeeper-portal-app');
+    if (!portal || portal.style.display === 'none' || !navigator.onLine) return;
+
+    try {
+      const res = await fetch(`${LIVE_GPS_NODE}.json`);
+      const data = await res.json();
+      if (data && typeof data === 'object') {
+        cachedLiveGps = data;
+      }
+    } catch (e) {}
+
+    injectTrackerWidgetIntoShopPortal();
+  }
+
+  function injectTrackerWidgetIntoShopPortal() {
+    const portal = document.getElementById('ice-shopkeeper-portal-app');
+    if (!portal || portal.style.display === 'none') return;
+
+    const savedCustId = sessionStorage.getItem('ice_shop_portal_cust_id');
+    if (!savedCustId || typeof window.iceDB === 'undefined') return;
+
+    // দোকানদারের চলমান অর্ডার খুঁজে বের করা (যেটি ডেলিভারিম্যানের কাছে ট্রান্সফার হয়েছে কিন্তু এখনো ডেলিভারি শেষ হয়নি)
+    const allOrders = (iceDB.shopOrders || iceDB.onlineOrders || iceDB.customerOrders || []);
+    const activeOrder = allOrders.find(o => {
+      const cid = o.shopId || o.customerId || o.custId;
+      const assigned = o.assignedStaff || o.deliveryMan || o.vanMan || '';
+      const st = String(o.status || '').toLowerCase();
+      return String(cid) === String(savedCustId) && assigned && st !== 'delivered' && st !== 'completed' && st !== 'cancelled';
+    });
+
+    let trackerBox = document.getElementById('ice-portal-live-gps-card');
+
+    // চলমান ডেলিভারি না থাকলে (বা ডেলিভারি শেষ হয়ে গেলে) ট্র্যাকার বক্সটি লুকিয়ে রাখা
+    if (!activeOrder) {
+      if (trackerBox) trackerBox.remove();
+      return;
+    }
+
+    if (!trackerBox) {
+      trackerBox = document.createElement('div');
+      trackerBox.id = 'ice-portal-live-gps-card';
+      trackerBox.style.cssText = 'background:#f0f9ff; border:2px solid #0284c7; border-radius:10px; padding:12px; margin:10px 0; box-shadow:0 4px 12px rgba(2,132,199,0.15);';
+      portal.insertBefore(trackerBox, portal.children[1] || portal.firstChild);
+    }
+
+    const driverName = activeOrder.assignedStaff || activeOrder.deliveryMan || activeOrder.vanMan || '';
+    const safeKey = driverName.replace(/[.#$\[\]\/]/g, '_');
+    const gpsInfo = cachedLiveGps[safeKey] || null;
+    const staffObj = (iceDB.staffUsers || []).find(s => s.name === driverName);
+    const driverPhone = (gpsInfo && gpsInfo.phone) || activeOrder.assignedStaffPhone || (staffObj && staffObj.phone) || '';
+
+    let mapHtml = `<div style="margin-top:8px; font-size:12px; color:#475569; background:#fff; padding:8px; border-radius:6px;">📡 ডেলিভারিম্যানের লাইভ GPS লোকেশন লোড হচ্ছে...</div>`;
+
+    if (gpsInfo && gpsInfo.lat && gpsInfo.lng) {
+      const embedUrl = `https://google.com{gpsInfo.lat},${gpsInfo.lng}&z=15&output=embed`;
+      const directMapUrl = `https://google.com{gpsInfo.lat},${gpsInfo.lng}`;
+      mapHtml = `
+        <div style="margin-top:8px; border:1px solid #bae6fd; border-radius:8px; overflow:hidden; background:#fff;">
+          <div style="background:#e0f2fe; padding:6px 10px; font-size:12px; color:#0369a1; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:6px;">
+            <span>📍 <b>ডেলিভারিম্যান কোথায় আছেন</b> (আপডেট: ${gpsInfo.time || 'এইমাত্র'})</span>
+            <a href="${directMapUrl}" target="_blank" rel="noopener noreferrer" class="btn btn-primary btn-sm" style="text-decoration:none; font-size:11px;">🗺️ বড় ম্যাপে দেখুন</a>
+          </div>
+          <iframe src="${embedUrl}" style="width:100%; height:200px; border:none; display:block;" loading="lazy"></iframe>
+        </div>
+      `;
+    }
+
+    trackerBox.innerHTML = `
+      <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
+        <div>
+          <div style="font-size:14px; font-weight:800; color:#0f172a;">🚐 ডেলিভারিম্যান: ${driverName}</div>
+          <div style="font-size:13px; font-weight:bold; color:#0369a1;">📱 মোবাইল: ${driverPhone || 'নম্বর সেভ করা নেই'}</div>
+        </div>
+        ${driverPhone ? `<a href="tel:${driverPhone}" class="btn btn-success" style="text-decoration:none; padding:8px 14px; font-size:14px; font-weight:bold;">📞 কল করুন</a>` : ''}
+      </div>
+      ${mapHtml}
+    `;
+  }
+
+  setInterval(fetchLiveGpsData, 6000);
+
+  setTimeout(function() {
+    syncStaffPhoneUI();
+    fetchLiveGpsData();
+    if (typeof window.iceRefreshAllUI === 'function') {
+      const prevRefresh = window.iceRefreshAllUI;
+      window.iceRefreshAllUI = function() {
+        prevRefresh();
+        syncStaffPhoneUI();
+      };
+    }
+  }, 1800);
+})();
+</script>
+        
 </body>
 </html>
