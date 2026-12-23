@@ -34759,6 +34759,201 @@ setTimeout(function initIceCreamModuleFinal() {
   setInterval(injectCallNowButtonsEverywhere, 2000);
 })();
 </script>
+<!-- ==================== দোকানদার অর্ডার ক্যান্সেল ও স্থায়ী ডিলিট ক্লাউড সিঙ্ক ফিক্স ==================== -->
+<script>
+(function fixShopOrderPermanentCancelAndDelete() {
+  if (typeof window.iceDB === 'undefined') return;
+
+  if (!Array.isArray(iceDB.deletedShopOrderIds)) iceDB.deletedShopOrderIds = [];
+  if (!Array.isArray(iceDB.shopOrders)) iceDB.shopOrders = [];
+
+  // ১. সরাসরি Firebase ক্লাউডে তাৎক্ষণিক আপলোড করার ফাংশন (বিলম্ব ছাড়া)
+  async function pushShopOrderChangeToCloudImmediately() {
+    localStorage.setItem(ICE_DB_KEY, JSON.stringify(iceDB));
+    if (typeof window.iceRefreshAllUI === 'function') window.iceRefreshAllUI();
+
+    if (navigator.onLine && window.iceLiveCloudUrl) {
+      try {
+        const res = await fetch(window.iceLiveCloudUrl);
+        const cloudObj = await res.json();
+        if (cloudObj && cloudObj.data) {
+          const parsedCloud = JSON.parse(cloudObj.data);
+          // ক্লাউড ডাটা মার্জ করার সময় আমাদের ব্লক-লিস্ট ও লেটেস্ট স্ট্যাটাস বজায় থাকবে
+          window.iceMergeCloudDataSafely(parsedCloud);
+        }
+        const payload = { data: JSON.stringify(iceDB), _updatedAt: Date.now() };
+        await fetch(window.iceLiveCloudUrl, {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload)
+        });
+        localStorage.setItem(ICE_DB_KEY, JSON.stringify(iceDB));
+        localStorage.setItem('ice_cloud_last_sync', String(payload._updatedAt));
+      } catch (e) {}
+    }
+  }
+
+  // ২. অর্ডার ক্যান্সেল ও স্থায়ী ডিলিট ফাংশন আপগ্রেড (আর কখনো ফিরে আসবে না)
+  window.iceCancelOrDeleteShopOrder = function(orderId, mode) {
+    const cleanId = String(orderId).trim();
+    const ord = (iceDB.shopOrders || []).find(o => String(o.id).trim() === cleanId);
+    if (!ord) {
+      alert('⚠️ অর্ডারটি খুঁজে পাওয়া যায়নি!');
+      return;
+    }
+
+    if (mode === 'delete') {
+      if (!confirm(`⚠️ সতর্কতা: আপনি কি অর্ডার #${ord.id} (${ord.shopName}) স্থায়ীভাবে ডিলিট করতে চান?\n(ডিলিট করলে এটি আর কখনোই ফিরে আসবে না)`)) {
+        return;
+      }
+
+      // যদি আগে সম্পন্ন হয়ে ইনভয়েস তৈরি হয়ে থাকে, তবে স্টক ও কাস্টমার লেজার রিভার্স করা
+      if (ord.status === 'completed' && ord.invoiceId) {
+        if (typeof iceRevertSaleEffects === 'function') iceRevertSaleEffects(ord.invoiceId);
+        iceDB.sales = (iceDB.sales || []).filter(s => String(s.id) !== String(ord.invoiceId));
+        if (!Array.isArray(iceDB.deletedSaleIds)) iceDB.deletedSaleIds = [];
+        if (!iceDB.deletedSaleIds.includes(String(ord.invoiceId))) {
+          iceDB.deletedSaleIds.push(String(ord.invoiceId));
+        }
+      }
+
+      // স্থায়ী ব্লক-লিস্টে আইডি যুক্ত করা
+      if (!Array.isArray(iceDB.deletedShopOrderIds)) iceDB.deletedShopOrderIds = [];
+      if (!iceDB.deletedShopOrderIds.includes(cleanId)) {
+        iceDB.deletedShopOrderIds.push(cleanId);
+      }
+
+      // সব সম্ভাব্য অ্যারে থেকে অর্ডারটি মুছে ফেলা
+      ['shopOrders', 'customerOrders', 'onlineOrders'].forEach(key => {
+        if (Array.isArray(iceDB[key])) {
+          iceDB[key] = iceDB[key].filter(o => String(o.id).trim() !== cleanId);
+        }
+      });
+
+      pushShopOrderChangeToCloudImmediately();
+      alert(`🗑️ অর্ডার #${ord.id} স্থায়ীভাবে ডিলিট করা হয়েছে!`);
+      return;
+    }
+
+    // ক্যান্সেল (Cancel) মোড
+    if (!confirm(`⚠️ আপনি কি নিশ্চিত অর্ডার #${ord.id} (${ord.shopName}) ক্যান্সেল (Cancel) করতে চান?`)) {
+      return;
+    }
+
+    if (ord.status === 'completed' && ord.invoiceId) {
+      if (typeof iceRevertSaleEffects === 'function') iceRevertSaleEffects(ord.invoiceId);
+      iceDB.sales = (iceDB.sales || []).filter(s => String(s.id) !== String(ord.invoiceId));
+    }
+
+    ord.status = 'cancelled';
+    ord.statusUpdatedAt = Date.now();
+    ord.cancelledAt = new Date().toLocaleTimeString('bn-BD', { hour: '2-digit', minute: '2-digit' });
+
+    pushShopOrderChangeToCloudImmediately();
+    alert(`❌ অর্ডার #${ord.id} ক্যান্সেল করা হয়েছে!`);
+  };
+
+  // ৩. অর্ডার ট্রান্সফার, সম্পন্ন ও পুনরায় চালু করার সময়ও সর্বশেষ টাইমস্ট্যাম্প (statusUpdatedAt) সেট করা
+  const prevTransfer = window.iceTransferShopOrder;
+  window.iceTransferShopOrder = function(orderId) {
+    if (typeof prevTransfer === 'function') prevTransfer(orderId);
+    const ord = (iceDB.shopOrders || []).find(o => String(o.id).trim() === String(orderId).trim());
+    if (ord) {
+      ord.statusUpdatedAt = Date.now();
+      pushShopOrderChangeToCloudImmediately();
+    }
+  };
+
+  const prevFinalize = window.iceFinalizeOrderAndCreateDocument;
+  window.iceFinalizeOrderAndCreateDocument = function(orderId) {
+    if (typeof prevFinalize === 'function') prevFinalize(orderId);
+    const ord = (iceDB.shopOrders || []).find(o => String(o.id).trim() === String(orderId).trim());
+    if (ord) {
+      ord.statusUpdatedAt = Date.now();
+      pushShopOrderChangeToCloudImmediately();
+    }
+  };
+
+  const prevReopen = window.iceReopenShopOrder;
+  window.iceReopenShopOrder = function(orderId) {
+    if (typeof prevReopen === 'function') prevReopen(orderId);
+    const ord = (iceDB.shopOrders || []).find(o => String(o.id).trim() === String(orderId).trim());
+    if (ord) {
+      ord.statusUpdatedAt = Date.now();
+      pushShopOrderChangeToCloudImmediately();
+    }
+  };
+
+  // ৪. ক্লাউড মার্জ ফাংশনে ডিলিট করা অর্ডার স্থায়ীভাবে ব্লক ও ক্যান্সেল স্ট্যাটাস সুরক্ষিত রাখা
+  const prevMerge = window.iceMergeCloudDataSafely;
+  window.iceMergeCloudDataSafely = function(cloudDB) {
+    let changed = (typeof prevMerge === 'function') ? prevMerge(cloudDB) : false;
+    if (!cloudDB || typeof window.iceDB === 'undefined') return changed;
+
+    // ডিলিট হওয়া অর্ডার আইডিগুলো একত্র করা
+    if (Array.isArray(cloudDB.deletedShopOrderIds)) {
+      iceDB.deletedShopOrderIds = [...new Set([...(iceDB.deletedShopOrderIds || []), ...cloudDB.deletedShopOrderIds.map(String)])];
+    }
+    const deletedSet = new Set((iceDB.deletedShopOrderIds || []).map(String));
+
+    // ক্যান্সেল করা অর্ডারগুলোর আইডি মনে রাখা যাতে ক্লাউডের পুরোনো 'pending' স্ট্যাটাস সেটিকে ওভাররাইট না করে
+    const localCancelledMap = new Map();
+    (iceDB.shopOrders || []).forEach(lo => {
+      if (lo.status === 'cancelled') {
+        localCancelledMap.set(String(lo.id).trim(), lo);
+      }
+    });
+
+    if (Array.isArray(cloudDB.shopOrders)) {
+      const map = new Map();
+      (iceDB.shopOrders || []).forEach(o => {
+        const idStr = String(o.id).trim();
+        if (!deletedSet.has(idStr)) map.set(idStr, o);
+      });
+
+      cloudDB.shopOrders.forEach(co => {
+        const idStr = String(co.id).trim();
+        if (deletedSet.has(idStr)) return;
+
+        const lo = map.get(idStr);
+        if (!lo) {
+          map.set(idStr, co);
+          changed = true;
+        } else {
+          const lTime = Number(lo.statusUpdatedAt) || 0;
+          const cTime = Number(co.statusUpdatedAt) || 0;
+
+          if (cTime > lTime) {
+            map.set(idStr, Object.assign({}, lo, co));
+            changed = true;
+          } else if (lTime > cTime) {
+            // লোকাল পরিবর্তন নতুন হলে সেটিই থাকবে
+            map.set(idStr, lo);
+          } else if (co.status === 'cancelled' && lo.status !== 'cancelled') {
+            map.set(idStr, Object.assign({}, lo, co));
+            changed = true;
+          } else if (localCancelledMap.has(idStr)) {
+            map.set(idStr, localCancelledMap.get(idStr));
+          }
+        }
+      });
+
+      iceDB.shopOrders = Array.from(map.values());
+    }
+
+    // সব অ্যারে থেকে ডিলিট করা অর্ডার পরিষ্কার করা
+    ['shopOrders', 'customerOrders', 'onlineOrders'].forEach(key => {
+      if (Array.isArray(iceDB[key]) && deletedSet.size > 0) {
+        const before = iceDB[key].length;
+        iceDB[key] = iceDB[key].filter(o => !deletedSet.has(String(o.id).trim()));
+        if (iceDB[key].length !== before) changed = true;
+      }
+    });
+
+    return changed;
+  };
+})();
+</script>
 
 </body>
 </html>
