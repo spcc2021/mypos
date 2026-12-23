@@ -33679,6 +33679,71 @@ setTimeout(function initIceCreamModuleFinal() {
   }, 1500);
 })();
 </script>
+<!-- ==================== GitHub HTTPS লাইভ GPS ও Google Maps ফিক্স ==================== -->
+<script>
+(function fixIceCreamGitHubGpsAndMap() {
+  if (typeof window.iceDB === 'undefined') return;
+
+  // ১. সঠিক Google Maps পিন লোকেশন ওপেন করা
+  window.iceOpenSaleLocationMap = function(lat, lng) {
+    if (!lat || !lng) {
+      alert('⚠️ এই বিলের সাথে সঠিক GPS কো-অর্ডিনেট পাওয়া যায়নি।');
+      return;
+    }
+    const properMapsUrl = 'https://google.com' + encodeURIComponent(lat + ',' + lng);
+    window.open(properMapsUrl, '_blank', 'noopener,noreferrer');
+  };
+
+  // ২. বিল সেভ করার মুহূর্তেই একদম ফ্রেশ (Live) GPS লোকেশন নেওয়া
+  const prevCompleteSale = window.iceCompleteSale;
+  window.iceCompleteSale = function() {
+    const beforeLen = (iceDB.sales || []).length;
+    const isEdit = Boolean(iceEditingSaleId);
+    const editId = iceEditingSaleId;
+
+    if (typeof prevCompleteSale === 'function') {
+      prevCompleteSale();
+    }
+
+    const targetSale = !isEdit
+      ? ((iceDB.sales || []).length > beforeLen ? iceDB.sales[0] : null)
+      : (iceDB.sales || []).find(s => String(s.id) === String(editId));
+
+    if (!targetSale) return;
+
+    if ('geolocation' in navigator) {
+      navigator.geolocation.getCurrentPosition(
+        function(pos) {
+          const freshGps = {
+            lat: Number(pos.coords.latitude.toFixed(6)),
+            lng: Number(pos.coords.longitude.toFixed(6)),
+            acc: Math.round(pos.coords.accuracy || 0),
+            time: new Date().toLocaleTimeString('bn-BD', { hour: '2-digit', minute: '2-digit' })
+          };
+          window.iceLatestGpsCoords = freshGps;
+          targetSale.gpsLocation = freshGps;
+
+          // অডিট নোটিফিকেশন লগেও সঠিক লোকেশন আপডেট করা
+          if (Array.isArray(iceDB.staffAuditLogs) && iceDB.staffAuditLogs.length > 0) {
+            const log = iceDB.staffAuditLogs[0];
+            if (log && log.detail) {
+              log.detail = log.detail.replace(/\s*\|\s*📍 GPS:.*$/, '') + ` | 📍 GPS: ${freshGps.lat}, ${freshGps.lng}`;
+            }
+          }
+          iceSaveDB();
+        },
+        function() {
+          if (!targetSale.gpsLocation) {
+            targetSale.gpsLocation = { status: 'GPS_OFF' };
+            iceSaveDB();
+          }
+        },
+        { enableHighAccuracy: true, timeout: 8000, maximumAge: 0 }
+      );
+    }
+  };
+})();
+</script>
     
 </body>
 </html>
