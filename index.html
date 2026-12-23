@@ -33860,6 +33860,129 @@ setTimeout(function initIceCreamModuleFinal() {
   };
 })();
 </script>
+<!-- ==================== GPS দশমিক (.) ফিক্স, বাধ্যতামূলক GPS ও সঠিক Google Maps ==================== -->
+<script>
+(function enforceMandatoryStaffGpsWithDecimalFix() {
+  if (typeof window.iceDB === 'undefined') return;
+
+  // ১. দশমিক বাদ পড়ে গেলে (যেমন 232999 -> 23.2999) স্বয়ংক্রিয়ভাবে ঠিক করার ফাংশন
+  function fixCoordDecimal(val, isLat) {
+    let num = parseFloat(String(val || '').replace(/[^0-9.-]/g, ''));
+    if (isNaN(num)) return null;
+    const maxLimit = isLat ? 90 : 180;
+    while (Math.abs(num) > maxLimit) {
+      num = num / 10;
+    }
+    return Number(num.toFixed(6));
+  }
+
+  // ২. মালিকের জন্য সঠিক Google Maps পিন লোকেশন ওপেন করার ফাংশন
+  window.iceOpenSaleLocationMap = function(lat, lng) {
+    const cleanLat = fixCoordDecimal(lat, true);
+    const cleanLng = fixCoordDecimal(lng, false);
+    if (!cleanLat || !cleanLng) {
+      alert('⚠️ এই বিলের সাথে সঠিক GPS কো-অর্ডিনেট পাওয়া যায়নি।');
+      return;
+    }
+    const mapsUrl = 'https://google.com' + cleanLat + ',' + cleanLng;
+    window.open(mapsUrl, '_blank', 'noopener,noreferrer');
+  };
+
+  // ৩. মূল বিল সেভ ফাংশন সংরক্ষণ করা
+  const baseCompleteSale = window.iceCompleteSale;
+  let isCheckingGpsNow = false;
+
+  // ৪. ডেলিভারিম্যান মোডে GPS বন্ধ থাকলে বিল সম্পূর্ণ ব্লক (Block) করা
+  window.iceCompleteSale = function() {
+    if (typeof iceUserRole === 'undefined' || iceUserRole !== 'staff') {
+      if (typeof baseCompleteSale === 'function') baseCompleteSale();
+      return;
+    }
+
+    if (!Array.isArray(iceCart) || iceCart.length === 0) {
+      alert('⚠️ বিলে কোনো আইসক্রিম যুক্ত করা হয়নি!');
+      return;
+    }
+
+    if (!('geolocation' in navigator)) {
+      alert('🚫 আপনার মোবাইল ব্রাউজার GPS লোকেশন সাপোর্ট করে না!');
+      return;
+    }
+
+    if (isCheckingGpsNow) return;
+    isCheckingGpsNow = true;
+
+    const saveBtn = document.querySelector('#ice-pos button[onclick*="iceCompleteSale"]');
+    const origBtnText = saveBtn ? saveBtn.innerHTML : '';
+    if (saveBtn) {
+      saveBtn.disabled = true;
+      saveBtn.innerHTML = '📡 GPS লোকেশন যাচাই হচ্ছে...';
+    }
+
+    navigator.geolocation.getCurrentPosition(
+      function(pos) {
+        isCheckingGpsNow = false;
+        if (saveBtn) {
+          saveBtn.disabled = false;
+          saveBtn.innerHTML = origBtnText;
+        }
+
+        const freshGps = {
+          lat: fixCoordDecimal(pos.coords.latitude, true),
+          lng: fixCoordDecimal(pos.coords.longitude, false),
+          acc: Math.round(pos.coords.accuracy || 0),
+          time: new Date().toLocaleTimeString('bn-BD', { hour: '2-digit', minute: '2-digit' })
+        };
+        window.iceLatestGpsCoords = freshGps;
+
+        const beforeLen = (iceDB.sales || []).length;
+        const isEdit = Boolean(iceEditingSaleId);
+        const editId = iceEditingSaleId;
+
+        if (typeof baseCompleteSale === 'function') {
+          baseCompleteSale();
+        }
+
+        const targetSale = !isEdit
+          ? ((iceDB.sales || []).length > beforeLen ? iceDB.sales[0] : null)
+          : (iceDB.sales || []).find(s => String(s.id) === String(editId));
+
+        if (targetSale) {
+          targetSale.gpsLocation = freshGps;
+          if (Array.isArray(iceDB.staffAuditLogs) && iceDB.staffAuditLogs.length > 0) {
+            const log = iceDB.staffAuditLogs[0];
+            if (log && log.detail) {
+              log.detail = log.detail.replace(/\s*\|\s*📍 GPS:.*$/, '') + ' | 📍 GPS: ' + freshGps.lat + ', ' + freshGps.lng;
+            }
+          }
+          iceSaveDB();
+        }
+      },
+      function(err) {
+        isCheckingGpsNow = false;
+        if (saveBtn) {
+          saveBtn.disabled = false;
+          saveBtn.innerHTML = origBtnText;
+        }
+
+        let reasonMsg = 'আপনার মোবাইলের Location (GPS) বন্ধ আছে!';
+        if (err && err.code === 1) {
+          reasonMsg = 'ব্রাউজারে Location (GPS) পারমিশন ব্লক (Deny) করা আছে!';
+        } else if (err && err.code === 3) {
+          reasonMsg = 'GPS সিগন্যাল পাওয়া যাচ্ছে না (খোলা জায়গায় এসে আবার চেষ্টা করুন)!';
+        }
+
+        alert(
+          '🚫 বিল সেভ বন্ধ করা হয়েছে!\n\n' +
+          'কারণ: ' + reasonMsg + '\n\n' +
+          'সমাধান: মোবাইলের Location (GPS) চালু করুন এবং ব্রাউজারে Allow দিয়ে আবার বিল সেভ করুন।'
+        );
+      },
+      { enableHighAccuracy: true, timeout: 10000, maximumAge: 0 }
+    );
+  };
+})();
+</script>
    
 </body>
 </html>
