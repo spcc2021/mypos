@@ -34092,6 +34092,418 @@ setTimeout(function initIceCreamModuleFinal() {
   }, 1000);
 })();
 </script>
+<script>
+(function initOwnerShopOnlineOrderFolder() {
+  let currentStatusFilter = 'all';
+  let currentDateRangeFilter = 'today';
+
+  function getTodayLocalStr() {
+    const d = new Date();
+    const y = d.getFullYear();
+    const m = String(d.getMonth() + 1).padStart(2, '0');
+    const day = String(d.getDate()).padStart(2, '0');
+    return `${y}-${m}-${day}`;
+  }
+
+  function parseOrderDate(dateStr) {
+    if (!dateStr) return null;
+    const parts = String(dateStr).trim().split('-');
+    if (parts.length !== 3) return null;
+    return new Date(Number(parts[0]), Number(parts[1]) - 1, Number(parts[2]));
+  }
+
+  function ensureDeletedOrderStore() {
+    if (typeof window.iceDB === 'undefined') return [];
+    if (!Array.isArray(iceDB.deletedShopOrderIds)) iceDB.deletedShopOrderIds = [];
+    return iceDB.deletedShopOrderIds;
+  }
+
+  // ১. ওনার মোডে #ice-pulldown-menu বক্সে '🛍️ দোকানদার অনলাইন অর্ডার লিস্ট' ফোল্ডার যুক্ত করা
+  function injectShopOrderMenuItem() {
+    const menuBox = document.getElementById('ice-pulldown-menu');
+    if (!menuBox || document.getElementById('ice-btn-shop-online-orders')) return;
+
+    const menuBtn = document.createElement('button');
+    menuBtn.type = 'button';
+    menuBtn.id = 'ice-btn-shop-online-orders';
+    menuBtn.className = 'ice-nav-btn ice-owner-only';
+    menuBtn.style.cssText = 'color:#38bdf8; font-weight:700;';
+    menuBtn.innerHTML = `🛍️ দোকানদার অনলাইন অর্ডার লিস্ট <span id="ice-online-ord-badge" style="display:none; background:#dc2626; color:#fff; font-size:11px; padding:1px 6px; border-radius:999px; margin-left:4px;">0</span>`;
+    menuBtn.onclick = function() {
+      document.getElementById('ice-pulldown-wrap')?.classList.remove('open');
+      openOwnerShopOrdersModal();
+    };
+
+    const firstBtn = menuBox.querySelector('button');
+    if (firstBtn && firstBtn.nextSibling) {
+      menuBox.insertBefore(menuBtn, firstBtn.nextSibling);
+    } else {
+      menuBox.appendChild(menuBtn);
+    }
+  }
+
+  function updateOrderBadges() {
+    if (typeof window.iceDB === 'undefined') return;
+    const delSet = new Set(ensureDeletedOrderStore().map(String));
+    const pendingCount = (iceDB.shopOrders || []).filter(o => !delSet.has(String(o.orderId)) && !o.deleted && o.status === 'pending_owner').length;
+
+    const menuBadge = document.getElementById('ice-online-ord-badge');
+    if (menuBadge) {
+      if (pendingCount > 0) {
+        menuBadge.style.display = 'inline-block';
+        menuBadge.innerText = pendingCount;
+      } else {
+        menuBadge.style.display = 'none';
+      }
+    }
+
+    const triggerBtn = document.getElementById('ice-pulldown-trigger');
+    if (triggerBtn) {
+      let trigBadge = document.getElementById('ice-trig-ord-badge');
+      if (!trigBadge) {
+        trigBadge = document.createElement('span');
+        trigBadge.id = 'ice-trig-ord-badge';
+        trigBadge.style.cssText = 'display:none; background:#dc2626; color:#fff; font-size:10px; padding:1px 5px; border-radius:999px; margin-left:4px;';
+        triggerBtn.appendChild(trigBadge);
+      }
+      if (pendingCount > 0) {
+        trigBadge.style.display = 'inline-block';
+        trigBadge.innerText = '🛍️ ' + pendingCount;
+      } else {
+        trigBadge.style.display = 'none';
+      }
+    }
+  }
+
+  // ২. অর্ডার লিস্ট ফোল্ডার মডাল
+  window.openOwnerShopOrdersModal = function() {
+    let modal = document.getElementById('ice-owner-shop-orders-modal');
+    if (!modal) {
+      modal = document.createElement('div');
+      modal.id = 'ice-owner-shop-orders-modal';
+      modal.style.cssText = 'position:fixed; inset:0; background:rgba(15,23,42,0.7); z-index:999999; display:flex; align-items:center; justify-content:center; padding:10px;';
+      modal.innerHTML = `
+        <div style="background:#ffffff; width:100%; max-width:900px; max-height:92vh; border-radius:14px; display:flex; flex-direction:column; overflow:hidden; box-shadow:0 20px 45px rgba(0,0,0,0.3);">
+          
+          <!-- হেডার -->
+          <div style="background:#0f172a; color:#ffffff; padding:12px 16px; display:flex; justify-content:space-between; align-items:center;">
+            <div>
+              <h3 style="margin:0; font-size:16.5px;">🛍️ দোকানদার অনলাইন অর্ডার লিস্ট</h3>
+              <div style="font-size:11.5px; color:#94a3b8; margin-top:2px;">পেন্ডিং, অনুমোদিত ও পূর্বের সকল অর্ডার সময় অনুযায়ী ফিল্টার করে দেখুন, বাতিল বা স্থায়ী ডিলিট করুন</div>
+            </div>
+            <button type="button" onclick="document.getElementById('ice-owner-shop-orders-modal').style.display='none'" style="background:#ef4444; color:#fff; border:none; border-radius:8px; padding:6px 12px; font-weight:bold; cursor:pointer;">✕ বন্ধ করুন</button>
+          </div>
+
+          <!-- সময় ও তারিখ ফিল্টার বার -->
+          <div style="padding:10px 14px; background:#eff6ff; border-bottom:1px solid #bfdbfe; display:flex; flex-wrap:wrap; gap:6px; align-items:center; justify-content:space-between;">
+            <div style="display:flex; flex-wrap:wrap; gap:5px; align-items:center;">
+              <span style="font-size:12px; font-weight:bold; color:#1e3a8a; margin-right:2px;">📅 সময় ফিল্টার:</span>
+              <button type="button" class="ord-date-btn" data-range="today" onclick="setOwnerOrderDateRange('today')" style="padding:5px 10px; border-radius:6px; border:1px solid #93c5fd; font-size:12px; font-weight:bold; cursor:pointer;">আজ</button>
+              <button type="button" class="ord-date-btn" data-range="week" onclick="setOwnerOrderDateRange('week')" style="padding:5px 10px; border-radius:6px; border:1px solid #93c5fd; font-size:12px; font-weight:bold; cursor:pointer;">১ সপ্তাহ</button>
+              <button type="button" class="ord-date-btn" data-range="month" onclick="setOwnerOrderDateRange('month')" style="padding:5px 10px; border-radius:6px; border:1px solid #93c5fd; font-size:12px; font-weight:bold; cursor:pointer;">১ মাস</button>
+              <button type="button" class="ord-date-btn" data-range="all_time" onclick="setOwnerOrderDateRange('all_time')" style="padding:5px 10px; border-radius:6px; border:1px solid #93c5fd; font-size:12px; font-weight:bold; cursor:pointer;">সব তারিখ</button>
+            </div>
+            <div style="display:flex; align-items:center; gap:5px;">
+              <label for="ice-owner-ord-date-pick" style="font-size:12px; font-weight:bold; color:#1e3a8a;">নির্দিষ্ট তারিখ:</label>
+              <input type="date" id="ice-owner-ord-date-pick" onchange="setOwnerOrderExactDate(this.value)" style="padding:4px 8px; border:1px solid #60a5fa; border-radius:6px; font-size:12.5px; background:#fff;">
+            </div>
+          </div>
+
+          <!-- স্ট্যাটাস ফিল্টার ও সার্চ বক্স -->
+          <div style="padding:9px 14px; background:#f8fafc; border-bottom:1px solid #e2e8f0; display:flex; flex-wrap:wrap; gap:6px; align-items:center; justify-content:space-between;">
+            <div style="display:flex; flex-wrap:wrap; gap:5px;">
+              <button type="button" class="ord-flt-btn" data-flt="all" onclick="setOwnerOrderFilter('all')" style="padding:5px 9px; border-radius:6px; border:1px solid #cbd5e1; font-size:12px; font-weight:bold; cursor:pointer;">সব অর্ডার</button>
+              <button type="button" class="ord-flt-btn" data-flt="pending_owner" onclick="setOwnerOrderFilter('pending_owner')" style="padding:5px 9px; border-radius:6px; border:1px solid #cbd5e1; font-size:12px; font-weight:bold; cursor:pointer;">⏳ নতুন পেন্ডিং</button>
+              <button type="button" class="ord-flt-btn" data-flt="approved" onclick="setOwnerOrderFilter('approved')" style="padding:5px 9px; border-radius:6px; border:1px solid #cbd5e1; font-size:12px; font-weight:bold; cursor:pointer;">✅ অনুমোদিত</button>
+              <button type="button" class="ord-flt-btn" data-flt="cancelled" onclick="setOwnerOrderFilter('cancelled')" style="padding:5px 9px; border-radius:6px; border:1px solid #cbd5e1; font-size:12px; font-weight:bold; cursor:pointer;">❌ বাতিল</button>
+            </div>
+            <input type="text" id="ice-owner-ord-search" placeholder="দোকান, রুট বা অর্ডার ID..." oninput="renderOwnerShopOrdersList()" style="padding:5px 9px; border:1px solid #94a3b8; border-radius:7px; font-size:12.5px; min-width:190px;">
+          </div>
+
+          <!-- সংক্ষিপ্ত সামারি বার -->
+          <div id="ice-owner-ord-summary-bar" style="padding:7px 14px; background:#f1f5f9; border-bottom:1px solid #cbd5e1; font-size:12.5px; font-weight:bold; color:#334155; display:flex; justify-content:space-between; flex-wrap:wrap; gap:6px;"></div>
+
+          <!-- অর্ডার তালিকা বডি -->
+          <div id="ice-owner-shop-orders-body" style="padding:12px 14px; overflow-y:auto; flex:1; background:#e2e8f0;"></div>
+        </div>
+      `;
+      document.body.appendChild(modal);
+    }
+
+    modal.style.display = 'flex';
+    setOwnerOrderDateRange(currentDateRangeFilter);
+    setOwnerOrderFilter(currentStatusFilter);
+  };
+
+  window.setOwnerOrderDateRange = function(range) {
+    currentDateRangeFilter = range;
+    const dateInp = document.getElementById('ice-owner-ord-date-pick');
+    if (dateInp && range !== 'exact') dateInp.value = '';
+
+    document.querySelectorAll('.ord-date-btn').forEach(btn => {
+      const active = btn.getAttribute('data-range') === range;
+      btn.style.background = active ? '#1d4ed8' : '#ffffff';
+      btn.style.color = active ? '#ffffff' : '#1e3a8a';
+    });
+    renderOwnerShopOrdersList();
+  };
+
+  window.setOwnerOrderExactDate = function(val) {
+    if (!val) {
+      setOwnerOrderDateRange('today');
+      return;
+    }
+    currentDateRangeFilter = 'exact';
+    document.querySelectorAll('.ord-date-btn').forEach(btn => {
+      btn.style.background = '#ffffff';
+      btn.style.color = '#1e3a8a';
+    });
+    renderOwnerShopOrdersList();
+  };
+
+  window.setOwnerOrderFilter = function(flt) {
+    currentStatusFilter = flt;
+    document.querySelectorAll('.ord-flt-btn').forEach(btn => {
+      const active = btn.getAttribute('data-flt') === flt;
+      btn.style.background = active ? '#0f172a' : '#ffffff';
+      btn.style.color = active ? '#ffffff' : '#0f172a';
+    });
+    renderOwnerShopOrdersList();
+  };
+
+  window.renderOwnerShopOrdersList = function() {
+    const body = document.getElementById('ice-owner-shop-orders-body');
+    const summaryBar = document.getElementById('ice-owner-ord-summary-bar');
+    if (!body || typeof window.iceDB === 'undefined') return;
+
+    const delSet = new Set(ensureDeletedOrderStore().map(String));
+    const q = (document.getElementById('ice-owner-ord-search')?.value || '').toLowerCase().trim();
+    const exactDateVal = document.getElementById('ice-owner-ord-date-pick')?.value || '';
+    const allOrders = (Array.isArray(iceDB.shopOrders) ? iceDB.shopOrders : [])
+      .filter(o => o && !o.deleted && !delSet.has(String(o.orderId)));
+
+    const todayStr = getTodayLocalStr();
+    const todayObj = parseOrderDate(todayStr);
+
+    const filtered = allOrders.filter(o => {
+      if (currentStatusFilter === 'pending_owner' && o.status !== 'pending_owner') return false;
+      if (currentStatusFilter === 'approved' && (o.status === 'pending_owner' || String(o.status).includes('cancel'))) return false;
+      if (currentStatusFilter === 'cancelled' && !String(o.status).includes('cancel')) return false;
+
+      if (currentDateRangeFilter === 'exact' && exactDateVal) {
+        if (String(o.date || '').trim() !== exactDateVal) return false;
+      } else if (currentDateRangeFilter === 'today') {
+        if (String(o.date || '').trim() !== todayStr) return false;
+      } else if (currentDateRangeFilter === 'week' || currentDateRangeFilter === 'month') {
+        const ordDateObj = parseOrderDate(o.date);
+        if (ordDateObj && todayObj) {
+          const diffDays = Math.floor((todayObj - ordDateObj) / (1000 * 60 * 60 * 24));
+          if (currentDateRangeFilter === 'week' && (diffDays < 0 || diffDays > 7)) return false;
+          if (currentDateRangeFilter === 'month' && (diffDays < 0 || diffDays > 30)) return false;
+        }
+      }
+
+      if (q) {
+        const hay = `${o.orderId} ${o.customerName} ${o.customerPhone} ${o.customerRoute} ${o.date}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+
+    const totalFilteredAmt = filtered.reduce((sum, o) => sum + (Number(o.totalAmount) || 0), 0);
+    if (summaryBar) {
+      summaryBar.innerHTML = `
+        <span>📋 দেখানো হচ্ছে: <b style="color:#0369a1;">${filtered.length} টি</b> অর্ডার</span>
+        <span>💰 মোট অর্ডার মূল্য: <b style="color:#15803d;">৳ ${totalFilteredAmt.toLocaleString('en-IN')}</b></span>
+      `;
+    }
+
+    if (filtered.length === 0) {
+      body.innerHTML = `<div style="text-align:center; padding:35px 15px; background:#fff; border-radius:10px; color:#64748b; font-weight:bold;">📭 নির্বাচিত সময় বা ফিল্টারে কোনো অর্ডার পাওয়া যায়নি।</div>`;
+      return;
+    }
+
+    const statusBadge = (st) => {
+      if (st === 'pending_owner') return `<span style="background:#fef3c7; color:#b45309; padding:3px 8px; border-radius:6px; font-size:11px; font-weight:bold;">⏳ পেন্ডিং</span>`;
+      if (st === 'cancelled_by_shop') return `<span style="background:#fee2e2; color:#b91c1c; padding:3px 8px; border-radius:6px; font-size:11px; font-weight:bold;">❌ দোকানদার কর্তৃক বাতিল</span>`;
+      if (String(st).includes('cancel')) return `<span style="background:#fee2e2; color:#b91c1c; padding:3px 8px; border-radius:6px; font-size:11px; font-weight:bold;">❌ মালিক কর্তৃক বাতিল</span>`;
+      return `<span style="background:#dcfce7; color:#15803d; padding:3px 8px; border-radius:6px; font-size:11px; font-weight:bold;">✅ অনুমোদিত (Confirmed)</span>`;
+    };
+
+    body.innerHTML = filtered.map(ord => {
+      const itemsRows = (ord.items || []).map(it => `
+        <tr style="border-bottom:1px solid #f1f5f9;">
+          <td style="padding:4px 6px;">${it.productName}</td>
+          <td style="padding:4px 6px; text-align:center;">${it.cartons || 0}কা ${it.pieces || 0}পি</td>
+          <td style="padding:4px 6px; text-align:center; color:#15803d;">+${it.bonus || 0} ফ্রি</td>
+          <td style="padding:4px 6px; text-align:right; font-weight:bold;">৳${it.lineTotal || 0}</td>
+        </tr>
+      `).join('');
+
+      const isCancelled = String(ord.status).includes('cancel');
+      const isPending = (ord.status === 'pending_owner');
+
+      let actionBtns = `<div style="margin-top:8px; display:flex; gap:6px; justify-content:flex-end; flex-wrap:wrap;">`;
+      if (isPending) {
+        actionBtns += `
+          <button type="button" onclick="ownerChangeShopOrderStatus('${ord.orderId}', 'approved')" style="background:#16a34a; color:#fff; border:none; padding:6px 12px; border-radius:6px; font-size:12.5px; font-weight:bold; cursor:pointer;">✅ কনফর্ম / অনুমোদন দিন</button>
+          <button type="button" onclick="ownerChangeShopOrderStatus('${ord.orderId}', 'cancelled_by_owner')" style="background:#ea580c; color:#fff; border:none; padding:6px 10px; border-radius:6px; font-size:12.5px; font-weight:bold; cursor:pointer;">✕ বাতিল করুন</button>
+        `;
+      } else if (!isCancelled) {
+        actionBtns += `
+          <button type="button" onclick="ownerChangeShopOrderStatus('${ord.orderId}', 'cancelled_by_owner')" style="background:#ea580c; color:#fff; border:none; padding:6px 11px; border-radius:6px; font-size:12px; font-weight:bold; cursor:pointer;">✕ কনফর্ম অর্ডার বাতিল করুন</button>
+        `;
+      }
+      // স্থায়ী ডিলিট বাটন (সব অবস্থাতেই থাকবে)
+      actionBtns += `
+        <button type="button" onclick="ownerDeleteShopOrderPermanently('${ord.orderId}')" style="background:#991b1b; color:#fff; border:none; padding:6px 11px; border-radius:6px; font-size:12px; font-weight:bold; cursor:pointer;">🗑️ স্থায়ী ডিলিট</button>
+      </div>`;
+
+      return `
+        <div style="background:#ffffff; border-radius:10px; padding:11px 13px; margin-bottom:9px; border:1px solid #cbd5e1;">
+          <div style="display:flex; justify-content:space-between; align-items:flex-start; flex-wrap:wrap; gap:6px; border-bottom:1px dashed #cbd5e1; padding-bottom:6px; margin-bottom:6px;">
+            <div>
+              <span style="font-weight:800; color:#0369a1; font-size:13.5px;">#${ord.orderId}</span> — 
+              <strong style="font-size:14.5px; color:#0f172a;">🏪 ${ord.customerName}</strong>
+              <div style="font-size:11.5px; color:#475569; margin-top:2px;">📍 রুট: <b>${ord.customerRoute || 'সাধারণ'}</b> | 📞 ${ord.customerPhone || ''} | 📅 ${ord.date} (${ord.time || ''})</div>
+            </div>
+            <div style="text-align:right;">
+              ${statusBadge(ord.status)}
+              <div style="font-size:15px; font-weight:800; color:#0f172a; margin-top:3px;">৳ ${ord.totalAmount || 0}</div>
+            </div>
+          </div>
+
+          <table style="width:100%; border-collapse:collapse; font-size:12px;">
+            <thead>
+              <tr style="background:#f8fafc; color:#475569;">
+                <th style="padding:4px 6px; text-align:left;">প্রোডাক্ট</th>
+                <th style="padding:4px 6px; text-align:center;">পরিমাণ</th>
+                <th style="padding:4px 6px; text-align:center;">বোনাস</th>
+                <th style="padding:4px 6px; text-align:right;">মূল্য</th>
+              </tr>
+            </thead>
+            <tbody>${itemsRows}</tbody>
+          </table>
+
+          ${ord.note ? `<div style="margin-top:5px; font-size:11.5px; background:#fffbeb; color:#92400e; padding:4px 8px; border-radius:5px;">📝 <b>নোট:</b> ${ord.note}</div>` : ''}
+          ${actionBtns}
+        </div>
+      `;
+    }).join('');
+  };
+
+  // ৩. অর্ডার অনুমোদন বা বাতিল (টাইমস্ট্যাম্প লকসহ যাতে ক্লাউড সিঙ্কে আর উল্টে না যায়)
+  window.ownerChangeShopOrderStatus = function(orderId, newStatus) {
+    const ord = (iceDB.shopOrders || []).find(o => String(o.orderId) === String(orderId));
+    if (!ord) return;
+    if (newStatus === 'cancelled_by_owner') {
+      const wasApproved = (ord.status !== 'pending_owner');
+      const warnMsg = wasApproved
+        ? `⚠️ এই অর্ডারটি (#${orderId}) ইতিমধ্যে কনফর্ম/অনুমোদিত ছিল। আপনি কি নিশ্চিত এটি বাতিল করতে চান?`
+        : `আপনি কি অর্ডার #${orderId} বাতিল করতে চান?`;
+      if (!confirm(warnMsg)) return;
+    }
+    ord.status = newStatus;
+    ord.statusUpdatedAt = Date.now();
+    if (newStatus === 'cancelled_by_owner') {
+      ord.ownerCancelledLock = true;
+    }
+    if (typeof window.iceSaveDB === 'function') window.iceSaveDB();
+    updateOrderBadges();
+    renderOwnerShopOrdersList();
+  };
+
+  // ৪. অর্ডার চিরতরে ডিলিট করা (ক্লাউড সিঙ্ক থেকেও আর ফিরে আসবে না)
+  window.ownerDeleteShopOrderPermanently = function(orderId) {
+    if (!confirm(`⚠️ আপনি কি নিশ্চিত অর্ডার #${orderId} চিরতরে ডিলিট করতে চান?\nডিলিট করলে এটি আর কখনো ফিরে আসবে না।`)) return;
+    const delList = ensureDeletedOrderStore();
+    if (!delList.includes(String(orderId))) {
+      delList.push(String(orderId));
+    }
+    if (Array.isArray(iceDB.shopOrders)) {
+      iceDB.shopOrders = iceDB.shopOrders.filter(o => String(o.orderId) !== String(orderId));
+    }
+    if (typeof window.iceSaveDB === 'function') window.iceSaveDB();
+    updateOrderBadges();
+    renderOwnerShopOrdersList();
+  };
+
+  // ৫. ক্লাউড সিঙ্ক মার্জ প্রটেকশন (বাতিল বা ডিলিট করা অর্ডার কখনোই ফিরে আসতে দেবে না)
+  function patchCloudMergeForOrders() {
+    if (typeof window.iceMergeCloudDataSafely === 'function' && !window.iceMergeCloudDataSafely._orderPatched) {
+      const prevMerge = window.iceMergeCloudDataSafely;
+      const wrappedMerge = function(cloudDB) {
+        let changed = prevMerge(cloudDB);
+        if (typeof window.iceDB === 'undefined') return changed;
+
+        const delList = ensureDeletedOrderStore();
+        if (cloudDB && Array.isArray(cloudDB.deletedShopOrderIds)) {
+          cloudDB.deletedShopOrderIds.forEach(id => {
+            if (!delList.includes(String(id))) {
+              delList.push(String(id));
+              changed = true;
+            }
+          });
+        }
+        const delSet = new Set(delList.map(String));
+
+        if (!Array.isArray(iceDB.shopOrders)) iceDB.shopOrders = [];
+        const map = new Map();
+        iceDB.shopOrders.forEach(o => {
+          if (o && !o.deleted && !delSet.has(String(o.orderId))) {
+            map.set(String(o.orderId), o);
+          }
+        });
+
+        if (cloudDB && Array.isArray(cloudDB.shopOrders)) {
+          cloudDB.shopOrders.forEach(co => {
+            if (!co || co.deleted || delSet.has(String(co.orderId))) return;
+            const k = String(co.orderId);
+            const lo = map.get(k);
+            if (!lo) {
+              map.set(k, co);
+              changed = true;
+            } else {
+              // মালিক বাতিল লক করলে কখনোই আর approved/pending হবে না
+              if (lo.ownerCancelledLock || lo.status === 'cancelled_by_owner') {
+                return;
+              }
+              if (co.ownerCancelledLock || co.status === 'cancelled_by_owner') {
+                map.set(k, co);
+                changed = true;
+                return;
+              }
+              const lTime = Number(lo.statusUpdatedAt) || 0;
+              const cTime = Number(co.statusUpdatedAt) || 0;
+              if (cTime > lTime && co.status !== lo.status) {
+                map.set(k, co);
+                changed = true;
+              } else if (lTime === 0 && cTime === 0 && lo.status === 'pending_owner' && co.status !== 'pending_owner') {
+                map.set(k, co);
+                changed = true;
+              }
+            }
+          });
+        }
+
+        const beforeLen = iceDB.shopOrders.length;
+        iceDB.shopOrders = Array.from(map.values());
+        if (iceDB.shopOrders.length !== beforeLen) changed = true;
+
+        return changed;
+      };
+      wrappedMerge._orderPatched = true;
+      window.iceMergeCloudDataSafely = wrappedMerge;
+    }
+  }
+
+  setInterval(() => {
+    injectShopOrderMenuItem();
+    updateOrderBadges();
+    patchCloudMergeForOrders();
+  }, 600);
+})();
+</script>
 
 </body>
 </html>
