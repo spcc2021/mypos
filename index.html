@@ -33679,6 +33679,74 @@ setTimeout(function initIceCreamModuleFinal() {
   }, 1500);
 })();
 </script>
+<script>
+(function fixShopkeeperPortalLiveDue() {
+  const bnDigits = { '০':'0','১':'1','২':'2','৩':'3','৪':'4','৫':'5','৬':'6','৭':'7','৮':'8','৯':'9' };
+  function cleanPhone(p) {
+    return String(p || '').replace(/[০-৯]/g, d => bnDigits[d]).replace(/[^0-9]/g, '').trim();
+  }
+
+  function calculateExactShopDue(cust) {
+    if (!cust || typeof window.iceDB === 'undefined') return 0;
+    const custId = Number(cust.id);
+    const custPhone = cleanPhone(cust.phone);
+    const custName = String(cust.name || '').trim();
+
+    const isSameShop = (rec) => {
+      if (!rec) return false;
+      if (rec.customerId !== undefined && Number(rec.customerId) === custId) return true;
+      const rPhone = cleanPhone(rec.customerPhone || rec.phone);
+      if (custPhone.length >= 6 && rPhone === custPhone) return true;
+      const rName = String(rec.customerName || rec.shopName || '').trim();
+      if (custName && rName === custName) return true;
+      return false;
+    };
+
+    // সব মেমো/ইনভয়েস থেকে মোট বাকি যোগ করা
+    const allSales = iceDB.sales || iceDB.invoices || [];
+    let totalInvoiceDue = 0;
+    allSales.forEach(s => {
+      if (s.deleted || s.isDeleted) return;
+      if (isSameShop(s)) {
+        const dueAmt = Number(s.due ?? s.dueAmount ?? (Number(s.total || s.grandTotal || 0) - Number(s.paid || s.paidAmount || 0))) || 0;
+        if (dueAmt > 0) totalInvoiceDue += dueAmt;
+      }
+    });
+
+    // আলাদাভাবে কোনো বকেয়া আদায় (Due Collection) থাকলে তা বাদ দেওয়া
+    const allCollections = iceDB.dueCollections || iceDB.collections || [];
+    let totalCollected = 0;
+    allCollections.forEach(col => {
+      if (col.deleted || col.isDeleted) return;
+      if (isSameShop(col)) {
+        totalCollected += Number(col.amount || col.paid || 0) || 0;
+      }
+    });
+
+    const calculatedNetDue = Math.max(0, totalInvoiceDue - totalCollected);
+    const storedDue = Number(cust.due) || 0;
+
+    // মেমোতে বাকি থাকলে সেটিই প্রাধান্য পাবে, আর আগে থেকে ওপেনিং ডিউ থাকলে বড়টি দেখাবে
+    return allSales.some(s => !s.deleted && isSameShop(s)) ? calculatedNetDue : storedDue;
+  }
+
+  // প্রতি ১ সেকেন্ড পরপর দোকানদার পোর্টালের বকেয়া কার্ড ও ডাটাবেস সিঙ্ক রাখা
+  setInterval(() => {
+    const dueEl = document.getElementById('sp-dash-due');
+    const savedId = sessionStorage.getItem('ice_shop_portal_cust_id');
+    if (!dueEl || !savedId || typeof window.iceDB === 'undefined') return;
+
+    const cust = (iceDB.customers || []).find(c => Number(c.id) === Number(savedId));
+    if (!cust) return;
+
+    const realDue = calculateExactShopDue(cust);
+    if (Number(cust.due) !== realDue) {
+      cust.due = realDue;
+    }
+    dueEl.innerText = '৳ ' + realDue.toLocaleString('en-IN');
+  }, 800);
+})();
+</script>
 
 </body>
 </html>
