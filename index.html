@@ -34322,6 +34322,407 @@ setTimeout(function initIceCreamModuleFinal() {
   setInterval(updateShopOrderBadges, 800);
 })();
 </script>
+<!-- ==================== দোকানদার অর্ডার ম্যানেজমেন্ট: পুনরায় দেখা, ডেলিভারিম্যান পরিবর্তন, কারণসহ বাতিল ও স্থায়ী ডিলিট ==================== -->
+<script>
+(function initAdvancedShopOrderManagementSystem() {
+  if (typeof window.iceDB === 'undefined') return;
+
+  if (!Array.isArray(iceDB.shopOrders)) iceDB.shopOrders = [];
+  if (!Array.isArray(iceDB.deletedShopOrderIds)) iceDB.deletedShopOrderIds = [];
+
+  const bnToEn = { '০':'0','১':'1','২':'2','৩':'3','৪':'4','৫':'5','৬':'6','৭':'7','৮':'8','৯':'9' };
+  function cleanPhone(raw) {
+    return String(raw || '').replace(/[০-৯]/g, d => bnToEn[d]).replace(/[^0-9]/g, '').trim();
+  }
+
+  function getStaffPhone(manName) {
+    if (!manName) return '';
+    const target = String(manName).trim().toLowerCase();
+    const st = (iceDB.staffUsers || []).find(s => String(s.name || '').trim().toLowerCase() === target);
+    return st ? cleanPhone(st.phone || st.pin || '') : '';
+  }
+
+  // সব সম্ভাব্য অর্ডার অ্যারে থেকে অর্ডার খুঁজে বের করা (যাতে আপনার আগের অর্ডারগুলোও পায়)
+  function getUnifiedShopOrders() {
+    const delSet = new Set((iceDB.deletedShopOrderIds || []).map(String));
+    const map = new Map();
+
+    const sources = [
+      iceDB.shopOrders,
+      iceDB.onlineOrders,
+      iceDB.customerOrders
+    ].filter(Array.isArray);
+
+    sources.forEach(arr => {
+      arr.forEach(ord => {
+        if (!ord || !ord.id) return;
+        const k = String(ord.id);
+        if (delSet.has(k)) return;
+        if (!map.has(k)) {
+          map.set(k, ord);
+        } else {
+          Object.assign(map.get(k), ord);
+        }
+      });
+    });
+
+    return Array.from(map.values()).sort((a, b) => String(b.id).localeCompare(String(a.id)));
+  }
+
+  // সব অর্ডার অ্যারে ও ক্লাউডে একসাথে সিঙ্ক রাখা
+  function syncOrderMutation(orderId, updaterFn) {
+    const sources = [iceDB.shopOrders, iceDB.onlineOrders, iceDB.customerOrders].filter(Array.isArray);
+    let updatedObj = null;
+    sources.forEach(arr => {
+      const found = arr.find(o => String(o.id) === String(orderId));
+      if (found) {
+        updaterFn(found);
+        updatedObj = found;
+      }
+    });
+    if (updatedObj && Array.isArray(iceDB.shopOrders) && !iceDB.shopOrders.some(o => String(o.id) === String(orderId))) {
+      iceDB.shopOrders.unshift(updatedObj);
+    }
+    if (typeof iceSaveDB === 'function') iceSaveDB();
+  }
+
+  // =========================================================================
+  // ১. মালিকের প্যানেলে "সকল দোকানদার অর্ডার ম্যানেজমেন্ট" বক্স (সবসময় দেখা যাবে)
+  // =========================================================================
+  let ownerOrderFilter = 'all';
+
+  window.iceSetOwnerOrderFilter = function(f) {
+    ownerOrderFilter = f;
+    window.iceRenderMasterShopOrderManager();
+  };
+
+  window.iceRenderMasterShopOrderManager = function() {
+    const iceTab = document.getElementById('icecream-tab');
+    if (!iceTab) return;
+
+    let box = document.getElementById('ice-master-shop-order-manager');
+    if (!box) {
+      box = document.createElement('div');
+      box.id = 'ice-master-shop-order-manager';
+      box.style.cssText = 'background:#ffffff; border:2px solid #0284c7; border-radius:12px; padding:14px 16px; margin-bottom:16px; box-shadow:0 4px 12px rgba(2,132,199,0.12);';
+      const mount = document.getElementById('ice-subtabs-mount');
+      if (mount) iceTab.insertBefore(box, mount);
+    }
+
+    // শুধুমাত্র মালিক মোডে দেখাবে
+    if (typeof iceUserRole !== 'undefined' && iceUserRole !== 'owner') {
+      box.style.display = 'none';
+      return;
+    }
+    box.style.display = 'block';
+
+    const allOrders = getUnifiedShopOrders();
+    const pendingCnt = allOrders.filter(o => !o.status || o.status === 'pending').length;
+    const assignedCnt = allOrders.filter(o => o.status === 'assigned' || o.status === 'approved').length;
+    const cancelledCnt = allOrders.filter(o => o.status === 'cancelled').length;
+
+    const filtered = allOrders.filter(o => {
+      const st = o.status || 'pending';
+      if (ownerOrderFilter === 'pending') return st === 'pending';
+      if (ownerOrderFilter === 'assigned') return (st === 'assigned' || st === 'approved');
+      if (ownerOrderFilter === 'cancelled') return st === 'cancelled';
+      return true;
+    });
+
+    const activeStaff = (iceDB.staffUsers || []).filter(s => s.active !== false);
+
+    const listHtml = filtered.length === 0
+      ? '<div style="text-align:center; padding:14px; color:#64748b; font-size:13.5px;">এই ক্যাটাগরিতে কোনো অর্ডার নেই।</div>'
+      : filtered.map(ord => {
+          const st = ord.status || 'pending';
+          const currentDriver = ord.assignedMan || ord.deliveryMan || ord.vanMan || '';
+          const currentDriverPhone = ord.assignedPhone || ord.deliveryManPhone || getStaffPhone(currentDriver);
+          const itemsTxt = (ord.items || []).map(i => `${i.productName} (${i.cartons}কা ${i.pieces}পি)`).join(', ');
+
+          const staffOpts = `<option value="">-- ডেলিভারিম্যান বাছুন --</option>` +
+            activeStaff.map(s => {
+              const ph = cleanPhone(s.phone || s.pin || '');
+              const sel = (currentDriver.trim().toLowerCase() === String(s.name || '').trim().toLowerCase()) ? 'selected' : '';
+              return `<option value="${s.name}" ${sel}>🚐 ${s.name} (${ph || 'নম্বর নেই'})</option>`;
+            }).join('');
+
+          let statusHtml = '';
+          let borderCol = '#f59e0b';
+          if (st === 'cancelled') {
+            borderCol = '#dc2626';
+            statusHtml = `<span class="ice-badge ib-red">❌ বাতিলকৃত (কারণ: ${ord.cancelReason || 'উল্লেখ নেই'})</span>`;
+          } else if (st === 'completed') {
+            borderCol = '#64748b';
+            statusHtml = `<span class="ice-badge ib-blue">✔️ ডেলিভারি সম্পন্ন (${currentDriver})</span>`;
+          } else if (st === 'assigned' || st === 'approved' || currentDriver) {
+            borderCol = '#16a34a';
+            statusHtml = `<span class="ice-badge ib-green">🚚 অনুমোদিত ও শিফট: ${currentDriver} (${currentDriverPhone || 'নম্বর নেই'})</span>`;
+          } else {
+            statusHtml = `<span class="ice-badge ib-amber">⏳ নতুন অর্ডার (অনুমোদন বাকি)</span>`;
+          }
+
+          return `
+            <div style="background:#f8fafc; border:1px solid #cbd5e1; border-left:5px solid ${borderCol}; border-radius:8px; padding:11px 13px; margin-top:10px;">
+              <div style="display:flex; justify-content:space-between; align-items:flex-start; flex-wrap:wrap; gap:10px;">
+                <div style="font-size:13.5px; line-height:1.55;">
+                  <strong>#${ord.id} — 🏪 ${ord.shopName || 'দোকান'}</strong>
+                  ${ord.shopPhone ? `| 📞 <a href="tel:${ord.shopPhone}" style="color:#0284c7; font-weight:bold;">${ord.shopPhone}</a>` : ''}
+                  <br>
+                  <span>📦 <strong>পণ্য:</strong> ${itemsTxt} — <strong>মোট বিল: ৳${ord.totalAmount || 0}</strong></span><br>
+                  <small style="color:#64748b;">সময়: ${ord.date || ''} ${ord.time || ''}</small> • ${statusHtml}
+                </div>
+
+                <div style="display:flex; flex-direction:column; gap:6px; align-items:flex-end;">
+                  ${st !== 'cancelled' && st !== 'completed' ? `
+                    <div style="display:flex; gap:6px; align-items:center; flex-wrap:wrap;">
+                      <select id="master-driver-sel-${ord.id}" style="width:auto; min-width:195px; padding:6px 8px; font-size:13px; font-weight:bold; border:1.5px solid #0284c7;">
+                        ${staffOpts}
+                      </select>
+                      <button type="button" class="btn btn-success btn-sm" onclick="iceMasterTransferOrder('${ord.id}')">
+                        ${currentDriver ? '🔄 ডেলিভারিম্যান পরিবর্তন করুন' : '✅ অনুমোদন ও শিফট করুন'}
+                      </button>
+                    </div>
+                  ` : ''}
+
+                  <div style="display:flex; gap:6px; align-items:center; flex-wrap:wrap;">
+                    ${st !== 'cancelled' && st !== 'completed' ? `
+                      <button type="button" class="btn btn-warning btn-sm" style="background:#f97316; color:#fff;" onclick="iceMasterCancelOrderWithReason('${ord.id}')">❌ অর্ডার বাতিল (কারণসহ)</button>
+                    ` : ''}
+                    <button type="button" class="btn btn-danger btn-sm" onclick="iceMasterPermanentDeleteOrder('${ord.id}')">🗑️ স্থায়ী ডিলিট</button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          `;
+        }).join('');
+
+    box.innerHTML = `
+      <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; border-bottom:1px solid #e2e8f0; padding-bottom:10px;">
+        <div>
+          <strong style="color:#0369a1; font-size:15.5px;">📋 সকল দোকানদার অর্ডার ম্যানেজমেন্ট (পুনরায় দেখা, পরিবর্তন, বাতিল ও ডিলিট)</strong>
+        </div>
+        <div style="display:flex; gap:5px; flex-wrap:wrap;">
+          <button type="button" class="btn btn-sm ${ownerOrderFilter==='all'?'btn-primary':''}" style="${ownerOrderFilter!=='all'?'background:#e2e8f0;color:#1e293b;':''}" onclick="iceSetOwnerOrderFilter('all')">সব (${allOrders.length})</button>
+          <button type="button" class="btn btn-sm ${ownerOrderFilter==='pending'?'btn-warning':''}" style="${ownerOrderFilter!=='pending'?'background:#fef3c7;color:#92400e;':''}" onclick="iceSetOwnerOrderFilter('pending')">⏳ নতুন (${pendingCnt})</button>
+          <button type="button" class="btn btn-sm ${ownerOrderFilter==='assigned'?'btn-success':''}" style="${ownerOrderFilter!=='assigned'?'background:#dcfce7;color:#166534;':''}" onclick="iceSetOwnerOrderFilter('assigned')">🚚 অনুমোদিত (${assignedCnt})</button>
+          <button type="button" class="btn btn-sm ${ownerOrderFilter==='cancelled'?'btn-danger':''}" style="${ownerOrderFilter!=='cancelled'?'background:#fee2e2;color:#991b1b;':''}" onclick="iceSetOwnerOrderFilter('cancelled')">❌ বাতিল (${cancelledCnt})</button>
+        </div>
+      </div>
+      ${listHtml}
+    `;
+  };
+
+  // =========================================================================
+  // ২. ডেলিভারিম্যান অনুমোদন ও রি-ট্রান্সফার (পুরাতন ডেলিভারিম্যান থেকে সরে নতুনজনের কাছে যাবে)
+  // =========================================================================
+  window.iceMasterTransferOrder = function(orderId) {
+    const sel = document.getElementById(`master-driver-sel-${orderId}`);
+    const newDriver = sel ? sel.value.trim() : '';
+    if (!newDriver) {
+      alert('⚠️ অনুগ্রহ করে তালিকা থেকে একজন ডেলিভারিম্যান নির্বাচন করুন!');
+      return;
+    }
+
+    const newPhone = getStaffPhone(newDriver);
+    let oldDriver = '';
+
+    syncOrderMutation(orderId, (ord) => {
+      oldDriver = ord.assignedMan || ord.deliveryMan || ord.vanMan || '';
+      ord.assignedMan = newDriver;
+      ord.deliveryMan = newDriver;
+      ord.vanMan = newDriver;
+      ord.assignedPhone = newPhone;
+      ord.deliveryManPhone = newPhone;
+      ord.status = 'assigned';
+      ord.cancelReason = '';
+      ord.updatedAt = Date.now();
+    });
+
+    window.iceRenderMasterShopOrderManager();
+
+    if (oldDriver && oldDriver !== newDriver) {
+      alert(`🔄 অর্ডার #${orderId} সফলভাবে পরিবর্তন করা হয়েছে!\n\n• "${oldDriver}"-এর স্ক্রিন থেকে অর্ডারটি সরে গেছে।\n• নতুন ডেলিভারিম্যান "${newDriver}" (${newPhone || 'নম্বর নেই'})-এর স্ক্রিনে যুক্ত হয়েছে।\n• দোকানদারের পোর্টালেও নতুন ডেলিভারিম্যানের নাম ও নম্বর আপডেট হয়েছে।`);
+    } else {
+      alert(`✅ অর্ডার #${orderId} সফলভাবে "${newDriver}" (${newPhone || 'নম্বর নেই'})-কে দেওয়া হয়েছে!`);
+    }
+  };
+
+  // =========================================================================
+  // ৩. কারণসহ অর্ডার বাতিল (দোকানদারের পোর্টালে কারণ দেখাবে)
+  // =========================================================================
+  window.iceMasterCancelOrderWithReason = function(orderId) {
+    const reason = prompt(`❌ অর্ডার #${orderId} বাতিল করার কারণ লিখুন:\n(যেমন: স্টক শেষ, আজ ওই রুটে গাড়ি যাবে না, দোকান বন্ধ ইত্যাদি)`);
+    if (reason === null) return;
+    const cleanReason = reason.trim();
+    if (!cleanReason) {
+      alert('⚠️ অর্ডার বাতিল করতে হলে অবশ্যই একটি কারণ লিখতে হবে, যাতে দোকানদার তা দেখতে পায়!');
+      return;
+    }
+
+    syncOrderMutation(orderId, (ord) => {
+      ord.status = 'cancelled';
+      ord.cancelReason = cleanReason;
+      ord.cancelledAt = new Date().toLocaleString('bn-BD');
+      ord.assignedMan = '';
+      ord.deliveryMan = '';
+      ord.vanMan = '';
+      ord.assignedPhone = '';
+      ord.deliveryManPhone = '';
+    });
+
+    window.iceRenderMasterShopOrderManager();
+    alert(`❌ অর্ডার #${orderId} বাতিল করা হয়েছে!\nবাতিলের কারণ: "${cleanReason}"\n\nদোকানদার এখন তার মোবাইলে অর্ডারটি বাতিল হয়েছে এবং এই কারণটি দেখতে পাবে।`);
+  };
+
+  // =========================================================================
+  // ৪. স্থায়ী ডিলিট (ক্লাউড সিঙ্কেও আর কখনো ফিরে আসবে না)
+  // =========================================================================
+  window.iceMasterPermanentDeleteOrder = function(orderId) {
+    const allOrders = getUnifiedShopOrders();
+    const ord = allOrders.find(o => String(o.id) === String(orderId));
+    const warnMsg = (ord && ord.status !== 'cancelled')
+      ? `⚠️ পরামর্শ: অর্ডার #${orderId} এখনো বাতিল করা হয়নি। দোকানদারকে কারণ জানাতে চাইলে আগে "❌ অর্ডার বাতিল (কারণসহ)" করুন।\n\nতবুও কি আপনি অর্ডারটি স্থায়ীভাবে ডিলিট করতে চান?`
+      : `🗑️ আপনি কি নিশ্চিত অর্ডার #${orderId} স্থায়ীভাবে ডিলিট করতে চান?\n(ডিলিট করলে মালিক, ডেলিভারিম্যান ও দোকানদার—সবার তালিকা থেকে চিরতরে মুছে যাবে)`;
+
+    if (!confirm(warnMsg)) return;
+
+    if (!Array.isArray(iceDB.deletedShopOrderIds)) iceDB.deletedShopOrderIds = [];
+    if (!iceDB.deletedShopOrderIds.includes(String(orderId))) {
+      iceDB.deletedShopOrderIds.push(String(orderId));
+    }
+
+    ['shopOrders', 'onlineOrders', 'customerOrders'].forEach(key => {
+      if (Array.isArray(iceDB[key])) {
+        iceDB[key] = iceDB[key].filter(o => String(o.id) !== String(orderId));
+      }
+    });
+
+    if (typeof iceSaveDB === 'function') iceSaveDB();
+    window.iceRenderMasterShopOrderManager();
+    alert(`🗑️ অর্ডার #${orderId} স্থায়ীভাবে ডিলিট করা হয়েছে!`);
+  };
+
+  // =========================================================================
+  // ৫. দোকানদার পোর্টালে বাতিলের কারণ ও আপডেট হওয়া ডেলিভারিম্যানের নম্বর দেখানো
+  // =========================================================================
+  function syncShopkeeperPortalUI() {
+    const allOrders = getUnifiedShopOrders();
+    if (allOrders.length === 0) return;
+
+    const allEls = document.querySelectorAll('div, span, strong, p, b');
+    allEls.forEach(el => {
+      const txt = (el.textContent || '').trim();
+      const idMatch = txt.match(/#(ORD-\d+|\d{4,})/);
+      if (!idMatch) return;
+
+      const ordId = idMatch[1];
+      const ord = allOrders.find(o => String(o.id) === String(ordId));
+      if (!ord) return;
+
+      // অর্ডার কার্ডটি খুঁজে বের করা
+      let card = el.closest('div[style*="border"]') || el.parentElement?.parentElement;
+      if (!card || card.id === 'ice-master-shop-order-manager') return;
+
+      // ক. যদি অর্ডারটি মালিক বাতিল করে থাকেন, তবে কার্ডে লাল বক্সে বাতিলের কারণ দেখানো
+      if (ord.status === 'cancelled') {
+        // পুরোনো কল বাটন বা অনুমোদিত ব্যাজ থাকলে লুকিয়ে ফেলা
+        card.querySelectorAll('.shop-driver-phone-pill').forEach(p => p.remove());
+
+        let cancelBox = card.querySelector('.shop-order-cancelled-banner');
+        if (!cancelBox) {
+          cancelBox = document.createElement('div');
+          cancelBox.className = 'shop-order-cancelled-banner';
+          cancelBox.style.cssText = 'margin-top:8px; background:#fef2f2; border:1.5px solid #dc2626; color:#991b1b; padding:8px 11px; border-radius:8px; font-size:13px; font-weight:bold;';
+          card.appendChild(cancelBox);
+        }
+        cancelBox.innerHTML = `❌ অর্ডারটি বাতিল করা হয়েছে<br><span style="font-weight:normal; color:#7f1d1d;">📝 কারণ: ${ord.cancelReason || 'মালিক কর্তৃক বাতিল'}</span>`;
+      }
+      // খ. যদি ডেলিভারিম্যান পরিবর্তন (রি-ট্রান্সফার) করা হয়, তবে দোকানদারের কার্ডে নতুন ডেলিভারিম্যানের নাম ও নম্বর আপডেট করা
+      else if (ord.assignedMan) {
+        const newDriver = ord.assignedMan;
+        const newPhone = ord.assignedPhone || getStaffPhone(newDriver);
+
+        // কার্ডের ভেতরে কোথাও "ভ্যান: পুরাতন নাম" লেখা থাকলে তা নতুন নামে আপডেট করা
+        card.querySelectorAll('span, div, small, strong').forEach(sub => {
+          if (sub.children.length === 0 && (sub.textContent || '').includes('ভ্যান:')) {
+            sub.textContent = `🚚 অনুমোদিত (ভ্যান: ${newDriver})`;
+          }
+        });
+
+        // কল বাটনের নম্বর ও লিংক আপডেট করা
+        const phonePill = card.querySelector('.shop-driver-phone-pill');
+        if (phonePill && newPhone) {
+          phonePill.innerHTML = `
+            <a href="tel:${newPhone}" style="background:#16a34a; color:#ffffff; padding:5px 12px; border-radius:20px; font-size:12.5px; font-weight:bold; text-decoration:none; display:inline-flex; align-items:center; gap:5px; box-shadow:0 2px 5px rgba(22,163,74,0.25);">
+              📞 ${newPhone} (কল করুন)
+            </a>
+          `;
+        }
+      }
+    });
+  }
+
+  // =========================================================================
+  // ৬. ডেলিভারিম্যান মোডে পুরাতন ডেলিভারিম্যানের স্ক্রিন থেকে রি-ট্রান্সফার হওয়া অর্ডার সরানো
+  // =========================================================================
+  function filterReassignedOrdersFromDriverScreen() {
+    if (typeof iceUserRole === 'undefined' || iceUserRole !== 'staff' || !iceActiveStaff) return;
+    const myName = String(iceActiveStaff.name || '').trim().toLowerCase();
+    const allOrders = getUnifiedShopOrders();
+
+    allOrders.forEach(ord => {
+      const assignedTo = String(ord.assignedMan || ord.deliveryMan || ord.vanMan || '').trim().toLowerCase();
+      // যদি অর্ডারটি বাতিল হয় বা অন্য ডেলিভারিম্যানের কাছে ট্রান্সফার হয়ে যায়, তবে বর্তমান স্টাফের স্ক্রিন থেকে লুকানো
+      if (ord.status === 'cancelled' || (assignedTo && assignedTo !== myName)) {
+        document.querySelectorAll('div').forEach(div => {
+          if (div.children.length > 0 && (div.textContent || '').includes('#' + ord.id) && div.style.border) {
+            div.style.display = 'none';
+          }
+        });
+      }
+    });
+  }
+
+  // ক্লাউড সিঙ্কে স্থায়ী ডিলিট ও অর্ডার স্ট্যাটাস সুরক্ষা
+  const prevCloudMerge = window.iceMergeCloudDataSafely;
+  window.iceMergeCloudDataSafely = function(cloudDB) {
+    let changed = (typeof prevCloudMerge === 'function') ? prevCloudMerge(cloudDB) : false;
+    if (!cloudDB || typeof window.iceDB === 'undefined') return changed;
+
+    if (Array.isArray(cloudDB.deletedShopOrderIds)) {
+      iceDB.deletedShopOrderIds = [...new Set([...(iceDB.deletedShopOrderIds || []), ...cloudDB.deletedShopOrderIds])];
+    }
+    const delSet = new Set((iceDB.deletedShopOrderIds || []).map(String));
+
+    ['shopOrders', 'onlineOrders', 'customerOrders'].forEach(key => {
+      if (Array.isArray(iceDB[key])) {
+        const before = iceDB[key].length;
+        iceDB[key] = iceDB[key].filter(o => !delSet.has(String(o.id)));
+        if (iceDB[key].length !== before) changed = true;
+      }
+    });
+
+    return changed;
+  };
+
+  // UI রিফ্রেশ হুক
+  const prevRefreshAll = window.iceRefreshAllUI;
+  window.iceRefreshAllUI = function() {
+    if (typeof prevRefreshAll === 'function') prevRefreshAll();
+    window.iceRenderMasterShopOrderManager();
+    syncShopkeeperPortalUI();
+    filterReassignedOrdersFromDriverScreen();
+  };
+
+  setInterval(function() {
+    if (typeof iceUserRole !== 'undefined' && iceUserRole === 'owner') {
+      window.iceRenderMasterShopOrderManager();
+    }
+    syncShopkeeperPortalUI();
+    filterReassignedOrdersFromDriverScreen();
+  }, 1500);
+})();
+</script>
 
 </body>
 </html>
