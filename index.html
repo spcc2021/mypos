@@ -34084,52 +34084,6 @@ setTimeout(function initIceCreamModuleFinal() {
   setTimeout(injectCallButtonInShopkeeperPortal, 1500);
 })();
 </script>
-<!-- ==================== ফিক্স: দোকানদার পোর্টালের স্ট্যাটাস ব্যাজে ডেলিভারিম্যানের নম্বর ও কল বাটন ==================== -->
-<script>
-(function fixShopPortalBadgeCallButton() {
-  function attachBadgeCallButtons() {
-    if (typeof window.iceDB === 'undefined') return;
-    const staffList = (iceDB.staffUsers || []).filter(s => s.name && s.phone);
-    if (staffList.length === 0) return;
-
-    // স্ক্রিনের সব স্ট্যাটাস ব্যাজ বা অর্ডার কার্ড খুঁজে বের করা
-    document.querySelectorAll('span, div, p, b, strong').forEach(el => {
-      // ভেতরে অন্য ট্যাগ না থাকলে (অর্থাৎ সরাসরি টেক্সট ব্যাজ হলে, যেমন: "অনুমোদিত (ভ্যান: Rabby)")
-      if (el.children.length === 0) {
-        const txt = (el.textContent || '').trim();
-        if (!txt || txt.length > 100) return;
-
-        const matched = staffList.find(st => {
-          const n = st.name.trim().toLowerCase();
-          return txt.toLowerCase().includes(n);
-        });
-
-        if (matched) {
-          const card = el.closest('div[style*="border"]') || el.parentElement?.parentElement || el.parentElement;
-          if (!card || card.querySelector('.ice-dm-direct-call-bar')) return;
-
-          const cleanPhone = String(matched.phone).replace(/[^0-9+]/g, '');
-          const bar = document.createElement('div');
-          bar.className = 'ice-dm-direct-call-bar';
-          bar.style.cssText = 'margin-top:8px; padding:7px 10px; background:#ecfdf5; border:1px solid #34d399; border-radius:8px; display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap;';
-          bar.innerHTML = `
-            <span style="font-size:13px; color:#065f46; font-weight:700;">
-              🚐 ডেলিভারিম্যান (${matched.name}): <strong style="color:#0f172a;">${matched.phone}</strong>
-            </span>
-            <a href="tel:${cleanPhone}" style="background:#16a34a; color:#ffffff; text-decoration:none; padding:5px 12px; border-radius:6px; font-size:13px; font-weight:800; display:inline-flex; align-items:center; gap:5px; box-shadow:0 2px 4px rgba(0,0,0,0.15);">
-              📞 কল করুন
-            </a>
-          `;
-          card.appendChild(bar);
-        }
-      }
-    });
-  }
-
-  setInterval(attachBadgeCallButtons, 1500);
-  setTimeout(attachBadgeCallButtons, 1000);
-})();
-</script>
 
 </body>
 </html>
