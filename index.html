@@ -36537,6 +36537,119 @@ setTimeout(function initIceCreamModuleFinal() {
   }
 })();
 </script>
+<!-- ==================== চূড়ান্ত লাইভ সিঙ্ক: মালিক, ডেলিভারিম্যান ও দোকানদার (কোনো রিলোড ছাড়াই) ==================== -->
+<script>
+(function fullRealtimeNoReloadSync() {
+  const FIREBASE_BASE = "https://firebaseio.com";
+  const LIVE_CLOUD_URL = FIREBASE_BASE + "/icecream_backup_live.json";
+
+  // ১. মালিকের স্ক্রিনে ট্রান্সফার কনফার্ম হওয়ার সাথে সাথে রিলোড ছাড়াই টেবিল আপডেট ও ক্লাউডে পুশ
+  const prevConfirm = window.confirmCleanOrderTransfer;
+  window.confirmCleanOrderTransfer = async function() {
+    if (typeof prevConfirm === 'function') {
+      await prevConfirm.apply(this, arguments);
+    }
+    // রিলোড ছাড়াই মালিকের টেবিল ও UI সাথে সাথে রিফ্রেশ
+    if (typeof window.iceRenderOnlineOrdersList === 'function') {
+      window.iceRenderOnlineOrdersList();
+    }
+    if (typeof window.iceRefreshAllUI === 'function') {
+      window.iceRefreshAllUI();
+    }
+  };
+
+  // ২. ক্লাউড থেকে সর্বশেষ ডাটা এনে বর্তমান স্ক্রিন (ডেলিভারিম্যান / দোকানদার / মালিক) রিলোড ছাড়াই আপডেট করা
+  let isPullingNow = false;
+  async function pullAndRenderLiveWithoutReload() {
+    if (isPullingNow || !navigator.onLine || typeof window.iceDB === 'undefined') return;
+    isPullingNow = true;
+
+    try {
+      const res = await fetch(LIVE_CLOUD_URL + "?t=" + Date.now());
+      const wrap = await res.json();
+      if (wrap && wrap.data) {
+        const cloudDB = JSON.parse(wrap.data);
+
+        if (Array.isArray(cloudDB.shopOnlineOrders)) {
+          window.iceDB.shopOnlineOrders = cloudDB.shopOnlineOrders;
+        }
+        if (Array.isArray(cloudDB.staffUsers)) {
+          window.iceDB.staffUsers = cloudDB.staffUsers;
+        }
+        ['onlineOrders', 'shopOrders', 'customerOrders', 'pendingOrders'].forEach(k => {
+          if (Array.isArray(cloudDB[k])) window.iceDB[k] = cloudDB[k];
+        });
+
+        localStorage.setItem(ICE_DB_KEY, JSON.stringify(window.iceDB));
+      }
+    } catch (e) {}
+
+    // ক. ডেলিভারিম্যান মোড খোলা থাকলে: ১ম জনের স্ক্রিন থেকে মুছে যাবে ও ২য় জনের স্ক্রিনে সাথে সাথে দেখাবে
+    if (typeof iceUserRole !== 'undefined' && iceUserRole === 'staff' && iceActiveStaff) {
+      // পুরোনো লেগ্যাসি অর্ডার কার্ড লুকিয়ে রাখা
+      document.querySelectorAll('#ice-pos .card').forEach(card => {
+        if (card.id === 'ice-staff-assigned-orders-box' || card.id === 'ice-staff-own-challan-card') return;
+        const heading = card.querySelector('h2, h3, .card-header')?.innerText || '';
+        if (heading.includes('মালিক কর্তৃক অনুমোদিত দোকানদার অর্ডার')) {
+          card.style.display = 'none';
+        }
+      });
+
+      if (typeof window.iceRenderStaffAssignedOnlineOrders === 'function') {
+        window.iceRenderStaffAssignedOnlineOrders();
+      }
+    }
+
+    // খ. দোকানদার পোর্টাল খোলা থাকলে: রিলোড ছাড়াই নতুন ডেলিভারিম্যানের নাম ও নম্বর আপডেট হবে
+    const portalApp = document.getElementById('ice-shopkeeper-portal-app');
+    if (portalApp && portalApp.offsetParent !== null) {
+      if (typeof window.iceRenderShopkeeperOrderStatusBanner === 'function') {
+        window.iceRenderShopkeeperOrderStatusBanner();
+      }
+
+      const loggedCustId = sessionStorage.getItem('ice_shop_portal_cust_id') || localStorage.getItem('ice_shop_portal_cust_id');
+      if (loggedCustId && Array.isArray(window.iceDB.shopOnlineOrders)) {
+        const myOrders = window.iceDB.shopOnlineOrders
+          .filter(o => String(o.customerId) === String(loggedCustId))
+          .sort((a, b) => Number(b.updatedAt || b.createdAt || 0) - Number(a.updatedAt || a.createdAt || 0));
+
+        const statusBox = document.getElementById('ice-shopkeeper-my-orders-status-box');
+        if (statusBox && myOrders.length > 0) {
+          myOrders.forEach(ord => {
+            const oid = String(ord.orderId || ord.id);
+            const drv = String(ord.assignedVanMan || ord.deliveryMan || '').trim();
+            if (!drv || ord.status !== 'shifted') return;
+
+            const stObj = (window.iceDB.staffUsers || []).find(s => String(s.name).trim() === drv);
+            const phone = stObj?.phone || stObj?.mobile || '';
+
+            const cards = Array.from(statusBox.children);
+            const card = cards.find(c => c.innerText.includes('#' + oid));
+            if (card) {
+              const badge = card.querySelector('span[style*="background:#e0f2fe"]');
+              if (badge) {
+                badge.innerHTML = `🚐 ডেলিভারিম্যান: <b>${drv}</b>${phone ? ` (📞 <a href="tel:${phone}" style="color:#0369a1; text-decoration:underline;">${phone}</a>)` : ''} নিয়ে আসছেন`;
+              }
+            }
+          });
+        }
+      }
+    }
+
+    // গ. মালিক মোডে অনলাইন অর্ডার লিস্ট খোলা থাকলে সেটিও আপডেট রাখা
+    const ownerTab = document.getElementById('ice-online-orders');
+    if (ownerTab && ownerTab.classList.contains('active') && typeof window.iceRenderOnlineOrdersList === 'function') {
+      window.iceRenderOnlineOrdersList();
+    }
+
+    isPullingNow = false;
+  }
+
+  // প্রতি ২.৫ সেকেন্ডে রিলোড ছাড়াই লাইভ আপডেট চলবে
+  setInterval(pullAndRenderLiveWithoutReload, 2500);
+  setTimeout(pullAndRenderLiveWithoutReload, 800);
+})();
+</script>
    
 </body>
 </html>
