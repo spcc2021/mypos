@@ -33755,19 +33755,26 @@ window.iceMasterSuite = {
     return String(str || '').replace(/[০-৯]/g, d => bn[d]).replace(/[^0-9+]/g, '').trim();
   },
   getOrderKey: function(o) {
-    return String(o.orderNo || o.id || '');
+    if (!o) return '';
+    if (!o._uid) {
+      o._uid = String(o.orderNo || o.id || ('ORD-' + (o.timestamp || (String(o.date || '') + '_' + String(o.time || '') + '_' + String(o.customerPhone || o.phone || '') + '_' + String(o.totalAmount || o.total || 0))))).replace(/[^a-zA-Z0-9_-]/g, '');
+    }
+    return o._uid;
   },
   getAllOrders: function() {
     if (typeof window.iceDB === 'undefined') return [];
     if (!Array.isArray(iceDB.shopOrders)) iceDB.shopOrders = [];
+    if (!Array.isArray(iceDB.deletedShopOrderKeys)) iceDB.deletedShopOrderKeys = [];
+
     if (Array.isArray(iceDB.onlineOrders)) {
       iceDB.onlineOrders.forEach(o => {
         const k = this.getOrderKey(o);
-        if (k && !iceDB.shopOrders.some(x => this.getOrderKey(x) === k)) {
+        if (k && !iceDB.deletedShopOrderKeys.includes(k) && !iceDB.shopOrders.some(x => this.getOrderKey(x) === k)) {
           iceDB.shopOrders.push(o);
         }
       });
     }
+    iceDB.shopOrders = iceDB.shopOrders.filter(o => !iceDB.deletedShopOrderKeys.includes(this.getOrderKey(o)));
     return iceDB.shopOrders;
   },
   getStaffPhone: function(name) {
@@ -33990,13 +33997,13 @@ window.iceApproveAndTransferShopOrder = function(orderKey) {
   }
   iceSaveDB();
   renderOwnerShopOrdersManager();
-  alert('✅ অর্ডার #' + orderKey + ' ডেলিভারিম্যান "' + chosenMan + '"-কে ট্রান্সফার হয়েছে!');
+  alert('✅ অর্ডারটি ডেলিভারিম্যান "' + chosenMan + '"-কে ট্রান্সফার হয়েছে!');
 };
 
 window.iceCancelShopOrderWithReason = function(orderKey) {
   const ord = iceMasterSuite.getAllOrders().find(o => iceMasterSuite.getOrderKey(o) === String(orderKey));
   if (!ord) return alert('⚠️ অর্ডারটি পাওয়া যায়নি!');
-  const reason = prompt('❌ অর্ডার #' + orderKey + ' বাতিল করার কারণ লিখুন:', ord.cancelReason || 'স্টক সাময়িকভাবে শেষ');
+  const reason = prompt('❌ অর্ডারটি বাতিল করার কারণ লিখুন:', ord.cancelReason || 'স্টক সাময়িকভাবে শেষ');
   if (reason === null) return;
   if (!reason.trim()) return alert('⚠️ বাতিলের কারণ অবশ্যই লিখতে হবে!');
 
@@ -34008,16 +34015,20 @@ window.iceCancelShopOrderWithReason = function(orderKey) {
   }
   iceSaveDB();
   renderOwnerShopOrdersManager();
-  alert('❌ অর্ডার #' + orderKey + ' বাতিল হয়েছে!');
+  alert('❌ অর্ডারটি বাতিল হয়েছে এবং কারণ সেভ হয়েছে!');
 };
 
 window.iceDeleteShopOrderPermanent = function(orderKey) {
-  if (!confirm('🗑️ অর্ডার #' + orderKey + ' স্থায়ীভাবে ডিলিট করতে চান?')) return;
+  if (!confirm('🗑️ অর্ডারটি স্থায়ীভাবে ডিলিট করতে চান? (ক্লাউড সিঙ্কেও আর ফিরবে না)')) return;
+  if (!Array.isArray(iceDB.deletedShopOrderKeys)) iceDB.deletedShopOrderKeys = [];
+  if (!iceDB.deletedShopOrderKeys.includes(String(orderKey))) {
+    iceDB.deletedShopOrderKeys.push(String(orderKey));
+  }
   if (Array.isArray(iceDB.shopOrders)) iceDB.shopOrders = iceDB.shopOrders.filter(o => iceMasterSuite.getOrderKey(o) !== String(orderKey));
   if (Array.isArray(iceDB.onlineOrders)) iceDB.onlineOrders = iceDB.onlineOrders.filter(o => iceMasterSuite.getOrderKey(o) !== String(orderKey));
   iceSaveDB();
   renderOwnerShopOrdersManager();
-  alert('🗑️ অর্ডার #' + orderKey + ' ডিলিট হয়েছে!');
+  alert('🗑️ অর্ডারটি স্থায়ীভাবে ডিলিট হয়েছে!');
 };
 
 window.renderOwnerShopOrdersManager = function() {
@@ -34097,6 +34108,7 @@ window.renderOwnerShopOrdersManager = function() {
 
   tbody.innerHTML = filtered.map(o => {
     const k = iceMasterSuite.getOrderKey(o);
+    const displayNo = o.orderNo || o.id || k.slice(0, 12);
     const st = o.status || 'pending';
     const asg = o.assignedTo || o.deliveryMan || o.vanMan || '';
     const ph = iceMasterSuite.getStaffPhone(asg) || o.deliveryManPhone || '';
@@ -34117,7 +34129,7 @@ window.renderOwnerShopOrdersManager = function() {
     const opts = '<option value="">-- ডেলিভারিম্যান --</option>' + allStaff.map(n => '<option value="' + n + '"' + (asg === n ? ' selected' : '') + '>🚐 ' + n + '</option>').join('');
 
     return '<tr>' +
-      '<td><strong>#' + k + '</strong><br><small>' + (o.date || '') + '</small></td>' +
+      '<td><strong>#' + displayNo + '</strong><br><small>' + (o.date || '') + ' ' + (o.time || '') + '</small></td>' +
       '<td><strong>' + (o.customerName || o.shopName || 'দোকানদার') + '</strong><br><small>' + (o.route || '') + ' ' + (o.customerPhone || o.phone || '') + '</small></td>' +
       '<td style="font-size:12px;">' + itemsHtml + '</td>' +
       '<td><strong>৳' + tot + '</strong></td>' +
