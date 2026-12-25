@@ -36459,6 +36459,84 @@ setTimeout(function initIceCreamModuleFinal() {
   }, 1200);
 })();
 </script>
-    
+ <!-- ==================== সমাধান: ডাবল ট্রান্সফার বাটন ও মালিক মোডে টং টং সাউন্ড বন্ধ ==================== -->
+<script>
+(function fixDuplicateTransferBtnAndBellSound() {
+  // ১. অ্যাকশন কলাম থেকে অতিরিক্ত '🔄 ট্রান্সফার' বাটন (.ice-direct-shift-btn) সরিয়ে দেওয়া
+  function removeExtraTransferButton() {
+    document.querySelectorAll('#ice-online-orders-tbody .ice-direct-shift-btn').forEach(btn => btn.remove());
+  }
+
+  const prevRender = window.iceRenderOnlineOrdersList;
+  window.iceRenderOnlineOrdersList = function() {
+    if (typeof prevRender === 'function') prevRender();
+    removeExtraTransferButton();
+  };
+  setTimeout(removeExtraTransferButton, 500);
+  setInterval(removeExtraTransferButton, 1500);
+
+  // ২. মালিক মোডে শিফট/ট্রান্সফার করা অর্ডারের জন্য বারবার টং টং সাউন্ড বাজা বন্ধ করা
+  const notifiedOrderIds = new Set(
+    (window.iceDB?.shopOnlineOrders || []).map(o => String(o.orderId || o.id))
+  );
+
+  // অর্ডার নোটিফিকেশন সাউন্ড ফাংশনগুলো নিয়ন্ত্রণ করা যাতে একই অর্ডারে বারবার না বাজে
+  ['icePlayOrderSound', 'playOrderNotification', 'icePlayBeep', 'playBeep'].forEach(fnName => {
+    const origFn = window[fnName];
+    if (typeof origFn === 'function') {
+      window[fnName] = function() {
+        const orders = window.iceDB?.shopOnlineOrders || [];
+        const hasTrulyNewPending = orders.some(o => {
+          const id = String(o.orderId || o.id);
+          const isPending = (o.status || 'pending') === 'pending' && !o.assignedVanMan && !o.deliveryMan;
+          if (isPending && !notifiedOrderIds.has(id)) {
+            notifiedOrderIds.add(id);
+            return true;
+          }
+          return false;
+        });
+        if (hasTrulyNewPending) {
+          return origFn.apply(this, arguments);
+        }
+      };
+    }
+  });
+
+  // Web Audio API (AudioContext) দিয়ে তৈরি টং টং রিংটোন যদি লুপে বাজে তবে তা নিয়ন্ত্রণ করা
+  if (window.AudioContext || window.webkitAudioContext) {
+    const OrigAudioCtx = window.AudioContext || window.webkitAudioContext;
+    let lastBeepTime = 0;
+    window.AudioContext = function() {
+      const ctx = new OrigAudioCtx();
+      const origCreateOsc = ctx.createOscillator.bind(ctx);
+      ctx.createOscillator = function() {
+        const osc = origCreateOsc();
+        const origStart = osc.start.bind(osc);
+        osc.start = function(when) {
+          const now = Date.now();
+          const orders = window.iceDB?.shopOnlineOrders || [];
+          // বর্তমানে যদি কোনো আন-নটিফাইড পেন্ডিং অর্ডার না থাকে তবে অকারণ সাউন্ড বন্ধ রাখা
+          const unnotifiedPending = orders.filter(o =>
+            (o.status || 'pending') === 'pending' &&
+            !o.assignedVanMan &&
+            !o.deliveryMan &&
+            !notifiedOrderIds.has(String(o.orderId || o.id))
+          );
+          if (unnotifiedPending.length === 0) {
+            return; // সাউন্ড বাজাবে না
+          }
+          unnotifiedPending.forEach(o => notifiedOrderIds.add(String(o.orderId || o.id)));
+          if (now - lastBeepTime < 3000) return;
+          lastBeepTime = now;
+          return origStart(when);
+        };
+        return osc;
+      };
+      return ctx;
+    };
+  }
+})();
+</script>
+   
 </body>
 </html>
