@@ -35985,6 +35985,151 @@ setTimeout(function initIceCreamModuleFinal() {
   }, 1500);
 })();
 </script>
+<!-- ==================== চূড়ান্ত ফিক্স: ২য় জনকে ট্রান্সফারে ১ম ডেলিভারিম্যানের স্ক্রিন থেকে স্থায়ীভাবে মোছা ==================== -->
+<script>
+(function strictSingleDriverOrderOwnership() {
+  const FIREBASE_BASE = "https://firebaseio.com";
+  const ALL_ORDER_ENDPOINTS = [
+    FIREBASE_BASE + "/icecream_backup_live.json",
+    FIREBASE_BASE + "/ice_shop_orders.json",
+    FIREBASE_BASE + "/shop_online_orders.json"
+  ];
+
+  // ১. মালিক যখনই ২য় ডেলিভারিম্যানকে ট্রান্সফার করবেন, সব ক্লাউড নোডে ১ম জনের নাম মুছে ২য় জনের নাম লেখা
+  const prevTransferExec = window.executeMasterOrderTransfer;
+  window.executeMasterOrderTransfer = async function() {
+    const sel = document.getElementById('ice-mt-driver-select');
+    const newDriver = sel ? String(sel.value || '').trim() : '';
+
+    // বর্তমান ট্রান্সফার হওয়া অর্ডার আইডি বের করা
+    let targetOid = '';
+    const infoText = document.getElementById('ice-mt-info')?.innerText || '';
+    const m = infoText.match(/#([^\s|]+)/);
+    if (m && m[1]) targetOid = m[1].trim();
+
+    if (typeof prevTransferExec === 'function') {
+      await prevTransferExec();
+    }
+
+    if (!targetOid || !newDriver || !navigator.onLine) return;
+
+    const orderObj = (iceDB.shopOnlineOrders || []).find(o => String(o.orderId || o.id) === targetOid);
+    if (!orderObj) return;
+
+    // আলাদা অর্ডার নোডগুলোতেও যদি এই অর্ডারটি থাকে, সেখানেও ১ম ডেলিভারিম্যানের নাম মুছে ২য় জনের নাম আপডেট করা
+    for (const url of [FIREBASE_BASE + "/ice_shop_orders.json", FIREBASE_BASE + "/shop_online_orders.json"]) {
+      try {
+        const res = await fetch(url);
+        const nodeData = await res.json();
+        if (!nodeData) continue;
+
+        let modified = false;
+        if (Array.isArray(nodeData)) {
+          nodeData.forEach((item, idx) => {
+            if (item && String(item.orderId || item.id) === targetOid) {
+              nodeData[idx] = Object.assign({}, item, {
+                assignedVanMan: newDriver,
+                deliveryMan: newDriver,
+                status: 'shifted',
+                netTotal: orderObj.netTotal,
+                items: orderObj.items,
+                updatedAt: Date.now()
+              });
+              modified = true;
+            }
+          });
+        } else if (typeof nodeData === 'object') {
+          Object.keys(nodeData).forEach(k => {
+            const item = nodeData[k];
+            if (item && String(item.orderId || item.id) === targetOid) {
+              nodeData[k] = Object.assign({}, item, {
+                assignedVanMan: newDriver,
+                deliveryMan: newDriver,
+                status: 'shifted',
+                netTotal: orderObj.netTotal,
+                items: orderObj.items,
+                updatedAt: Date.now()
+              });
+              modified = true;
+            }
+          });
+        }
+
+        if (modified) {
+          await fetch(url, {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(nodeData)
+          });
+        }
+      } catch (e) {}
+    }
+  };
+
+  // ২. ডেলিভারিম্যানের মোবাইলে রিয়েল-টাইম ফিল্টার: অন্য কাউকে ট্রান্সফার হলে ১ম ডেলিভারিম্যানের স্ক্রিন থেকে তাৎক্ষণিক মুছে ফেলা
+  async function enforceDriverOrderSyncAndCleanup() {
+    if (typeof window.iceDB === 'undefined') return;
+    if (typeof iceUserRole === 'undefined' || iceUserRole !== 'staff' || !iceActiveStaff) return;
+
+    const myName = String(iceActiveStaff.name || '').trim();
+
+    if (navigator.onLine) {
+      try {
+        const res = await fetch(FIREBASE_BASE + "/icecream_backup_live.json");
+        const cloudWrap = await res.json();
+        if (cloudWrap && cloudWrap.data) {
+          const parsedCloud = JSON.parse(cloudWrap.data);
+          if (Array.isArray(parsedCloud.shopOnlineOrders)) {
+            // ক্লাউডের সর্বশেষ অর্ডার তালিকা দিয়ে লোকাল তালিকা প্রতিস্থাপন (যাতে ১ম জনের পুরোনো কপি না থাকে)
+            iceDB.shopOnlineOrders = parsedCloud.shopOnlineOrders;
+            ['onlineOrders', 'shopOrders', 'customerOrders', 'pendingOrders'].forEach(arrKey => {
+              if (Array.isArray(parsedCloud[arrKey])) {
+                iceDB[arrKey] = parsedCloud[arrKey];
+              }
+            });
+            localStorage.setItem(ICE_DB_KEY, JSON.stringify(iceDB));
+          }
+        }
+      } catch (e) {}
+    }
+
+    // ১ম ডেলিভারিম্যানের লোকাল স্টোরেজে থাকা অন্য কোনো কী থেকেও ট্রান্সফার হওয়া অর্ডার মুছে ফেলা
+    const validIdsForMe = new Set(
+      (iceDB.shopOnlineOrders || [])
+        .filter(o => o.status === 'shifted' && String(o.assignedVanMan || o.deliveryMan || '').trim() === myName)
+        .map(o => String(o.orderId || o.id))
+    );
+
+    // স্ক্রিনে থাকা সব অর্ডার বক্স ও কার্ড স্ক্যান করে যেগুলো এখন আর এই ডেলিভারিম্যানের নামে নেই সেগুলো DOM থেকে মুছে ফেলা
+    const assignedBox = document.getElementById('ice-staff-assigned-orders-box');
+    if (assignedBox) {
+      if (validIdsForMe.size === 0) {
+        assignedBox.innerHTML = '';
+        assignedBox.style.display = 'none';
+      } else if (typeof window.iceRenderStaffAssignedOnlineOrders === 'function') {
+        window.iceRenderStaffAssignedOnlineOrders();
+      }
+    }
+
+    // মূল ফাইলের পুরোনো কোনো অর্ডার নোটিফিকেশন বা কার্ড যদি স্ক্রিনে থেকে যায় তবে সেটিও চেক করে মুছে ফেলা
+    document.querySelectorAll('#icecream-tab .card').forEach(card => {
+      if (card.id === 'ice-staff-assigned-orders-box' || card.id === 'ice-staff-own-challan-card') return;
+      const txt = card.innerText || '';
+      if (txt.includes('অনলাইন অর্ডার') || txt.includes('দোকানদারের অর্ডার')) {
+        const idMatches = txt.match(/#([A-Za-z0-9-]+)/g) || [];
+        const hasAnyValid = idMatches.some(tag => validIdsForMe.has(tag.replace('#', '').trim()));
+        if (idMatches.length > 0 && !hasAnyValid) {
+          card.style.display = 'none';
+        }
+      }
+    });
+  }
+
+  // ডেলিভারিম্যান মোডে প্রতি ৩ সেকেন্ড পরপর এই ক্লিনআপ চলবে
+  setInterval(enforceDriverOrderSyncAndCleanup, 3000);
+  setTimeout(enforceDriverOrderSyncAndCleanup, 1200);
+})();
+</script>
     
 </body>
 </html>
