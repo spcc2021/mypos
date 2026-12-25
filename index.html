@@ -34244,6 +34244,75 @@ setTimeout(function initIceCreamModuleFinal() {
   setInterval(updateShopOrderBadges, 1000);
 })();
 </script>
+<!-- ==================== দোকানদার পোর্টালে ডেলিভারিম্যানের মোবাইল নম্বর দেখানোর আপডেট (Final Clean) ==================== -->
+<script>
+(function showDeliverymanPhoneInShopBadge() {
+  const bnToEn = { '০':'0','১':'1','২':'2','৩':'3','৪':'4','৫':'5','৬':'6','৭':'7','৮':'8','৯':'9' };
+  function cleanNum(raw) {
+    return String(raw || '').replace(/[০-৯]/g, d => bnToEn[d]).replace(/[^0-9]/g, '').trim();
+  }
+
+  function findPhoneByDriverName(driverName) {
+    if (!driverName || typeof window.iceDB === 'undefined') return '';
+    const target = String(driverName).trim().toLowerCase();
+
+    const staff = (iceDB.staffUsers || []).find(s => String(s.name || '').trim().toLowerCase() === target);
+    if (staff) {
+      const ph = cleanNum(staff.phone || staff.mobile || staff.pin || '');
+      if (ph.length >= 10) return ph;
+    }
+
+    const allOrders = [
+      ...(Array.isArray(iceDB.shopOrders) ? iceDB.shopOrders : []),
+      ...(Array.isArray(iceDB.onlineOrders) ? iceDB.onlineOrders : []),
+      ...(Array.isArray(iceDB.customerOrders) ? iceDB.customerOrders : [])
+    ];
+    for (const o of allOrders) {
+      const mName = String(o.assignedMan || o.deliveryMan || o.vanMan || o.driverName || '').trim().toLowerCase();
+      if (mName === target) {
+        const ph = cleanNum(o.assignedPhone || o.deliveryManPhone || o.driverPhone || o.vanPhone || '');
+        if (ph.length >= 10) return ph;
+      }
+    }
+    return '';
+  }
+
+  function updateShopOrderBadges() {
+    // শুধুমাত্র একদম ভেতরের আসল ব্যাজ (যার ভেতরে কোনো চাইল্ড ট্যাগ নেই) সেটিকেই ধরবে
+    const badges = document.querySelectorAll('span, div, small, strong, p');
+    badges.forEach(badge => {
+      if (badge.children.length > 0) return;
+
+      const txt = (badge.textContent || '').trim();
+      if (!txt.includes('ভ্যান:')) return;
+
+      const match = txt.match(/ভ্যান\s*:\s*([^)\n\r]+)/);
+      if (!match) return;
+
+      const driverName = match[1].trim();
+      const phone = findPhoneByDriverName(driverName);
+      if (!phone) return;
+
+      // ব্যাজের ঠিক পরের এলিমেন্টটিই যদি আমাদের বাটন হয়, তবে আর দ্বিতীয়বার বসাবে না
+      if (badge.nextElementSibling && badge.nextElementSibling.classList.contains('shop-driver-phone-pill')) {
+        return;
+      }
+
+      const phonePill = document.createElement('div');
+      phonePill.className = 'shop-driver-phone-pill';
+      phonePill.style.cssText = 'margin-top:6px; text-align:right;';
+      phonePill.innerHTML = `
+        <a href="tel:${phone}" style="background:#16a34a; color:#ffffff; padding:5px 12px; border-radius:20px; font-size:12.5px; font-weight:bold; text-decoration:none; display:inline-flex; align-items:center; gap:5px; box-shadow:0 2px 5px rgba(22,163,74,0.25);">
+          📞 ${phone} (কল করুন)
+        </a>
+      `;
+      badge.insertAdjacentElement('afterend', phonePill);
+    });
+  }
+
+  setInterval(updateShopOrderBadges, 1000);
+})();
+</script>
 
 </body>
 </html>
