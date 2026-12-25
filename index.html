@@ -35303,6 +35303,193 @@ setTimeout(function initIceCreamModuleFinal() {
   window.iceApplyOnlineOrderPreset('today', todayBtn);
 })();
 </script>
+<!-- ==================== সমাধান: দোকানদারদের অনলাইন অর্ডার লিস্ট স্থায়ীভাবে লোড ও সিঙ্ক ==================== -->
+<script>
+(function fixPermanentShopOnlineOrdersSync() {
+  if (typeof window.iceDB === 'undefined') return;
+  if (!Array.isArray(iceDB.shopOnlineOrders)) iceDB.shopOnlineOrders = [];
+
+  // ১. যেকোনো ফরম্যাটের অর্ডার অবজেক্টকে স্ট্যান্ডার্ড ফরম্যাটে রূপান্তর করা
+  function normalizeIncomingShopOrder(rawOrd) {
+    if (!rawOrd || typeof rawOrd !== 'object') return null;
+    const oid = String(rawOrd.orderId || rawOrd.id || ('ORD-' + Date.now().toString().slice(-6)));
+    const cust = (iceDB.customers || []).find(c => String(c.id) === String(rawOrd.customerId));
+
+    return Object.assign({}, rawOrd, {
+      orderId: oid,
+      id: oid,
+      date: rawOrd.date || (typeof iceTodayStr === 'function' ? iceTodayStr() : new Date().toISOString().split('T')[0]),
+      isoDate: rawOrd.isoDate || rawOrd.date || (typeof iceTodayStr === 'function' ? iceTodayStr() : new Date().toISOString().split('T')[0]),
+      createdAt: Number(rawOrd.createdAt || rawOrd.timestamp || Date.now()),
+      updatedAt: Number(rawOrd.updatedAt || rawOrd.createdAt || Date.now()),
+      customerId: rawOrd.customerId || (cust ? cust.id : ''),
+      shopName: rawOrd.shopName || rawOrd.customerName || (cust ? cust.name : 'দোকানদার'),
+      customerName: rawOrd.customerName || rawOrd.shopName || (cust ? cust.name : 'দোকানদার'),
+      shopPhone: rawOrd.shopPhone || rawOrd.customerPhone || (cust ? cust.phone : ''),
+      route: rawOrd.route || rawOrd.customerRoute || (cust ? cust.route : 'সাধারণ'),
+      items: Array.isArray(rawOrd.items) ? rawOrd.items : [],
+      netTotal: Number(rawOrd.netTotal || rawOrd.total || 0),
+      status: rawOrd.status || 'pending'
+    });
+  }
+
+  // ২. অন্য কোনো অ্যারে বা লোকাল স্টোরেজে থাকা অর্ডারগুলোকে স্থায়ী তালিকায় (shopOnlineOrders) সংরক্ষণ করা
+  window.iceCaptureAndPersistAllOnlineOrders = function() {
+    if (!Array.isArray(iceDB.shopOnlineOrders)) iceDB.shopOnlineOrders = [];
+    const deletedSet = new Set((iceDB.deletedOnlineOrderIds || []).map(String));
+    const existingMap = new Map();
+    iceDB.shopOnlineOrders.forEach(o => existingMap.set(String(o.orderId || o.id), o));
+
+    let addedNew = false;
+
+    function absorbList(arr) {
+      if (!Array.isArray(arr)) return;
+      arr.forEach(raw => {
+        const norm = normalizeIncomingShopOrder(raw);
+        if (!norm) return;
+        const key = String(norm.orderId);
+        if (deletedSet.has(key)) return;
+        if (!existingMap.has(key)) {
+          existingMap.set(key, norm);
+          addedNew = true;
+        }
+      });
+    }
+
+    // ক. iceDB-এর ভেতরের সম্ভাব্য সব অর্ডার অ্যারে চেক করা
+    absorbList(iceDB.onlineOrders);
+    absorbList(iceDB.shopOrders);
+    absorbList(iceDB.customerOrders);
+    absorbList(iceDB.pendingOrders);
+
+    // খ. localStorage-এর সম্ভাব্য আলাদা কোনো কী-তে জমা থাকলে সেটিও নিয়ে আসা
+    for (let i = 0; i < localStorage.length; i++) {
+      const k = localStorage.key(i);
+      if (k && (k.includes('shop_order') || k.includes('online_order') || k.includes('ice_order'))) {
+        try {
+          const parsed = JSON.parse(localStorage.getItem(k));
+          if (Array.isArray(parsed)) absorbList(parsed);
+        } catch (e) {}
+      }
+    }
+
+    if (addedNew) {
+      iceDB.shopOnlineOrders = Array.from(existingMap.values()).sort((a, b) => Number(b.createdAt || 0) - Number(a.createdAt || 0));
+      localStorage.setItem(ICE_DB_KEY, JSON.stringify(iceDB));
+      if (typeof window.iceSafePushToCloud === 'function') window.iceSafePushToCloud();
+    }
+  };
+
+  // ৩. Firebase ক্লাউডের সব সম্ভাব্য নোড থেকেও অর্ডার টেনে এনে স্থায়ীভাবে সেভ করা
+  window.iceFetchCloudOnlineOrdersDirect = async function(isManual) {
+    window.iceCaptureAndPersistAllOnlineOrders();
+    if (!navigator.onLine) {
+      if (typeof window.iceRenderOnlineOrdersList === 'function') window.iceRenderOnlineOrdersList();
+      return;
+    }
+
+    const baseHost = "https://firebaseio.com";
+    const endpoints = [
+      baseHost + "/icecream_backup_live.json",
+      baseHost + "/ice_shop_orders.json",
+      baseHost + "/shop_online_orders.json"
+    ];
+
+    let foundAny = false;
+    const deletedSet = new Set((iceDB.deletedOnlineOrderIds || []).map(String));
+    const map = new Map();
+    (iceDB.shopOnlineOrders || []).forEach(o => map.set(String(o.orderId || o.id), o));
+
+    for (const url of endpoints) {
+      try {
+        const res = await fetch(url);
+        const data = await res.json();
+        if (!data) continue;
+
+        let candidateOrders = [];
+        if (data.data && typeof data.data === 'string') {
+          const parsedDB = JSON.parse(data.data);
+          candidateOrders = [
+            ...(parsedDB.shopOnlineOrders || []),
+            ...(parsedDB.onlineOrders || []),
+            ...(parsedDB.shopOrders || []),
+            ...(parsedDB.customerOrders || [])
+          ];
+        } else if (Array.isArray(data)) {
+          candidateOrders = data;
+        } else if (typeof data === 'object') {
+          candidateOrders = Object.values(data);
+        }
+
+        candidateOrders.forEach(raw => {
+          const norm = normalizeIncomingShopOrder(raw);
+          if (!norm || !norm.items || norm.items.length === 0) return;
+          const key = String(norm.orderId);
+          if (deletedSet.has(key)) return;
+
+          const existing = map.get(key);
+          if (!existing || Number(norm.updatedAt || 0) > Number(existing.updatedAt || 0)) {
+            map.set(key, norm);
+            foundAny = true;
+          }
+        });
+      } catch (e) {}
+    }
+
+    if (foundAny) {
+      iceDB.shopOnlineOrders = Array.from(map.values()).sort((a, b) => Number(b.createdAt || 0) - Number(a.createdAt || 0));
+      localStorage.setItem(ICE_DB_KEY, JSON.stringify(iceDB));
+    }
+
+    if (typeof window.iceRenderOnlineOrdersList === 'function') {
+      window.iceRenderOnlineOrdersList();
+    }
+    if (isManual) {
+      alert(`✅ অনলাইন অর্ডার তালিকা আপডেট হয়েছে! (মোট অর্ডার: ${iceDB.shopOnlineOrders.length} টি)`);
+    }
+  };
+
+  // ৪. অর্ডার লিস্ট হেডারে '🔄 রিফ্রেশ' বাটন যুক্ত করা এবং 'সব দেখুন' ডিফল্ট রাখা যাতে তারিখ অমিলের কারণে অর্ডার লুকিয়ে না থাকে
+  const headerDiv = document.querySelector('#ice-online-orders .card-header div');
+  if (headerDiv && !document.getElementById('btn-refresh-online-orders')) {
+    const refBtn = document.createElement('button');
+    refBtn.id = 'btn-refresh-online-orders';
+    refBtn.type = 'button';
+    refBtn.className = 'btn btn-success btn-sm';
+    refBtn.innerText = '🔄 রিফ্রেশ';
+    refBtn.onclick = () => window.iceFetchCloudOnlineOrdersDirect(true);
+    headerDiv.insertBefore(refBtn, headerDiv.firstChild);
+  }
+
+  // ৫. ট্যাব খুললেই বা প্রতি ৫ সেকেন্ড পরপর স্বয়ংক্রিয়ভাবে অর্ডার ক্যাপচার ও সিঙ্ক রাখা
+  const navBtn = document.getElementById('ice-nav-online-orders-btn');
+  if (navBtn) {
+    const origClick = navBtn.onclick;
+    navBtn.onclick = function() {
+      if (typeof origClick === 'function') origClick.call(this);
+      // ট্যাবে ঢুকলে প্রথমে 'সব দেখুন' ফিল্টার চালু করা যাতে কোনো অর্ডার বাদ না পড়ে
+      const allBtn = document.querySelector('.ice-ord-preset-btn[data-preset="all"]');
+      if (allBtn && typeof iceApplyOnlineOrderPreset === 'function') {
+        iceApplyOnlineOrderPreset('all', allBtn);
+      }
+      window.iceFetchCloudOnlineOrdersDirect(false);
+    };
+  }
+
+  // শুরুতে এবং প্রতি ৫ সেকেন্ডে ব্যাকগ্রাউন্ডে ক্যাপচার ও সিঙ্ক চালানো
+  setTimeout(() => {
+    const allBtn = document.querySelector('.ice-ord-preset-btn[data-preset="all"]');
+    if (allBtn && typeof iceApplyOnlineOrderPreset === 'function') {
+      iceApplyOnlineOrderPreset('all', allBtn);
+    }
+    window.iceFetchCloudOnlineOrdersDirect(false);
+  }, 1500);
+
+  setInterval(() => {
+    window.iceCaptureAndPersistAllOnlineOrders();
+  }, 5000);
+})();
+</script>
 
 </body>
 </html>
