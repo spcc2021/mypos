@@ -33747,6 +33747,343 @@ setTimeout(function initIceCreamModuleFinal() {
   }, 800);
 })();
 </script>
+<!-- ==================== ডেলিভারিম্যান মোবাইল নম্বর লগইন, Active/Inactive ও এডিট/ডিলিট আপগ্রেড ==================== -->
+<script>
+(function initDeliverymanPhoneLoginAndStatusSystem() {
+  if (typeof window.iceDB === 'undefined') return;
+
+  const bnToEnDigits = { '০':'0','১':'1','২':'2','৩':'3','৪':'4','৫':'5','৬':'6','৭':'7','৮':'8','৯':'9' };
+  function normalizePhoneDigits(raw) {
+    return String(raw || '').replace(/[০-৯]/g, d => bnToEnDigits[d]).replace(/[^0-9]/g, '').trim();
+  }
+
+  // পুরোনো স্টাফদের ডাটায় ডিফল্ট active: true ও phone ফিল্ড নিশ্চিত করা
+  (iceDB.staffUsers || []).forEach(s => {
+    if (typeof s.active === 'undefined') s.active = true;
+    if (typeof s.phone === 'undefined') s.phone = s.pin || '';
+  });
+
+  // =========================================================================
+  // ১. সেটিংস ট্যাবের ডেলিভারিম্যান ফর্ম ও টেবিল আপগ্রেড (পিনের বদলে মোবাইল নম্বর)
+  // =========================================================================
+  function upgradeStaffSettingsUI() {
+    const pinInp = document.getElementById('ice-new-staff-pin');
+    if (pinInp) {
+      const label = pinInp.parentElement?.querySelector('label');
+      if (label) label.innerText = 'মোবাইল নম্বর (লগইনের জন্য) *';
+      pinInp.placeholder = '017XXXXXXXX';
+      pinInp.maxLength = 15;
+      pinInp.type = 'tel';
+    }
+
+    const addBtn = document.querySelector('button[onclick="iceAddStaffUser()"]');
+    if (addBtn) {
+      addBtn.innerText = '➕ ডেলিভারিম্যান যুক্ত করুন';
+    }
+
+    const tbody = document.getElementById('ice-staff-users-tbody');
+    if (tbody) {
+      const theadRow = tbody.closest('table')?.querySelector('thead tr');
+      if (theadRow) {
+        theadRow.innerHTML = `
+          <th>ডেলিভারিম্যানের নাম</th>
+          <th>মোবাইল নম্বর (লগইন)</th>
+          <th>নির্দিষ্ট রুট</th>
+          <th>স্ট্যাটাস</th>
+          <th>অ্যাকশন (কল / এডিট / ডিলিট)</th>
+        `;
+      }
+    }
+  }
+
+  // =========================================================================
+  // ২. লগইন মডাল আপগ্রেড (মোবাইল নম্বর দিলে ডেলিভারিম্যান, পিন দিলে Owner)
+  // =========================================================================
+  function upgradeStaffLoginModalUI() {
+    const modal = document.getElementById('ice-staff-login-modal');
+    if (!modal) return;
+
+    const titleEl = modal.querySelector('h3');
+    const descEl = modal.querySelector('p');
+    const inputEl = document.getElementById('ice-login-pin-input');
+
+    if (titleEl) titleEl.innerText = '🚐 ডেলিভারিম্যান মোবাইল লগইন';
+    if (descEl) descEl.innerText = 'আপনার সেভ করা মোবাইল নম্বরটি লিখুন (মালিক হলে Owner পিন দিন)';
+    if (inputEl) {
+      inputEl.type = 'tel';
+      inputEl.maxLength = 15;
+      inputEl.placeholder = '017XXXXXXXX';
+      inputEl.style.letterSpacing = '2px';
+      inputEl.style.fontSize = '18px';
+    }
+  }
+
+  window.iceUnlockRole = function() {
+    const inputEl = document.getElementById('ice-login-pin-input');
+    const errEl = document.getElementById('ice-login-error');
+    const rawVal = inputEl ? inputEl.value.trim() : '';
+    const normVal = normalizePhoneDigits(rawVal);
+
+    if (!normVal) {
+      if (errEl) errEl.innerText = '⚠️ অনুগ্রহ করে আপনার মোবাইল নম্বর লিখুন!';
+      return;
+    }
+
+    // ১. মালিক (Owner) পিন যাচাই
+    if (rawVal === iceDB.settings.ownerPin || normVal === normalizePhoneDigits(iceDB.settings.ownerPin)) {
+      iceActiveStaff = null;
+      sessionStorage.setItem('ice_session_role', 'owner');
+      sessionStorage.removeItem('ice_session_staff');
+      document.getElementById('ice-staff-login-modal').style.display = 'none';
+      iceApplyRolePermissions('owner');
+      return;
+    }
+
+    // ২. ডেলিভারিম্যানের মোবাইল নম্বর দিয়ে খোঁজা
+    const matchedStaff = (iceDB.staffUsers || []).find(s => normalizePhoneDigits(s.phone || s.pin) === normVal);
+
+    if (matchedStaff) {
+      // কাজ ছেড়ে দিলে (Inactive থাকলে) লগইন ব্লক করা
+      if (matchedStaff.active === false) {
+        if (errEl) {
+          errEl.innerText = `🚫 "${matchedStaff.name}" বর্তমানে নিষ্ক্রিয় (Inactive) আছেন! মালিকের সাথে যোগাযোগ করুন।`;
+        }
+        return;
+      }
+
+      iceActiveStaff = matchedStaff;
+      sessionStorage.setItem('ice_session_role', 'staff');
+      sessionStorage.setItem('ice_session_staff', JSON.stringify(iceActiveStaff));
+      document.getElementById('ice-staff-login-modal').style.display = 'none';
+      iceApplyRolePermissions('staff');
+      return;
+    }
+
+    if (errEl) {
+      errEl.innerText = '❌ এই মোবাইল নম্বরটি রেজিস্টার করা নেই! সঠিক নম্বর দিন।';
+    }
+  };
+
+  // =========================================================================
+  // ৩. নতুন ডেলিভারিম্যান যোগ, এডিট, Active/Inactive টগল ও নিরাপদ ডিলিট
+  // =========================================================================
+  window.iceAddStaffUser = function() {
+    const nameInp = document.getElementById('ice-new-staff-name');
+    const phoneInp = document.getElementById('ice-new-staff-pin');
+    const routeInp = document.getElementById('ice-new-staff-route');
+
+    const name = (nameInp?.value || '').replace(/\s+/g, ' ').trim();
+    const phone = normalizePhoneDigits(phoneInp?.value || '');
+    const route = (routeInp?.value || '').trim();
+
+    if (!name || phone.length < 10) {
+      alert('⚠️ ডেলিভারিম্যানের নাম এবং সঠিক ১১ ডিজিটের মোবাইল নম্বর দিন!');
+      return;
+    }
+
+    if (phone === normalizePhoneDigits(iceDB.settings.ownerPin)) {
+      alert('⚠️ এই নম্বরটি Owner পিনের সাথে মিলে যাচ্ছে, অন্য মোবাইল নম্বর দিন!');
+      return;
+    }
+
+    const dupPhone = (iceDB.staffUsers || []).find(s => normalizePhoneDigits(s.phone || s.pin) === phone);
+    if (dupPhone) {
+      alert(`⚠️ এই মোবাইল নম্বরটি ইতিমধ্যেই "${dupPhone.name}"-এর নামে সেভ করা আছে!`);
+      return;
+    }
+
+    const dupName = (iceDB.staffUsers || []).find(s => (s.name || '').trim().toLowerCase() === name.toLowerCase());
+    if (dupName) {
+      alert(`⚠️ "${name}" নামে ইতিমধ্যেই একজন ডেলিভারিম্যান আছেন! নামের সাথে ভ্যান নং বা পদবি যোগ করুন।`);
+      return;
+    }
+
+    iceDB.staffUsers.push({
+      id: Date.now(),
+      name: name,
+      phone: phone,
+      pin: phone, // ব্যাকওয়ার্ড কমপ্যাটিবিলিটির জন্য
+      route: route,
+      active: true
+    });
+
+    if (nameInp) nameInp.value = '';
+    if (phoneInp) phoneInp.value = '';
+    if (routeInp) routeInp.value = '';
+
+    iceSaveDB();
+    alert(`✅ ডেলিভারিম্যান "${name}" (মোবা: ${phone}) যুক্ত হয়েছে! এখন সে এই মোবাইল নম্বর দিয়েই লগইন করতে পারবে।`);
+  };
+
+  // এডিট ফাংশন (নাম, মোবাইল নম্বর ও রুট পরিবর্তন — পুরোনো সব লেজার ও ইনভয়েসেও নাম আপডেট হবে)
+  window.iceEditStaffUser = function(staffId) {
+    const st = (iceDB.staffUsers || []).find(s => Number(s.id) === Number(staffId));
+    if (!st) return;
+
+    const oldName = st.name;
+    const newNameRaw = prompt(`✏️ ডেলিভারিম্যানের নাম এডিট করুন:`, st.name);
+    if (newNameRaw === null) return;
+    const newName = newNameRaw.replace(/\s+/g, ' ').trim();
+    if (!newName) return alert('⚠️ নাম খালি রাখা যাবে না!');
+
+    const newPhoneRaw = prompt(`📱 "${newName}"-এর মোবাইল নম্বর এডিট করুন (লগইনের জন্য):`, st.phone || st.pin || '');
+    if (newPhoneRaw === null) return;
+    const newPhone = normalizePhoneDigits(newPhoneRaw);
+    if (newPhone.length < 10) return alert('⚠️ সঠিক মোবাইল নম্বর দিন!');
+
+    const dupPhone = (iceDB.staffUsers || []).find(s => Number(s.id) !== Number(staffId) && normalizePhoneDigits(s.phone || s.pin) === newPhone);
+    if (dupPhone) return alert(`⚠️ এই মোবাইল নম্বরটি ইতিমধ্যেই "${dupPhone.name}"-এর নামে আছে!`);
+
+    const newRouteRaw = prompt(`🗺️ নির্দিষ্ট রুট / বাজার এডিট করুন (ঐচ্ছিক):`, st.route || '');
+    if (newRouteRaw === null) return;
+
+    st.name = newName;
+    st.phone = newPhone;
+    st.pin = newPhone;
+    st.route = newRouteRaw.trim();
+
+    // যদি নাম পরিবর্তন করা হয়, তবে পুরোনো সব চালান, ইনভয়েস ও লেজারেও নাম সিঙ্ক রাখা যাতে হিসাব না হারায়
+    if (oldName !== newName) {
+      (iceDB.sales || []).forEach(s => { if (s.deliveryMan === oldName) s.deliveryMan = newName; });
+      (iceDB.vanLoads || []).forEach(v => { if (v.vanMan === oldName) v.vanMan = newName; });
+      (iceDB.deliverymanLedger || []).forEach(l => { if (l.vanMan === oldName) l.vanMan = newName; });
+      (iceDB.vanPenalties || []).forEach(p => { if (p.vanMan === oldName) p.vanMan = newName; });
+      if (iceDB.salaryCommConfig?.staffPayModes?.[oldName]) {
+        iceDB.salaryCommConfig.staffPayModes[newName] = iceDB.salaryCommConfig.staffPayModes[oldName];
+        delete iceDB.salaryCommConfig.staffPayModes[oldName];
+      }
+    }
+
+    iceSaveDB();
+    alert(`✅ "${newName}"-এর তথ্য সফলভাবে আপডেট হয়েছে!`);
+  };
+
+  // কাজ ছেড়ে দিলে Active <-> Inactive টগল (ডাটা ১০০% সুরক্ষিত রেখে লগইন ও নতুন কাজ বন্ধ)
+  window.iceToggleStaffActiveStatus = function(staffId) {
+    const st = (iceDB.staffUsers || []).find(s => Number(s.id) === Number(staffId));
+    if (!st) return;
+
+    const currentlyActive = (st.active !== false);
+
+    if (currentlyActive) {
+      // ডেলিভারিম্যানের কাছে কোনো বকেয়া পাওনা আছে কি না তা চেক করা
+      const entries = (iceDB.deliverymanLedger || []).filter(l => l.vanMan === st.name);
+      const dueBal = entries.reduce((sum, e) => sum + (Number(e.debit) || 0) - (Number(e.credit) || 0), 0);
+
+      let msg = `⏸️ আপনি কি "${st.name}"-কে নিষ্ক্রিয় (Inactive / কাজ ছেড়ে দিয়েছেন) করতে চান?\n\n` +
+                `• সে আর তার মোবাইল নম্বর দিয়ে লগইন করতে পারবে না।\n` +
+                `• নতুন চালান বা বিলের তালিকায় তার নাম আসবে না।\n` +
+                `• তার পুরোনো সব সেল, চালান ও লেজার হিসাব ১০০% সুরক্ষিত থাকবে।`;
+
+      if (dueBal > 0) {
+        msg = `🚨 সতর্কতা: "${st.name}"-এর কাছে বর্তমানে ৳${dueBal} বকেয়া পাওনা রয়েছে!\n\n` + msg;
+      }
+
+      if (!confirm(msg)) return;
+      st.active = false;
+      iceSaveDB();
+      alert(`⏸️ "${st.name}"-কে নিষ্ক্রিয় (Inactive) করা হয়েছে। তার পুরোনো সব হিসাব অক্ষত আছে।`);
+    } else {
+      if (!confirm(`▶️ আপনি কি "${st.name}"-কে পুনরায় সক্রিয় (Active) করতে চান?\n(সক্রিয় করলে সে আবার মোবাইল নম্বর দিয়ে লগইন ও কাজ করতে পারবে)`)) return;
+      st.active = true;
+      iceSaveDB();
+      alert(`✅ "${st.name}"-কে পুনরায় সক্রিয় (Active) করা হয়েছে!`);
+    }
+  };
+
+  // নিরাপদ ডিলিট (আগে সতর্ক করবে ও নিষ্ক্রিয় করার পরামর্শ দেবে)
+  window.iceDeleteStaffUser = function(staffId) {
+    const st = (iceDB.staffUsers || []).find(s => Number(s.id) === Number(staffId));
+    if (!st) return;
+
+    const entries = (iceDB.deliverymanLedger || []).filter(l => l.vanMan === st.name);
+    const dueBal = entries.reduce((sum, e) => sum + (Number(e.debit) || 0) - (Number(e.credit) || 0), 0);
+
+    if (dueBal > 0) {
+      alert(`🚫 ডিলিট করা যাবে না!\n"${st.name}"-এর কাছে বর্তমানে ৳${dueBal} বকেয়া পাওনা আছে। আগে বকেয়া আদায় করুন অথবা তাকে "⏸️ নিষ্ক্রিয়" করে রাখুন।`);
+      return;
+    }
+
+    const step1 = confirm(
+      `⚠️ সতর্কতা: আপনি "${st.name}"-কে তালিকা থেকে ডিলিট করতে যাচ্ছেন!\n\n` +
+      `💡 পরামর্শ: সে যদি কাজ ছেড়ে দিয়ে থাকে, তবে ডিলিট না করে "⏸️ নিষ্ক্রিয়" করে রাখাই সবচেয়ে ভালো—তাহলে তার লগইন বন্ধ থাকবে কিন্তু সব হিসাব সুন্দরভাবে সংরক্ষিত থাকবে।\n\n` +
+      `তবুও কি আপনি তাকে তালিকা থেকে মুছে ফেলতে চান?`
+    );
+    if (!step1) return;
+
+    iceDB.staffUsers = (iceDB.staffUsers || []).filter(s => Number(s.id) !== Number(staffId));
+    iceSaveDB();
+    alert(`🗑️ "${st.name}"-কে তালিকা থেকে মুছে ফেলা হয়েছে (পুরোনো ইনভয়েস ও লেজার রেকর্ড অক্ষত রাখা হয়েছে)।`);
+  };
+
+  // =========================================================================
+  // ৪. স্টাফ টেবিল রেন্ডার ও নিষ্ক্রিয় স্টাফদের নতুন চালান/বিল ড্রপডাউন থেকে বাদ রাখা
+  // =========================================================================
+  const prevRefreshAll = window.iceRefreshAllUI;
+  window.iceRefreshAllUI = function() {
+    if (typeof prevRefreshAll === 'function') prevRefreshAll();
+
+    // ক. সেটিংসের ডেলিভারিম্যান তালিকা রেন্ডার (কল, এডিট, Active/Inactive ও ডিলিট বাটনসহ)
+    const tbody = document.getElementById('ice-staff-users-tbody');
+    if (tbody) {
+      const list = iceDB.staffUsers || [];
+      if (list.length === 0) {
+        tbody.innerHTML = '<tr><td colspan="5" style="text-align:center; color:#64748b;">কোনো ডেলিভারিম্যান যুক্ত করা নেই।</td></tr>';
+      } else {
+        tbody.innerHTML = list.map(s => {
+          const isActive = (s.active !== false);
+          const phoneDisp = s.phone || s.pin || '-';
+          const statusBadge = isActive
+            ? '<span class="ice-badge ib-green">✅ সক্রিয় (Active)</span>'
+            : '<span class="ice-badge ib-red">⏸️ নিষ্ক্রিয় (Left)</span>';
+
+          const toggleBtn = isActive
+            ? `<button type="button" class="btn btn-sm" style="background:#475569; color:#fff;" onclick="iceToggleStaffActiveStatus(${s.id})" title="কাজ ছেড়ে দিলে নিষ্ক্রিয় করুন (ডাটা থাকবে, লগইন বন্ধ হবে)">⏸️ নিষ্ক্রিয় করুন</button>`
+            : `<button type="button" class="btn btn-success btn-sm" onclick="iceToggleStaffActiveStatus(${s.id})" title="পুনরায় কাজে যোগ দিলে চালু করুন">▶️ চালু করুন</button>`;
+
+          return `
+            <tr style="${!isActive ? 'background:#fef2f2; opacity:0.85;' : ''}">
+              <td><strong>🚐 ${s.name}</strong></td>
+              <td>
+                ${phoneDisp !== '-'
+                  ? `<a href="tel:${phoneDisp}" style="color:#0284c7; font-weight:bold; text-decoration:none;" title="কল করুন">📞 ${phoneDisp}</a>`
+                  : '-'}
+              </td>
+              <td>${s.route || 'সব রুট'}</td>
+              <td>${statusBadge}</td>
+              <td style="white-space:nowrap;">
+                <button type="button" class="btn btn-warning btn-sm" onclick="iceEditStaffUser(${s.id})" title="নাম, নম্বর ও রুট এডিট করুন">✏️ এডিট</button>
+                ${toggleBtn}
+                <button type="button" class="btn btn-danger btn-sm" onclick="iceDeleteStaffUser(${s.id})" title="ডিলিট করুন">🗑️ ডিলিট</button>
+              </td>
+            </tr>
+          `;
+        }).join('');
+      }
+    }
+
+    // খ. নিষ্ক্রিয় (Inactive) ডেলিভারিম্যানদের নতুন চালান লোড ও POS বিলিং ড্রপডাউন থেকে সরানো (কিন্তু পুরোনো লেজার/রিপোর্টে থাকবে)
+    const activeNames = new Set((iceDB.staffUsers || []).filter(s => s.active !== false).map(s => s.name));
+    ['ice-ev-man', 'ice-pos-deliveryman'].forEach(selId => {
+      const sel = document.getElementById(selId);
+      if (!sel || sel.disabled) return;
+      Array.from(sel.options).forEach(opt => {
+        if (!opt.value || opt.value === 'সরাসরি কাউন্টার') return;
+        const staffObj = (iceDB.staffUsers || []).find(s => s.name === opt.value);
+        if (staffObj && staffObj.active === false) {
+          opt.remove();
+        }
+      });
+    });
+  };
+
+  setTimeout(function() {
+    upgradeStaffSettingsUI();
+    upgradeStaffLoginModalUI();
+    if (typeof window.iceRefreshAllUI === 'function') window.iceRefreshAllUI();
+  }, 2600);
+})();
+</script>
 
 </body>
 </html>
