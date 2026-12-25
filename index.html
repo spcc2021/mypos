@@ -35490,6 +35490,163 @@ setTimeout(function initIceCreamModuleFinal() {
   }, 5000);
 })();
 </script>
+<!-- ==================== সমাধান: প্রতিটি অনলাইন অর্ডারে সরাসরি ডেলিভারিম্যান শিফট ও ট্রান্সফার বাটন ==================== -->
+<script>
+(function fixAlwaysVisibleShiftAndTransferButton() {
+  if (typeof window.iceDB === 'undefined') return;
+
+  // ১. পপ-আপ মোডাল নিশ্চিত করা (যাতে ক্লিক করলেই ডেলিভারিম্যানের তালিকা খোলে)
+  function ensureGlobalShiftModal() {
+    if (document.getElementById('ice-shift-order-modal')) return;
+    document.body.insertAdjacentHTML('beforeend', `
+      <div id="ice-shift-order-modal" style="display:none; position:fixed; inset:0; background:rgba(15,23,42,0.82); z-index:999999; align-items:center; justify-content:center; padding:12px;">
+        <div style="background:#fff; border-radius:12px; width:100%; max-width:430px; padding:18px; box-shadow:0 15px 35px rgba(0,0,0,0.45);">
+          <div style="display:flex; justify-content:space-between; align-items:center; border-bottom:1.5px solid #e2e8f0; padding-bottom:8px; margin-bottom:12px;">
+            <h3 style="margin:0; color:#0f172a; font-size:16px;">🚐 ডেলিভারিম্যানকে অর্ডার শিফট / ট্রান্সফার</h3>
+            <button type="button" class="btn btn-danger btn-sm" onclick="document.getElementById('ice-shift-order-modal').style.display='none'">✕</button>
+          </div>
+          <div id="ice-shift-modal-info" style="font-size:13px; color:#334155; background:#f0f9ff; padding:9px 11px; border-radius:6px; margin-bottom:12px; border:1px solid #bae6fd; line-height:1.5;"></div>
+          <div style="margin-bottom:14px;">
+            <label style="font-size:12.5px; font-weight:bold; display:block; margin-bottom:5px;">কোন ডেলিভারিম্যানকে দিতে চান? *</label>
+            <select id="ice-shift-target-vanman" style="font-weight:bold; padding:9px;"></select>
+          </div>
+          <div style="display:flex; gap:8px; justify-content:flex-end; flex-wrap:wrap;">
+            <button type="button" class="btn btn-danger" onclick="document.getElementById('ice-shift-order-modal').style.display='none'">বন্ধ করুন</button>
+            <button type="button" class="btn btn-success" onclick="iceConfirmDirectShiftOrTransfer()">✅ কনফার্ম ও ট্রান্সফার করুন</button>
+          </div>
+        </div>
+      </div>
+    `);
+  }
+
+  let currentTargetOrderId = '';
+
+  // ২. শিফট / ট্রান্সফার মোডাল ওপেন করার ফাংশন
+  window.iceOpenDirectShiftModal = function(orderId) {
+    ensureGlobalShiftModal();
+    const order = (iceDB.shopOnlineOrders || []).find(o => String(o.orderId || o.id) === String(orderId));
+    if (!order) {
+      alert('⚠️ অর্ডারটি খুঁজে পাওয়া যায়নি!');
+      return;
+    }
+
+    // স্টাফ তালিকা + চালান থেকে সব ডেলিভারিম্যানের নাম নেওয়া
+    const allVanMen = [...new Set([
+      ...(iceDB.staffUsers || []).map(s => s.name),
+      ...(iceDB.vanLoads || []).map(v => v.vanMan)
+    ].filter(Boolean))];
+
+    if (allVanMen.length === 0) {
+      alert('⚠️ কোনো ডেলিভারিম্যান পাওয়া যায়নি! আগে সেটিংস থেকে ডেলিভারিম্যান যুক্ত করুন।');
+      return;
+    }
+
+    currentTargetOrderId = String(orderId);
+    const curDriver = order.assignedVanMan || order.deliveryMan || '';
+
+    document.getElementById('ice-shift-modal-info').innerHTML =
+      `অর্ডার নং: <strong>#${currentTargetOrderId}</strong> | দোকান: <strong>${order.shopName || order.customerName || '-'}</strong><br>` +
+      `মোট বিল: <strong>৳${order.netTotal || 0}</strong>` +
+      (curDriver
+        ? `<br><span style="color:#b45309;">বর্তমানে নির্ধারিত: <b>🚐 ${curDriver}</b> (অন্যজনকে দিলে এনার তালিকা থেকে মুছে যাবে)</span>`
+        : `<br><span style="color:#0369a1;">এখনো কোনো ডেলিভারিম্যানকে দেওয়া হয়নি।</span>`);
+
+    const sel = document.getElementById('ice-shift-target-vanman');
+    sel.innerHTML = allVanMen.map(name => {
+      const stObj = (iceDB.staffUsers || []).find(s => s.name === name);
+      const routeTag = (stObj && stObj.route) ? ` [${stObj.route}]` : '';
+      return `<option value="${name}" ${curDriver === name ? 'selected' : ''}>🚐 ${name}${routeTag}</option>`;
+    }).join('');
+
+    document.getElementById('ice-shift-order-modal').style.display = 'flex';
+  };
+
+  // ৩. শিফট / ট্রান্সফার কনফার্ম ও ক্লাউডে আপডেট করা
+  window.iceConfirmDirectShiftOrTransfer = function() {
+    const order = (iceDB.shopOnlineOrders || []).find(o => String(o.orderId || o.id) === String(currentTargetOrderId));
+    if (!order) return;
+
+    const newDriver = document.getElementById('ice-shift-target-vanman')?.value || '';
+    if (!newDriver) return;
+
+    const oldDriver = order.assignedVanMan || order.deliveryMan || '';
+    if (oldDriver === newDriver && order.status === 'shifted') {
+      alert(`ℹ️ এই অর্ডারটি ইতিমধ্যেই "${newDriver}"-কে দেওয়া আছে!`);
+      return;
+    }
+
+    order.previousVanMan = oldDriver;
+    order.assignedVanMan = newDriver;
+    order.deliveryMan = newDriver;
+    order.status = 'shifted';
+    order.shiftedAt = new Date().toLocaleString('bn-BD');
+    order.updatedAt = Date.now();
+
+    document.getElementById('ice-shift-order-modal').style.display = 'none';
+    iceSaveDB();
+
+    if (oldDriver && oldDriver !== newDriver) {
+      alert(`✅ সফলভাবে ট্রান্সফার হয়েছে!\n• "${oldDriver}"-এর তালিকা থেকে অর্ডারটি মুছে ফেলা হয়েছে।\n• নতুন ডেলিভারিম্যান "${newDriver}"-কে অর্ডারটি দেওয়া হয়েছে।`);
+    } else {
+      alert(`✅ অর্ডার #${currentTargetOrderId} ডেলিভারিম্যান "${newDriver}"-কে শিফট করা হয়েছে!`);
+    }
+  };
+
+  // ৪. রেন্ডার হওয়ার পর টেবিলের প্রতিটি সারিতে সরাসরি '🚐 শিফট / ট্রান্সফার' বাটন বসিয়ে দেওয়া
+  const prevRenderOrders = window.iceRenderOnlineOrdersList;
+  window.iceRenderOnlineOrdersList = function() {
+    if (typeof prevRenderOrders === 'function') prevRenderOrders();
+
+    const tbody = document.getElementById('ice-online-orders-tbody');
+    if (!tbody) return;
+
+    Array.from(tbody.rows).forEach(row => {
+      if (row.cells.length < 6) return;
+      const idText = row.cells[0]?.innerText || '';
+      const idMatch = idText.match(/#([^\s\n]+)/);
+      if (!idMatch) return;
+
+      const oid = idMatch[1].trim();
+      const order = (iceDB.shopOnlineOrders || []).find(o => String(o.orderId || o.id) === oid);
+      if (!order) return;
+
+      const statusCell = row.cells[4];
+      const actionCell = row.cells[5];
+      if (!actionCell) return;
+
+      const curDriver = order.assignedVanMan || order.deliveryMan || '';
+      const st = order.status || 'pending';
+
+      // স্ট্যাটাস কলামে ডেলিভারিম্যানের নাম স্পষ্ট দেখানো
+      if (st !== 'cancelled' && st !== 'delivered' && statusCell) {
+        statusCell.innerHTML = curDriver
+          ? `<span class="ice-badge ib-blue">🚐 ${curDriver}</span>`
+          : `<span class="ice-badge ib-amber">⏳ পেন্ডিং</span>`;
+      }
+
+      // অ্যাকশন কলামে সবসময় '🚐 শিফট / 🔄 ট্রান্সফার' বাটন নিশ্চিত করা (ডেলিভারি সম্পন্ন না হওয়া পর্যন্ত)
+      if (st !== 'delivered' && !actionCell.querySelector('.ice-direct-shift-btn')) {
+        const shiftBtn = document.createElement('button');
+        shiftBtn.type = 'button';
+        shiftBtn.className = 'btn btn-primary btn-sm ice-direct-shift-btn';
+        shiftBtn.style.cssText = curDriver ? 'background:#7c3aed; margin-right:4px;' : 'background:#0284c7; margin-right:4px;';
+        shiftBtn.innerText = curDriver ? '🔄 ট্রান্সফার' : '🚐 শিফট';
+        shiftBtn.title = curDriver ? `বর্তমানে ${curDriver}-এর কাছে আছে — অন্যজনকে দিন` : 'ডেলিভারিম্যানকে শিফট করুন';
+        shiftBtn.onclick = function() {
+          window.iceOpenDirectShiftModal(oid);
+        };
+        actionCell.insertBefore(shiftBtn, actionCell.firstChild);
+      }
+    });
+  };
+
+  setTimeout(function() {
+    if (typeof window.iceRenderOnlineOrdersList === 'function') {
+      window.iceRenderOnlineOrdersList();
+    }
+  }, 1600);
+})();
+</script>
 
 </body>
 </html>
