@@ -34084,6 +34084,98 @@ setTimeout(function initIceCreamModuleFinal() {
   }, 2600);
 })();
 </script>
+<!-- ==================== দোকানদার পোর্টালে ডেলিভারিম্যানের মোবাইল নম্বর দেখানোর আপডেট ==================== -->
+<script>
+(function showDeliverymanPhoneInExistingShopPortal() {
+  const bnToEn = { '০':'0','১':'1','২':'2','৩':'3','৪':'4','৫':'5','৬':'6','৭':'7','৮':'8','৯':'9' };
+  function cleanNum(raw) {
+    return String(raw || '').replace(/[০-৯]/g, d => bnToEn[d]).replace(/[^0-9]/g, '').trim();
+  }
+
+  // স্টাফ তালিকা থেকে ডেলিভারিম্যানের নাম অনুযায়ী মোবাইল নম্বর বের করা
+  function findStaffPhoneByName(manName) {
+    if (!manName || typeof window.iceDB === 'undefined') return '';
+    const target = String(manName).replace(/^🚐\s*/, '').trim().toLowerCase();
+    const staff = (iceDB.staffUsers || []).find(s => String(s.name || '').trim().toLowerCase() === target);
+    return staff ? cleanNum(staff.phone || staff.pin || '') : '';
+  }
+
+  // দোকানদার পোর্টালের স্ক্রিনে ডেলিভারিম্যানের নামের সাথে তার মোবাইল নম্বর যুক্ত করা
+  function injectPhoneIntoShopPortal() {
+    const portal = document.getElementById('ice-shopkeeper-portal-app');
+    if (!portal || typeof window.iceDB === 'undefined') return;
+
+    const loggedId = sessionStorage.getItem('ice_shop_portal_cust_id');
+    if (!loggedId) return;
+
+    // দোকানদারের অর্ডারগুলো খুঁজে বের করা (যেগুলোতে ডেলিভারিম্যান অ্যাসাইন করা আছে)
+    const possibleArrays = [
+      iceDB.shopOrders,
+      iceDB.onlineOrders,
+      iceDB.customerOrders,
+      iceDB.orders
+    ].filter(Array.isArray);
+
+    const assignedDrivers = [];
+    possibleArrays.forEach(arr => {
+      arr.forEach(ord => {
+        const cId = ord.customerId || ord.custId || ord.shopId;
+        if (String(cId) === String(loggedId)) {
+          const manName = ord.assignedMan || ord.deliveryMan || ord.driverName || ord.staffName || '';
+          const phone = cleanNum(ord.assignedPhone || ord.deliveryManPhone || ord.driverPhone || findStaffPhoneByName(manName));
+          if (manName && phone) {
+            assignedDrivers.push({ name: manName.trim(), phone: phone });
+          }
+        }
+      });
+    });
+
+    if (assignedDrivers.length === 0) return;
+
+    // পোর্টালের ভেতরে যেখানে ডেলিভারিম্যানের নাম লেখা আছে, সেখানে মোবাইল নম্বর বসিয়ে দেওয়া
+    const walker = document.createTreeWalker(portal, NodeFilter.SHOW_TEXT, null, false);
+    let node;
+    const nodesToUpdate = [];
+
+    while ((node = walker.nextNode())) {
+      const txt = node.nodeValue || '';
+      assignedDrivers.forEach(drv => {
+        if (txt.includes(drv.name) && !txt.includes(drv.phone)) {
+          nodesToUpdate.push({ node, drv });
+        }
+      });
+    }
+
+    nodesToUpdate.forEach(({ node, drv }) => {
+      const parent = node.parentElement;
+      if (!parent || parent.querySelector('.injected-driver-phone')) return;
+
+      const phoneTag = document.createElement('span');
+      phoneTag.className = 'injected-driver-phone';
+      phoneTag.style.cssText = 'display:inline-block; margin-left:6px; color:#0369a1; font-weight:800; font-size:13.5px;';
+      phoneTag.innerText = `(📱 ${drv.phone})`;
+      parent.appendChild(phoneTag);
+
+      // যদি কল নাও বাটন থাকে এবং তাতে নম্বর না বসানো থাকে, তবে কল নাও বাটনের লিংকও ঠিক করে দেওয়া
+      const cardContainer = parent.closest('div');
+      if (cardContainer) {
+        const callBtn = cardContainer.querySelector('a[href^="tel:"], button');
+        if (callBtn && callBtn.tagName === 'A' && (callBtn.getAttribute('href') === 'tel:' || callBtn.getAttribute('href') === 'tel:#')) {
+          callBtn.setAttribute('href', 'tel:' + drv.phone);
+        }
+      }
+    });
+  }
+
+  // পোর্টালের স্ক্রিন আপডেট বা রিফ্রেশ হলেই স্বয়ংক্রিয়ভাবে নম্বর দেখানো
+  const portalEl = document.getElementById('ice-shopkeeper-portal-app');
+  if (portalEl) {
+    const obs = new MutationObserver(() => injectPhoneIntoShopPortal());
+    obs.observe(portalEl, { childList: true, subtree: true });
+  }
+  setInterval(injectPhoneIntoShopPortal, 1200);
+})();
+</script>
 
 </body>
 </html>
