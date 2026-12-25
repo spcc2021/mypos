@@ -33747,128 +33747,100 @@ setTimeout(function initIceCreamModuleFinal() {
   }, 800);
 })();
 </script>
-<!-- ==================== আইসক্রিম মাস্টার আপগ্রেড: ডেলিভারিম্যান নম্বর + দোকানদার অর্ডার ম্যানেজমেন্ট ==================== -->
+<!-- ==================== আইসক্রিম মাস্টার আপগ্রেড (৫ পার্ট) ==================== -->
 <script>
-(function initIceCreamMasterOrderAndStaffSuite() {
-  if (typeof window.iceDB === 'undefined') return;
-
-  const bnToEnDigits = { '০':'0','১':'1','২':'2','৩':'3','৪':'4','৫':'5','৬':'6','৭':'7','৮':'8','৯':'9' };
-  function cleanDigits(str) {
-    return String(str || '').replace(/[০-৯]/g, d => bnToEnDigits[d]).replace(/[^0-9+]/g, '').trim();
-  }
-
-  // সব সম্ভাব্য অর্ডার অ্যারে থেকে দোকানদারের অর্ডারগুলো একসাথে পাওয়া
-  function getAllShopkeeperOrders() {
+window.iceMasterSuite = {
+  cleanDigits: function(str) {
+    const bn = { '০':'0','১':'1','২':'2','৩':'3','৪':'4','৫':'5','৬':'6','৭':'7','৮':'8','৯':'9' };
+    return String(str || '').replace(/[০-৯]/g, d => bn[d]).replace(/[^0-9+]/g, '').trim();
+  },
+  getOrderKey: function(o) {
+    return String(o.orderNo || o.id || '');
+  },
+  getAllOrders: function() {
+    if (typeof window.iceDB === 'undefined') return [];
     if (!Array.isArray(iceDB.shopOrders)) iceDB.shopOrders = [];
-    if (Array.isArray(iceDB.onlineOrders) && iceDB.onlineOrders.length > 0) {
+    if (Array.isArray(iceDB.onlineOrders)) {
       iceDB.onlineOrders.forEach(o => {
-        if (!iceDB.shopOrders.some(x => String(x.id) === String(o.id))) {
+        const k = this.getOrderKey(o);
+        if (k && !iceDB.shopOrders.some(x => this.getOrderKey(x) === k)) {
           iceDB.shopOrders.push(o);
         }
       });
     }
     return iceDB.shopOrders;
-  }
-
-  function getStaffPhoneByName(name) {
-    if (!name) return '';
-    const clean = String(name).trim().toLowerCase();
-    const st = (iceDB.staffUsers || []).find(s => s.name && s.name.trim().toLowerCase() === clean);
+  },
+  getStaffPhone: function(name) {
+    if (!name || typeof window.iceDB === 'undefined') return '';
+    const target = String(name).trim().toLowerCase();
+    const st = (iceDB.staffUsers || []).find(s => s.name && s.name.trim().toLowerCase() === target);
     return (st && st.phone) ? String(st.phone).trim() : '';
   }
-
-  // =========================================================================
-  // ১. মালিক মোডে ডেলিভারিম্যানের নাম, মোবাইল নম্বর যোগ, এডিট ও ডিলিট (সেটিংস ট্যাবে)
-  // =========================================================================
-  function setupStaffPhoneEditDeleteUI() {
+};
+</script>
+<script>
+(function initPart2StaffPhoneEditDelete() {
+  function setupStaffUI() {
     const routeInp = document.getElementById('ice-new-staff-route');
     if (routeInp && !document.getElementById('ice-new-staff-phone')) {
       const gridBox = routeInp.closest('.ice-grid-3') || routeInp.parentElement.parentElement;
       if (gridBox) {
         gridBox.classList.remove('ice-grid-3');
         gridBox.classList.add('ice-grid-4');
-
-        const phoneDiv = document.createElement('div');
-        phoneDiv.innerHTML = `
-          <label style="font-size:12px; font-weight:bold;">মোবাইল নম্বর *</label>
-          <input type="text" id="ice-new-staff-phone" placeholder="017XXXXXXXX">
-        `;
-        gridBox.insertBefore(phoneDiv, routeInp.parentElement);
+        const div = document.createElement('div');
+        div.innerHTML = '<label style="font-size:12px; font-weight:bold;">মোবাইল নম্বর *</label><input type="text" id="ice-new-staff-phone" placeholder="017XXXXXXXX">';
+        gridBox.insertBefore(div, routeInp.parentElement);
       }
     }
-
     const tbody = document.getElementById('ice-staff-users-tbody');
-    const headRow = tbody?.closest('table')?.querySelector('thead tr');
-    if (headRow && !headRow.innerHTML.includes('মোবাইল')) {
+    const tr = tbody?.closest('table')?.querySelector('thead tr');
+    if (tr && !tr.innerHTML.includes('মোবাইল')) {
       const th = document.createElement('th');
       th.innerText = 'মোবাইল নম্বর';
-      headRow.insertBefore(th, headRow.cells[1]);
+      tr.insertBefore(th, tr.cells[1]);
     }
   }
 
   window.iceAddStaffUser = function() {
-    const nameEl = document.getElementById('ice-new-staff-name');
-    const phoneEl = document.getElementById('ice-new-staff-phone');
-    const pinEl = document.getElementById('ice-new-staff-pin');
-    const routeEl = document.getElementById('ice-new-staff-route');
+    const name = (document.getElementById('ice-new-staff-name')?.value || '').trim();
+    const phone = iceMasterSuite.cleanDigits(document.getElementById('ice-new-staff-phone')?.value || '');
+    const pin = (document.getElementById('ice-new-staff-pin')?.value || '').trim();
+    const route = (document.getElementById('ice-new-staff-route')?.value || '').trim();
 
-    const name = (nameEl?.value || '').trim();
-    const phone = cleanDigits(phoneEl?.value || '');
-    const pin = (pinEl?.value || '').trim();
-    const route = (routeEl?.value || '').trim();
-
-    if (!name || pin.length < 4) {
-      alert('⚠️ ডেলিভারিম্যানের নাম এবং কমপক্ষে ৪ সংখ্যার পিন দিন!');
-      return;
-    }
+    if (!name || pin.length < 4) return alert('⚠️ নাম ও কমপক্ষে ৪ সংখ্যার পিন দিন!');
     if (pin === iceDB.settings.ownerPin || (iceDB.staffUsers || []).some(s => s.pin === pin)) {
-      alert('⚠️ এই পিনটি ইতিমধ্যেই ব্যবহৃত হচ্ছে! অন্য পিন দিন।');
-      return;
+      return alert('⚠️ এই পিনটি ইতিমধ্যেই ব্যবহৃত হচ্ছে!');
     }
-    if ((iceDB.staffUsers || []).some(s => s.name.trim().toLowerCase() === name.toLowerCase())) {
-      alert('⚠️ এই নামে ইতিমধ্যেই একজন ডেলিভারিম্যান যুক্ত আছেন!');
-      return;
-    }
-
     if (!Array.isArray(iceDB.staffUsers)) iceDB.staffUsers = [];
     iceDB.staffUsers.push({ id: Date.now(), name, phone, pin, route });
 
-    if (nameEl) nameEl.value = '';
-    if (phoneEl) phoneEl.value = '';
-    if (pinEl) pinEl.value = '';
-    if (routeEl) routeEl.value = '';
-
+    ['ice-new-staff-name','ice-new-staff-phone','ice-new-staff-pin','ice-new-staff-route'].forEach(id => {
+      const el = document.getElementById(id);
+      if (el) el.value = '';
+    });
     iceSaveDB();
-    alert(`✅ ডেলিভারিম্যান "${name}" সফলভাবে যুক্ত হয়েছে!`);
+    alert('✅ ডেলিভারিম্যান "' + name + '" যুক্ত হয়েছে!');
   };
 
-  function ensureStaffEditModal() {
-    if (document.getElementById('ice-staff-edit-popup')) return;
-    document.body.insertAdjacentHTML('beforeend', `
-      <div id="ice-staff-edit-popup" style="display:none; position:fixed; inset:0; background:rgba(15,23,42,0.8); z-index:999999; align-items:center; justify-content:center; padding:15px;">
-        <div style="background:#fff; border-radius:12px; width:100%; max-width:410px; padding:18px; box-shadow:0 15px 35px rgba(0,0,0,0.4);">
-          <div style="display:flex; justify-content:space-between; align-items:center; border-bottom:2px solid #e2e8f0; padding-bottom:8px; margin-bottom:12px;">
-            <h3 style="margin:0; font-size:17px; color:#1e40af;">✏️ ডেলিভারিম্যান তথ্য এডিট</h3>
-            <button type="button" class="btn btn-danger btn-sm" onclick="document.getElementById('ice-staff-edit-popup').style.display='none'">✕</button>
-          </div>
-          <input type="hidden" id="ice-st-ed-id">
-          <div style="display:flex; flex-direction:column; gap:10px;">
-            <div><label style="font-size:12px; font-weight:bold;">ডেলিভারিম্যানের নাম *</label><input type="text" id="ice-st-ed-name"></div>
-            <div><label style="font-size:12px; font-weight:bold;">মোবাইল নম্বর *</label><input type="text" id="ice-st-ed-phone" placeholder="017XXXXXXXX"></div>
-            <div><label style="font-size:12px; font-weight:bold;">লগইন পিন (৪-৬ সংখ্যা) *</label><input type="text" id="ice-st-ed-pin" maxlength="6"></div>
-            <div><label style="font-size:12px; font-weight:bold;">নির্দিষ্ট রুট / বাজার</label><input type="text" id="ice-st-ed-route"></div>
-          </div>
-          <div style="display:flex; gap:8px; justify-content:flex-end; margin-top:14px;">
-            <button type="button" class="btn btn-danger" onclick="document.getElementById('ice-staff-edit-popup').style.display='none'">বাতিল</button>
-            <button type="button" class="btn btn-success" onclick="iceSaveEditedStaff()">💾 আপডেট সেভ করুন</button>
-          </div>
-        </div>
-      </div>
-    `);
-  }
-
   window.iceOpenStaffEditPopup = function(id) {
-    ensureStaffEditModal();
+    if (!document.getElementById('ice-staff-edit-popup')) {
+      document.body.insertAdjacentHTML('beforeend',
+        '<div id="ice-staff-edit-popup" style="display:none; position:fixed; inset:0; background:rgba(15,23,42,0.8); z-index:999999; align-items:center; justify-content:center; padding:15px;">' +
+        '<div style="background:#fff; border-radius:12px; width:100%; max-width:400px; padding:18px;">' +
+        '<h3 style="margin:0 0 12px 0; color:#1e40af;">✏️ ডেলিভারিম্যান এডিট</h3>' +
+        '<input type="hidden" id="ice-st-ed-id">' +
+        '<div style="display:flex; flex-direction:column; gap:8px;">' +
+        '<input type="text" id="ice-st-ed-name" placeholder="নাম">' +
+        '<input type="text" id="ice-st-ed-phone" placeholder="মোবাইল নম্বর">' +
+        '<input type="text" id="ice-st-ed-pin" placeholder="পিন" maxlength="6">' +
+        '<input type="text" id="ice-st-ed-route" placeholder="রুট">' +
+        '</div>' +
+        '<div style="display:flex; gap:8px; justify-content:flex-end; margin-top:12px;">' +
+        '<button type="button" class="btn btn-danger" onclick="document.getElementById(\'ice-staff-edit-popup\').style.display=\'none\'">বাতিল</button>' +
+        '<button type="button" class="btn btn-success" onclick="iceSaveEditedStaff()">💾 সেভ</button>' +
+        '</div></div></div>'
+      );
+    }
     const st = (iceDB.staffUsers || []).find(s => String(s.id) === String(id));
     if (!st) return;
     document.getElementById('ice-st-ed-id').value = st.id;
@@ -33881,400 +33853,304 @@ setTimeout(function initIceCreamModuleFinal() {
 
   window.iceSaveEditedStaff = function() {
     const id = document.getElementById('ice-st-ed-id')?.value;
-    const newName = (document.getElementById('ice-st-ed-name')?.value || '').trim();
-    const newPhone = cleanDigits(document.getElementById('ice-st-ed-phone')?.value || '');
-    const newPin = (document.getElementById('ice-st-ed-pin')?.value || '').trim();
-    const newRoute = (document.getElementById('ice-st-ed-route')?.value || '').trim();
-
-    if (!newName || newPin.length < 4) {
-      alert('⚠️ নাম এবং কমপক্ষে ৪ সংখ্যার পিন দিন!');
-      return;
-    }
-    if (newPin === iceDB.settings.ownerPin || (iceDB.staffUsers || []).some(s => String(s.id) !== String(id) && s.pin === newPin)) {
-      alert('⚠️ এই পিনটি অন্য একজন ব্যবহার করছেন!');
-      return;
-    }
-
     const st = (iceDB.staffUsers || []).find(s => String(s.id) === String(id));
     if (!st) return;
-
-    const oldName = st.name;
-    st.name = newName;
-    st.phone = newPhone;
-    st.pin = newPin;
-    st.route = newRoute;
-
-    if (oldName !== newName) {
-      (iceDB.sales || []).forEach(s => { if (s.deliveryMan === oldName) s.deliveryMan = newName; });
-      (iceDB.vanLoads || []).forEach(v => { if (v.vanMan === oldName) v.vanMan = newName; });
-      (iceDB.deliverymanLedger || []).forEach(l => { if (l.vanMan === oldName) l.vanMan = newName; });
-      getAllShopkeeperOrders().forEach(o => {
-        if (o.assignedTo === oldName) o.assignedTo = newName;
-        if (o.deliveryMan === oldName) o.deliveryMan = newName;
-      });
-    }
-
+    st.name = (document.getElementById('ice-st-ed-name')?.value || '').trim();
+    st.phone = iceMasterSuite.cleanDigits(document.getElementById('ice-st-ed-phone')?.value || '');
+    st.pin = (document.getElementById('ice-st-ed-pin')?.value || '').trim();
+    st.route = (document.getElementById('ice-st-ed-route')?.value || '').trim();
     document.getElementById('ice-staff-edit-popup').style.display = 'none';
     iceSaveDB();
-    alert(`✅ ডেলিভারিম্যান "${newName}"-এর তথ্য আপডেট হয়েছে!`);
+    alert('✅ তথ্য আপডেট হয়েছে!');
   };
 
   window.iceDeleteStaffUser = function(id) {
-    const st = (iceDB.staffUsers || []).find(s => String(s.id) === String(id));
-    if (!st) return;
-    if (!confirm(`⚠️ আপনি কি নিশ্চিত ডেলিভারিম্যান "${st.name}" কে তালিকা থেকে ডিলিট করতে চান?`)) return;
+    if (!confirm('⚠️ ডেলিভারিম্যান ডিলিট করতে চান?')) return;
     iceDB.staffUsers = (iceDB.staffUsers || []).filter(s => String(s.id) !== String(id));
     iceSaveDB();
   };
 
-  function renderStaffTableWithPhone() {
-    setupStaffPhoneEditDeleteUI();
+  window.renderStaffTableWithPhone = function() {
+    setupStaffUI();
     const tbody = document.getElementById('ice-staff-users-tbody');
-    if (!tbody) return;
+    if (!tbody || typeof window.iceDB === 'undefined') return;
     const list = iceDB.staffUsers || [];
-    if (list.length === 0) {
-      tbody.innerHTML = '<tr><td colspan="5" style="text-align:center; color:#64748b;">কোনো ডেলিভারিম্যান যুক্ত নেই।</td></tr>';
+    if (!list.length) {
+      tbody.innerHTML = '<tr><td colspan="5" style="text-align:center;">কোনো ডেলিভারিম্যান নেই</td></tr>';
       return;
     }
-    tbody.innerHTML = list.map(s => `
-      <tr>
-        <td><strong>🚐 ${s.name}</strong></td>
-        <td>${s.phone ? `<a href="tel:${s.phone}" style="color:#0284c7; font-weight:bold; text-decoration:none;">📞 ${s.phone}</a>` : '<span style="color:#94a3b8;">নেই</span>'}</td>
-        <td><span class="ice-badge ib-purple">${s.pin}</span></td>
-        <td>${s.route || 'সব রুট'}</td>
-        <td style="white-space:nowrap;">
-          <button type="button" class="btn btn-warning btn-sm" onclick="iceOpenStaffEditPopup('${s.id}')">✏️ এডিট</button>
-          <button type="button" class="btn btn-danger btn-sm" onclick="iceDeleteStaffUser('${s.id}')">🗑️ ডিলিট</button>
-        </td>
-      </tr>
-    `).join('');
-  }
+    tbody.innerHTML = list.map(s =>
+      '<tr>' +
+      '<td><strong>🚐 ' + s.name + '</strong></td>' +
+      '<td>' + (s.phone ? '<a href="tel:' + s.phone + '" style="color:#0284c7; font-weight:bold;">📞 ' + s.phone + '</a>' : 'নেই') + '</td>' +
+      '<td><span class="ice-badge ib-purple">' + s.pin + '</span></td>' +
+      '<td>' + (s.route || 'সব রুট') + '</td>' +
+      '<td><button type="button" class="btn btn-warning btn-sm" onclick="iceOpenStaffEditPopup(\'' + s.id + '\')">✏️ এডিট</button> ' +
+      '<button type="button" class="btn btn-danger btn-sm" onclick="iceDeleteStaffUser(\'' + s.id + '\')">🗑️ ডিলিট</button></td>' +
+      '</tr>'
+    ).join('');
+  };
+})();
+</script>
+<script>
+window.updateShopkeeperPortalCardsOnce = function() {
+  const portal = document.getElementById('ice-shopkeeper-portal-app');
+  if (!portal || typeof window.iceDB === 'undefined') return;
 
-  // =========================================================================
-  // ২. দোকানদার পোর্টালে ডেলিভারিম্যানের মোবাইল নম্বর, কল বাটন ও বাতিলের কারণ প্রদর্শন
-  // =========================================================================
-  function updateShopkeeperPortalCardsOnce() {
-    const portal = document.getElementById('ice-shopkeeper-portal-app');
-    if (!portal) return;
+  const staffList = (iceDB.staffUsers || []).filter(s => s.name);
+  const allOrders = iceMasterSuite.getAllOrders();
 
-    const staffList = (iceDB.staffUsers || []).filter(s => s.name);
-    const allOrders = getAllShopkeeperOrders();
+  portal.querySelectorAll('span, div, p, b, strong, small').forEach(el => {
+    if (el.children.length > 0) return;
+    const txt = (el.textContent || '').trim();
+    if (!txt || txt.length > 90) return;
 
-    // পোর্টালের ভেতরে থাকা প্রতিটি অর্ডার কার্ড (#ORD-...) খুঁজে বের করা
-    const allDivs = portal.querySelectorAll('div');
-    allDivs.forEach(card => {
-      const txt = card.textContent || '';
-      if (!txt.includes('#ORD-') || txt.includes('আমার অর্ডারের ইতিহাস')) return;
-      // শুধু মূল অর্ডার কার্ডটি নেওয়া (ভেতরের ছোট চাইল্ড ডিভ নয়)
-      if (card.parentElement && (card.parentElement.textContent || '').includes('#ORD-') && !(card.parentElement.textContent || '').includes('আমার অর্ডারের ইতিহাস')) return;
+    let card = el.parentElement;
+    while (card && card !== portal) {
+      const cTxt = card.textContent || '';
+      if (cTxt.includes('#ORD-') && !cTxt.includes('আমার অর্ডারের ইতিহাস')) break;
+      card = card.parentElement;
+    }
+    if (!card || card === portal) return;
 
-      const ordMatch = txt.match(/#(ORD-[A-Za-z0-9-]+)/);
-      const ordId = ordMatch ? ordMatch[1] : '';
-      const orderObj = allOrders.find(o => String(o.id) === String(ordId));
+    const ordMatch = (card.textContent || '').match(/#(ORD-[A-Za-z0-9-]+)/);
+    const ordNo = ordMatch ? ordMatch[1] : '';
+    const orderObj = allOrders.find(o => iceMasterSuite.getOrderKey(o) === ordNo);
 
-      // ক. ডেলিভারিম্যান অ্যাসাইন থাকলে তার মোবাইল নম্বর ও কল বাটন একবারই দেখানো
-      let assignedMan = orderObj ? (orderObj.assignedTo || orderObj.deliveryMan || orderObj.vanMan || '') : '';
-      if (!assignedMan) {
-        const vanMatch = txt.match(/ভ্যান:\s*([^\)\n]+)/);
-        if (vanMatch) assignedMan = vanMatch[1].trim();
-      }
-
-      if (assignedMan && !txt.includes('বাতিল হয়েছে')) {
-        const matchedStaff = staffList.find(st => st.name.trim().toLowerCase() === assignedMan.trim().toLowerCase());
-        const phone = (matchedStaff && matchedStaff.phone) ? matchedStaff.phone : (orderObj?.deliveryManPhone || '');
-
-        let existingBox = card.querySelector('.ice-portal-single-call-bar');
-        if (phone) {
-          const cleanPh = cleanDigits(phone);
-          const desiredHtml = `
-            <span style="font-size:13px; color:#065f46; font-weight:700;">
-              🚐 ডেলিভারিম্যান (${assignedMan}): <strong style="color:#0f172a;">${phone}</strong>
-            </span>
-            <a href="tel:${cleanPh}" style="background:#16a34a; color:#ffffff; text-decoration:none; padding:5px 12px; border-radius:6px; font-size:13px; font-weight:800; display:inline-flex; align-items:center; gap:5px;">
-              📞 কল করুন
-            </a>
-          `;
-          if (!existingBox) {
-            existingBox = document.createElement('div');
-            existingBox.className = 'ice-portal-single-call-bar';
-            existingBox.style.cssText = 'margin-top:8px; padding:7px 10px; background:#ecfdf5; border:1px solid #34d399; border-radius:8px; display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap;';
-            existingBox.innerHTML = desiredHtml;
-            card.appendChild(existingBox);
-          } else if (existingBox.innerHTML !== desiredHtml) {
-            existingBox.innerHTML = desiredHtml;
-          }
-        }
-      } else {
-        const existingBox = card.querySelector('.ice-portal-single-call-bar');
-        if (existingBox) existingBox.remove();
-      }
-
-      // খ. মালিক অর্ডার বাতিল করলে বাতিলের কারণ দোকানদারের কার্ডে দেখানো
-      if (orderObj && (orderObj.status === 'cancelled' || orderObj.status === 'rejected') && orderObj.cancelReason) {
-        let reasonBox = card.querySelector('.ice-portal-cancel-reason-bar');
-        const reasonHtml = `❌ <strong>অর্ডার বাতিলের কারণ:</strong> ${orderObj.cancelReason}`;
-        if (!reasonBox) {
-          reasonBox = document.createElement('div');
-          reasonBox.className = 'ice-portal-cancel-reason-bar';
-          reasonBox.style.cssText = 'margin-top:8px; padding:7px 10px; background:#fef2f2; border:1px solid #fca5a5; border-radius:8px; color:#991b1b; font-size:12.5px;';
-          reasonBox.innerHTML = reasonHtml;
-          card.appendChild(reasonBox);
-        } else if (reasonBox.innerHTML !== reasonHtml) {
-          reasonBox.innerHTML = reasonHtml;
+    if (orderObj && (orderObj.status === 'cancelled' || orderObj.status === 'rejected')) {
+      const oldCall = card.querySelector('.ice-portal-single-call-bar');
+      if (oldCall) oldCall.remove();
+      if (orderObj.cancelReason) {
+        let rBox = card.querySelector('.ice-portal-cancel-reason-bar');
+        const rHtml = '❌ <strong>বাতিলের কারণ:</strong> ' + orderObj.cancelReason;
+        if (!rBox) {
+          rBox = document.createElement('div');
+          rBox.className = 'ice-portal-cancel-reason-bar';
+          rBox.style.cssText = 'margin-top:8px; padding:7px 10px; background:#fef2f2; border:1px solid #fca5a5; border-radius:8px; color:#991b1b; font-size:12.5px;';
+          rBox.innerHTML = rHtml;
+          card.appendChild(rBox);
+        } else if (rBox.innerHTML !== rHtml) {
+          rBox.innerHTML = rHtml;
         }
       }
-    });
+      return;
+    }
+
+    let assignedMan = orderObj ? (orderObj.assignedTo || orderObj.deliveryMan || orderObj.vanMan || '') : '';
+    if (!assignedMan && txt.includes('ভ্যান:')) {
+      const m = txt.match(/ভ্যান:\s*([^\)\n]+)/);
+      if (m) assignedMan = m[1].trim();
+    }
+    if (!assignedMan) {
+      const stMatch = staffList.find(st => txt.toLowerCase().includes(st.name.trim().toLowerCase()));
+      if (stMatch) assignedMan = stMatch.name;
+    }
+
+    if (assignedMan && !(card.textContent || '').includes('বাতিল হয়েছে')) {
+      const phone = iceMasterSuite.getStaffPhone(assignedMan) || (orderObj?.deliveryManPhone || '');
+      let existingBox = card.querySelector('.ice-portal-single-call-bar');
+      if (phone) {
+        const cleanPh = iceMasterSuite.cleanDigits(phone);
+        const desiredHtml =
+          '<span style="font-size:13px; color:#065f46; font-weight:700;">🚐 ডেলিভারিম্যান (' + assignedMan + '): <strong style="color:#0f172a;">' + phone + '</strong></span>' +
+          '<a href="tel:' + cleanPh + '" style="background:#16a34a; color:#ffffff; text-decoration:none; padding:5px 12px; border-radius:6px; font-size:13px; font-weight:800;">📞 কল করুন</a>';
+        if (!existingBox) {
+          existingBox = document.createElement('div');
+          existingBox.className = 'ice-portal-single-call-bar';
+          existingBox.style.cssText = 'margin-top:8px; padding:7px 10px; background:#ecfdf5; border:1px solid #34d399; border-radius:8px; display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap;';
+          existingBox.innerHTML = desiredHtml;
+          card.appendChild(existingBox);
+        } else if (existingBox.innerHTML !== desiredHtml) {
+          existingBox.innerHTML = desiredHtml;
+        }
+      }
+    }
+  });
+};
+</script>
+<script>
+window.iceApproveAndTransferShopOrder = function(orderKey) {
+  const ord = iceMasterSuite.getAllOrders().find(o => iceMasterSuite.getOrderKey(o) === String(orderKey));
+  if (!ord) return alert('⚠️ অর্ডারটি পাওয়া যায়নি!');
+  const sel = document.getElementById('ice-ord-assign-' + orderKey);
+  const chosenMan = sel ? sel.value.trim() : (ord.assignedTo || '');
+  if (!chosenMan) return alert('⚠️ আগে ডেলিভারিম্যান নির্বাচন করুন!');
+
+  const manPhone = iceMasterSuite.getStaffPhone(chosenMan);
+  ord.status = 'approved';
+  ord.assignedTo = chosenMan;
+  ord.deliveryMan = chosenMan;
+  ord.vanMan = chosenMan;
+  ord.deliveryManPhone = manPhone;
+  ord.cancelReason = '';
+
+  if (Array.isArray(iceDB.onlineOrders)) {
+    const o2 = iceDB.onlineOrders.find(x => iceMasterSuite.getOrderKey(x) === String(orderKey));
+    if (o2) Object.assign(o2, ord);
+  }
+  iceSaveDB();
+  renderOwnerShopOrdersManager();
+  alert('✅ অর্ডার #' + orderKey + ' ডেলিভারিম্যান "' + chosenMan + '"-কে ট্রান্সফার হয়েছে!');
+};
+
+window.iceCancelShopOrderWithReason = function(orderKey) {
+  const ord = iceMasterSuite.getAllOrders().find(o => iceMasterSuite.getOrderKey(o) === String(orderKey));
+  if (!ord) return alert('⚠️ অর্ডারটি পাওয়া যায়নি!');
+  const reason = prompt('❌ অর্ডার #' + orderKey + ' বাতিল করার কারণ লিখুন:', ord.cancelReason || 'স্টক সাময়িকভাবে শেষ');
+  if (reason === null) return;
+  if (!reason.trim()) return alert('⚠️ বাতিলের কারণ অবশ্যই লিখতে হবে!');
+
+  ord.status = 'cancelled';
+  ord.cancelReason = reason.trim();
+  if (Array.isArray(iceDB.onlineOrders)) {
+    const o2 = iceDB.onlineOrders.find(x => iceMasterSuite.getOrderKey(x) === String(orderKey));
+    if (o2) Object.assign(o2, ord);
+  }
+  iceSaveDB();
+  renderOwnerShopOrdersManager();
+  alert('❌ অর্ডার #' + orderKey + ' বাতিল হয়েছে!');
+};
+
+window.iceDeleteShopOrderPermanent = function(orderKey) {
+  if (!confirm('🗑️ অর্ডার #' + orderKey + ' স্থায়ীভাবে ডিলিট করতে চান?')) return;
+  if (Array.isArray(iceDB.shopOrders)) iceDB.shopOrders = iceDB.shopOrders.filter(o => iceMasterSuite.getOrderKey(o) !== String(orderKey));
+  if (Array.isArray(iceDB.onlineOrders)) iceDB.onlineOrders = iceDB.onlineOrders.filter(o => iceMasterSuite.getOrderKey(o) !== String(orderKey));
+  iceSaveDB();
+  renderOwnerShopOrdersManager();
+  alert('🗑️ অর্ডার #' + orderKey + ' ডিলিট হয়েছে!');
+};
+
+window.renderOwnerShopOrdersManager = function() {
+  const pullMenu = document.getElementById('ice-pulldown-menu');
+  const mount = document.getElementById('ice-subtabs-mount');
+  if (!pullMenu || !mount || typeof window.iceDB === 'undefined') return;
+
+  if (!document.getElementById('ice-menu-btn-shop-orders')) {
+    const btn = document.createElement('button');
+    btn.id = 'ice-menu-btn-shop-orders';
+    btn.type = 'button';
+    btn.className = 'ice-nav-btn ice-owner-only';
+    btn.innerHTML = '📦 দোকানদারের অর্ডার ও ট্রান্সফার';
+    btn.onclick = function() {
+      iceSelectDropTab('ice-owner-shop-orders', this);
+      renderOwnerShopOrdersManager();
+    };
+    pullMenu.insertBefore(btn, pullMenu.firstChild);
   }
 
-  // =========================================================================
-  // ৩. মালিক মোডে দোকানদারের সকল অর্ডারের স্থায়ী তালিকা, ফিল্টার ও কারণসহ বাতিল ক্ষমতা
-  // =========================================================================
-  function setupOwnerShopOrdersTab() {
-    const pullMenu = document.getElementById('ice-pulldown-menu');
-    const mount = document.getElementById('ice-subtabs-mount');
-    if (!pullMenu || !mount) return;
-
-    if (!document.getElementById('ice-menu-btn-shop-orders')) {
-      const btn = document.createElement('button');
-      btn.id = 'ice-menu-btn-shop-orders';
-      btn.type = 'button';
-      btn.className = 'ice-nav-btn ice-owner-only';
-      btn.innerHTML = '📦 দোকানদারের অর্ডার ও ট্রান্সফার';
-      btn.onclick = function() {
-        iceSelectDropTab('ice-owner-shop-orders', this);
-        renderOwnerShopOrdersManager();
-      };
-      pullMenu.insertBefore(btn, pullMenu.firstChild);
-    }
-
-    if (!document.getElementById('ice-owner-shop-orders')) {
-      const today = typeof iceTodayStr === 'function' ? iceTodayStr() : new Date().toISOString().split('T')[0];
-      mount.insertAdjacentHTML('beforeend', `
-        <div id="ice-owner-shop-orders" class="ice-subtab">
-          <div class="card" style="border-top:4px solid #0284c7;">
-            <div class="card-header">
-              <h2>📦 দোকানদারের সকল অর্ডার, ডেলিভারিম্যান ট্রান্সফার ও বাতিল ম্যানেজমেন্ট</h2>
-              <span class="ice-badge ib-blue" id="ice-ord-mgr-count">মোট অর্ডার: 0</span>
-            </div>
-
-            <!-- দীর্ঘ লাইন এড়াতে স্মার্ট ফিল্টার বার -->
-            <div class="ice-grid-4" style="background:#f8fafc; border:1px solid #cbd5e1; padding:10px; border-radius:8px; margin-bottom:12px;">
-              <div>
-                <label style="font-size:11.5px; font-weight:bold;">📅 তারিখ ফিল্টার</label>
-                <div style="display:flex; gap:4px;">
-                  <input type="date" id="ice-ord-filt-date" value="${today}" onchange="renderOwnerShopOrdersManager()">
-                  <button type="button" class="btn btn-warning btn-sm" onclick="document.getElementById('ice-ord-filt-date').value=''; renderOwnerShopOrdersManager();">সব</button>
-                </div>
-              </div>
-              <div>
-                <label style="font-size:11.5px; font-weight:bold;">📊 অর্ডার স্ট্যাটাস</label>
-                <select id="ice-ord-filt-status" onchange="renderOwnerShopOrdersManager()">
-                  <option value="all">সকল অর্ডার (All)</option>
-                  <option value="pending">⏳ অপেক্ষমাণ (Pending)</option>
-                  <option value="approved">✅ অনুমোদিত / ট্রান্সফারকৃত</option>
-                  <option value="cancelled">❌ বাতিলকৃত (Cancelled)</option>
-                </select>
-              </div>
-              <div>
-                <label style="font-size:11.5px; font-weight:bold;">🚐 ডেলিভারিম্যান ফিল্টার</label>
-                <select id="ice-ord-filt-van" onchange="renderOwnerShopOrdersManager()">
-                  <option value="">সকল ডেলিভারিম্যান</option>
-                </select>
-              </div>
-              <div>
-                <label style="font-size:11.5px; font-weight:bold;">🔍 দোকানদার / অর্ডার নং</label>
-                <input type="text" id="ice-ord-filt-search" placeholder="দোকানের নাম বা #ORD..." oninput="renderOwnerShopOrdersManager()">
-              </div>
-            </div>
-
-            <div style="overflow-x:auto; max-height:520px; overflow-y:auto;">
-              <table>
-                <thead>
-                  <tr>
-                    <th>অর্ডার নং ও সময়</th>
-                    <th>দোকানদার ও রুট</th>
-                    <th>অর্ডারকৃত আইটেম</th>
-                    <th>মোট মূল্য</th>
-                    <th>ডেলিভারিম্যান ও স্ট্যাটাস</th>
-                    <th>সিদ্ধান্ত / ট্রান্সফার / বাতিল</th>
-                  </tr>
-                </thead>
-                <tbody id="ice-owner-shop-orders-tbody"></tbody>
-              </table>
-            </div>
-          </div>
-        </div>
-      `);
-    }
+  if (!document.getElementById('ice-owner-shop-orders')) {
+    const today = typeof iceTodayStr === 'function' ? iceTodayStr() : new Date().toISOString().split('T')[0];
+    mount.insertAdjacentHTML('beforeend',
+      '<div id="ice-owner-shop-orders" class="ice-subtab">' +
+      '<div class="card" style="border-top:4px solid #0284c7;">' +
+      '<div class="card-header"><h2>📦 দোকানদারের সকল অর্ডার, ট্রান্সফার, বাতিল ও ডিলিট</h2><span class="ice-badge ib-blue" id="ice-ord-mgr-count">মোট: 0</span></div>' +
+      '<div class="ice-grid-4" style="background:#f8fafc; border:1px solid #cbd5e1; padding:10px; border-radius:8px; margin-bottom:12px;">' +
+      '<div><label style="font-size:11px; font-weight:bold;">📅 তারিখ</label><div style="display:flex; gap:4px;"><input type="date" id="ice-ord-filt-date" value="' + today + '" onchange="renderOwnerShopOrdersManager()"><button type="button" class="btn btn-warning btn-sm" onclick="document.getElementById(\'ice-ord-filt-date\').value=\'\'; renderOwnerShopOrdersManager();">সব</button></div></div>' +
+      '<div><label style="font-size:11px; font-weight:bold;">📊 স্ট্যাটাস</label><select id="ice-ord-filt-status" onchange="renderOwnerShopOrdersManager()"><option value="all">সকল অর্ডার</option><option value="pending">⏳ অপেক্ষমাণ</option><option value="approved">✅ অনুমোদিত</option><option value="cancelled">❌ বাতিলকৃত</option></select></div>' +
+      '<div><label style="font-size:11px; font-weight:bold;">🚐 ডেলিভারিম্যান</label><select id="ice-ord-filt-van" onchange="renderOwnerShopOrdersManager()"><option value="">সকল ডেলিভারিম্যান</option></select></div>' +
+      '<div><label style="font-size:11px; font-weight:bold;">🔍 খুঁজুন</label><input type="text" id="ice-ord-filt-search" placeholder="দোকান বা অর্ডার নং..." oninput="renderOwnerShopOrdersManager()"></div>' +
+      '</div>' +
+      '<div style="overflow-x:auto; max-height:520px; overflow-y:auto;"><table><thead><tr>' +
+      '<th>অর্ডার নং</th><th>দোকানদার ও রুট</th><th>আইটেম</th><th>মোট মূল্য</th><th>ডেলিভারিম্যান ও স্ট্যাটাস</th><th>অ্যাকশন</th>' +
+      '</tr></thead><tbody id="ice-owner-shop-orders-tbody"></tbody></table></div></div></div>'
+    );
   }
 
-  // অর্ডার অনুমোদন / ডেলিভারিম্যানের কাছে ট্রান্সফার
-  window.iceApproveAndTransferShopOrder = function(orderId) {
-    const orders = getAllShopkeeperOrders();
-    const ord = orders.find(o => String(o.id) === String(orderId));
-    if (!ord) return;
+  const tbody = document.getElementById('ice-owner-shop-orders-tbody');
+  const vanSel = document.getElementById('ice-ord-filt-van');
+  const allStaff = (iceDB.staffUsers || []).map(s => s.name);
+  if (vanSel) {
+    const pv = vanSel.value;
+    vanSel.innerHTML = '<option value="">সকল ডেলিভারিম্যান</option>' + allStaff.map(n => '<option value="' + n + '">🚐 ' + n + '</option>').join('');
+    if (pv) vanSel.value = pv;
+  }
 
-    const sel = document.getElementById(`ice-ord-assign-${orderId}`);
-    const chosenMan = sel ? sel.value.trim() : (ord.assignedTo || ord.deliveryMan || '');
+  const fDate = document.getElementById('ice-ord-filt-date')?.value || '';
+  const fStatus = document.getElementById('ice-ord-filt-status')?.value || 'all';
+  const fVan = vanSel?.value || '';
+  const fSearch = (document.getElementById('ice-ord-filt-search')?.value || '').toLowerCase().trim();
 
-    if (!chosenMan) {
-      alert('⚠️ অনুগ্রহ করে আগে ড্রপডাউন থেকে একজন ডেলিভারিম্যান নির্বাচন করুন!');
-      if (sel) sel.focus();
-      return;
+  const orders = iceMasterSuite.getAllOrders();
+  const filtered = orders.filter(o => {
+    const d = String(o.date || o.createdAt || '').slice(0, 10);
+    if (fDate && d && d !== fDate) return false;
+    const st = o.status || 'pending';
+    if (fStatus === 'pending' && st !== 'pending') return false;
+    if (fStatus === 'approved' && st !== 'approved' && st !== 'delivered') return false;
+    if (fStatus === 'cancelled' && st !== 'cancelled' && st !== 'rejected') return false;
+    const asg = o.assignedTo || o.deliveryMan || o.vanMan || '';
+    if (fVan && asg !== fVan) return false;
+    if (fSearch) {
+      const m = (iceMasterSuite.getOrderKey(o) + ' ' + (o.customerName || o.shopName || '') + ' ' + (o.customerPhone || o.phone || '')).toLowerCase();
+      if (!m.includes(fSearch)) return false;
+    }
+    return true;
+  });
+
+  const badge = document.getElementById('ice-ord-mgr-count');
+  if (badge) badge.innerText = 'দেখাচ্ছে: ' + filtered.length + ' / মোট ' + orders.length;
+
+  if (!filtered.length) {
+    tbody.innerHTML = '<tr><td colspan="6" style="text-align:center; padding:15px;">কোনো অর্ডার পাওয়া যায়নি।</td></tr>';
+    return;
+  }
+
+  tbody.innerHTML = filtered.map(o => {
+    const k = iceMasterSuite.getOrderKey(o);
+    const st = o.status || 'pending';
+    const asg = o.assignedTo || o.deliveryMan || o.vanMan || '';
+    const ph = iceMasterSuite.getStaffPhone(asg) || o.deliveryManPhone || '';
+    let tot = Number(o.totalAmount || o.netTotal || o.total || 0);
+    if (!tot && Array.isArray(o.items)) tot = o.items.reduce((s, it) => s + Number(it.lineTotal || it.total || 0), 0);
+
+    const itemsHtml = Array.isArray(o.items)
+      ? o.items.map(it => (it.productName || it.name) + ' (' + (it.cartons || 0) + 'কা ' + (it.pieces || 0) + 'পি' + (it.bonus ? ' +' + it.bonus + 'ফ্রি' : '') + ')').join('<br>')
+      : (o.itemsSummary || '-');
+
+    let stHtml = '<span class="ice-badge ib-amber">⏳ অপেক্ষমাণ</span>';
+    if (st === 'approved' || st === 'delivered') {
+      stHtml = '<span class="ice-badge ib-green">✅ অনুমোদিত (' + asg + ')</span>' + (ph ? '<br><small style="color:#0284c7; font-weight:bold;">📞 ' + ph + '</small>' : '');
+    } else if (st === 'cancelled' || st === 'rejected') {
+      stHtml = '<span class="ice-badge ib-red">❌ বাতিল</span>' + (o.cancelReason ? '<div style="font-size:11px; color:#b91c1c;">কারণ: ' + o.cancelReason + '</div>' : '');
     }
 
-    const manPhone = getStaffPhoneByName(chosenMan);
-    ord.status = 'approved';
-    ord.assignedTo = chosenMan;
-    ord.deliveryMan = chosenMan;
-    ord.vanMan = chosenMan;
-    ord.deliveryManPhone = manPhone;
-    ord.cancelReason = '';
+    const opts = '<option value="">-- ডেলিভারিম্যান --</option>' + allStaff.map(n => '<option value="' + n + '"' + (asg === n ? ' selected' : '') + '>🚐 ' + n + '</option>').join('');
 
-    iceSaveDB();
-    renderOwnerShopOrdersManager();
-    alert(`✅ অর্ডার #${ord.id} অনুমোদিত হয়ে ডেলিভারিম্যান "${chosenMan}" (${manPhone || 'নম্বর নেই'}) এর কাছে ট্রান্সফার হয়েছে!`);
-  };
-
-  // অনুমোদন দেওয়ার পরও পুনরায় বাতিল করার ক্ষমতা এবং বাতিলের কারণ উল্লেখ
-  window.iceCancelShopOrderWithReason = function(orderId) {
-    const orders = getAllShopkeeperOrders();
-    const ord = orders.find(o => String(o.id) === String(orderId));
-    if (!ord) return;
-
-    const wasApproved = (ord.status === 'approved' || ord.status === 'delivered');
-    const titlePrompt = wasApproved
-      ? `⚠️ এই অর্ডারটি (#${ord.id}) ইতিমধ্যে অনুমোদিত ও "${ord.assignedTo || ord.deliveryMan}"-কে দেওয়া হয়েছিল!\n\nপুনরায় বাতিল করতে চাইলে বাতিলের কারণ লিখুন:`
-      : `❌ অর্ডার #${ord.id} বাতিল করার কারণ লিখুন (যেমন: স্টক শেষ, রুট বন্ধ, ভুল অর্ডার):`;
-
-    const reason = prompt(titlePrompt, ord.cancelReason || 'স্টক সাময়িকভাবে শেষ');
-    if (reason === null) return;
-
-    const cleanReason = reason.trim();
-    if (!cleanReason) {
-      alert('⚠️ অর্ডার বাতিল করতে হলে অবশ্যই কারণ উল্লেখ করতে হবে!');
-      return;
-    }
-
-    ord.status = 'cancelled';
-    ord.cancelReason = cleanReason;
-    ord.cancelledAt = new Date().toLocaleString('bn-BD');
-
-    iceSaveDB();
-    renderOwnerShopOrdersManager();
-    alert(`❌ অর্ডার #${ord.id} বাতিল করা হয়েছে এবং কারণ ("${cleanReason}") দোকানদারের পোর্টালে আপডেট হয়েছে!`);
-  };
-
-  window.renderOwnerShopOrdersManager = function() {
-    setupOwnerShopOrdersTab();
-    const tbody = document.getElementById('ice-owner-shop-orders-tbody');
-    const vanFilterSel = document.getElementById('ice-ord-filt-van');
-    const countBadge = document.getElementById('ice-ord-mgr-count');
-    if (!tbody) return;
-
-    const allStaffNames = (iceDB.staffUsers || []).map(s => s.name);
-    if (vanFilterSel) {
-      const prevV = vanFilterSel.value;
-      vanFilterSel.innerHTML = '<option value="">সকল ডেলিভারিম্যান</option>' +
-        allStaffNames.map(n => `<option value="${n}">🚐 ${n}</option>`).join('');
-      if (prevV) vanFilterSel.value = prevV;
-    }
-
-    const fDate = document.getElementById('ice-ord-filt-date')?.value || '';
-    const fStatus = document.getElementById('ice-ord-filt-status')?.value || 'all';
-    const fVan = vanFilterSel?.value || '';
-    const fSearch = (document.getElementById('ice-ord-filt-search')?.value || '').toLowerCase().trim();
-
-    const orders = getAllShopkeeperOrders();
-    const filtered = orders.filter(o => {
-      const ordDate = String(o.date || o.createdAt || '').slice(0, 10);
-      if (fDate && ordDate && ordDate !== fDate) return false;
-
-      const st = o.status || 'pending';
-      if (fStatus === 'pending' && st !== 'pending') return false;
-      if (fStatus === 'approved' && st !== 'approved' && st !== 'delivered') return false;
-      if (fStatus === 'cancelled' && st !== 'cancelled' && st !== 'rejected') return false;
-
-      const assigned = o.assignedTo || o.deliveryMan || o.vanMan || '';
-      if (fVan && assigned !== fVan) return false;
-
-      if (fSearch) {
-        const matchStr = `${o.id || ''} ${o.customerName || o.shopName || ''} ${o.customerPhone || o.phone || ''} ${o.route || ''}`.toLowerCase();
-        if (!matchStr.includes(fSearch)) return false;
-      }
-      return true;
-    });
-
-    if (countBadge) countBadge.innerText = `দেখাচ্ছে: ${filtered.length} / মোট ${orders.length} টি`;
-
-    if (filtered.length === 0) {
-      tbody.innerHTML = '<tr><td colspan="6" style="text-align:center; color:#64748b; padding:16px;">নির্বাচিত ফিল্টারে কোনো দোকানদারের অর্ডার পাওয়া যায়নি।</td></tr>';
-      return;
-    }
-
-    tbody.innerHTML = filtered.map(o => {
-      const st = o.status || 'pending';
-      const assigned = o.assignedTo || o.deliveryMan || o.vanMan || '';
-      const manPhone = getStaffPhoneByName(assigned) || o.deliveryManPhone || '';
-
-      const itemsList = Array.isArray(o.items)
-        ? o.items.map(it => `${it.productName || it.name} (${it.cartons || 0}কা ${it.pieces || 0}পি ${it.bonus ? '+' + it.bonus + 'ফ্রি' : ''})`).join('<br>')
-        : (o.itemsSummary || '-');
-
-      let statusBadge = '<span class="ice-badge ib-amber">⏳ অপেক্ষমাণ</span>';
-      if (st === 'approved' || st === 'delivered') {
-        statusBadge = `<span class="ice-badge ib-green">✅ অনুমোদিত (ভ্যান: ${assigned})</span>` +
-          (manPhone ? `<br><small style="color:#0284c7; font-weight:bold;">📞 ${manPhone}</small>` : '');
-      } else if (st === 'cancelled' || st === 'rejected') {
-        statusBadge = `<span class="ice-badge ib-red">❌ বাতিল হয়েছে</span>` +
-          (o.cancelReason ? `<div style="font-size:11.5px; color:#b91c1c; margin-top:3px;"><strong>কারণ:</strong> ${o.cancelReason}</div>` : '');
-      }
-
-      const staffOptions = `<option value="">-- ডেলিভারিম্যান বাছুন --</option>` +
-        allStaffNames.map(n => `<option value="${n}" ${assigned === n ? 'selected' : ''}>🚐 ${n}</option>`).join('');
-
-      return `
-        <tr>
-          <td><strong>#${o.id}</strong><br><small style="color:#64748b;">${o.date || o.createdAt || ''}</small></td>
-          <td><strong>${o.customerName || o.shopName || 'দোকানদার'}</strong><br><small>${o.route || o.customerRoute || ''} ${o.customerPhone || o.phone ? '| ' + (o.customerPhone || o.phone) : ''}</small></td>
-          <td style="font-size:12.5px;">${itemsList}</td>
-          <td><strong>৳${o.netTotal || o.total || 0}</strong></td>
-          <td>${statusBadge}</td>
-          <td style="min-width:190px;">
-            <select id="ice-ord-assign-${o.id}" style="margin-bottom:5px; padding:5px; font-size:12px;">
-              ${staffOptions}
-            </select>
-            <div style="display:flex; gap:5px; flex-wrap:wrap;">
-              <button type="button" class="btn btn-success btn-sm" onclick="iceApproveAndTransferShopOrder('${o.id}')">
-                ${st === 'approved' ? '🔄 ডেলিভারিম্যান বদলান' : '✅ অনুমোদন ও ট্রান্সফার'}
-              </button>
-              ${st !== 'cancelled' ? `
-                <button type="button" class="btn btn-danger btn-sm" onclick="iceCancelShopOrderWithReason('${o.id}')">❌ বাতিল করুন</button>
-              ` : ''}
-            </div>
-          </td>
-        </tr>
-      `;
-    }).join('');
-  };
-
-  // মূল UI রিফ্রেশের সাথে সবগুলো যুক্ত করা
-  const prevRefreshAll = window.iceRefreshAllUI;
+    return '<tr>' +
+      '<td><strong>#' + k + '</strong><br><small>' + (o.date || '') + '</small></td>' +
+      '<td><strong>' + (o.customerName || o.shopName || 'দোকানদার') + '</strong><br><small>' + (o.route || '') + ' ' + (o.customerPhone || o.phone || '') + '</small></td>' +
+      '<td style="font-size:12px;">' + itemsHtml + '</td>' +
+      '<td><strong>৳' + tot + '</strong></td>' +
+      '<td>' + stHtml + '</td>' +
+      '<td style="min-width:200px;">' +
+      '<select id="ice-ord-assign-' + k + '" style="margin-bottom:4px; padding:4px; font-size:12px;">' + opts + '</select>' +
+      '<div style="display:flex; gap:4px; flex-wrap:wrap;">' +
+      '<button type="button" class="btn btn-success btn-sm" onclick="iceApproveAndTransferShopOrder(\'' + k + '\')">✅ ট্রান্সফার</button>' +
+      (st !== 'cancelled' ? '<button type="button" class="btn btn-danger btn-sm" onclick="iceCancelShopOrderWithReason(\'' + k + '\')">❌ বাতিল</button>' : '') +
+      '<button type="button" class="btn btn-warning btn-sm" onclick="iceDeleteShopOrderPermanent(\'' + k + '\')">🗑️ ডিলিট</button>' +
+      '</div></td></tr>';
+  }).join('');
+};
+</script>
+<script>
+(function initPart5AutoBind() {
+  const prevRefresh = window.iceRefreshAllUI;
   window.iceRefreshAllUI = function() {
-    if (typeof prevRefreshAll === 'function') prevRefreshAll();
-    renderStaffTableWithPhone();
-    renderOwnerShopOrdersManager();
-    updateShopkeeperPortalCardsOnce();
+    if (typeof prevRefresh === 'function') prevRefresh();
+    if (typeof renderStaffTableWithPhone === 'function') renderStaffTableWithPhone();
+    if (typeof renderOwnerShopOrdersManager === 'function') renderOwnerShopOrdersManager();
+    if (typeof updateShopkeeperPortalCardsOnce === 'function') updateShopkeeperPortalCardsOnce();
   };
 
   setTimeout(function() {
-    renderStaffTableWithPhone();
-    renderOwnerShopOrdersManager();
-    updateShopkeeperPortalCardsOnce();
-  }, 2000);
+    if (typeof renderStaffTableWithPhone === 'function') renderStaffTableWithPhone();
+    if (typeof renderOwnerShopOrdersManager === 'function') renderOwnerShopOrdersManager();
+    if (typeof updateShopkeeperPortalCardsOnce === 'function') updateShopkeeperPortalCardsOnce();
+  }, 1800);
 
-  // দোকানদার পোর্টাল খোলা থাকলে প্রতি ২ সেকেন্ডে আপডেট চেক
-  setInterval(updateShopkeeperPortalCardsOnce, 2000);
+  setInterval(function() {
+    if (typeof updateShopkeeperPortalCardsOnce === 'function') updateShopkeeperPortalCardsOnce();
+  }, 1800);
 })();
 </script>
 
