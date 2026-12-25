@@ -36130,6 +36130,335 @@ setTimeout(function initIceCreamModuleFinal() {
   setTimeout(enforceDriverOrderSyncAndCleanup, 1200);
 })();
 </script>
+<!-- ==================== চূড়ান্ত ও পরিষ্কার সমাধান: বাটন ঠিক করা ও ১ম ডেলিভারিম্যান থেকে অর্ডার মোছা ==================== -->
+<script>
+(function cleanMasterOrderTransferSystem() {
+  if (typeof window.iceDB === 'undefined') return;
+
+  const FIREBASE_BASE = "https://firebaseio.com";
+
+  // ১. অ্যাকশন কলামের হিজিবিজি ও ডাবল বাটন বন্ধ করে মাত্র ৪টি পরিষ্কার বাটন রাখা
+  window.iceBuildOnlineOrderActionButtons = function(order) {
+    const oid = String(order.orderId || order.id);
+    const st = order.status || 'pending';
+    const curDriver = String(order.assignedVanMan || order.deliveryMan || '').trim();
+    let btns = '';
+
+    if (st !== 'delivered') {
+      if (curDriver) {
+        btns += `<button type="button" class="btn btn-primary btn-sm" style="background:#7c3aed;" onclick="openCleanTransferModal('${oid}')">🔄 ট্রান্সফার</button> `;
+      } else {
+        btns += `<button type="button" class="btn btn-primary btn-sm" style="background:#0284c7;" onclick="openCleanTransferModal('${oid}')">🚐 শিফট</button> `;
+      }
+      btns += `<button type="button" class="btn btn-warning btn-sm" onclick="iceOpenEditOnlineOrderModal('${oid}')">✏️ এডিট</button> `;
+    }
+    if (st !== 'delivered' && st !== 'cancelled') {
+      btns += `<button type="button" class="btn btn-danger btn-sm" onclick="iceCancelOnlineOrderByOwner('${oid}')">❌ বাতিল</button> `;
+    }
+    btns += `<button type="button" class="btn btn-danger btn-sm" style="background:#475569;" onclick="iceDeleteOnlineOrder('${oid}')">🗑️ ডিলিট</button>`;
+    return btns;
+  };
+
+  // ২. অর্ডারের প্রতিটি পণ্যের দাম ও সর্বমোট টাকা (৳) নির্ভুলভাবে হিসাব করা
+  function getExactOrderDetails(order) {
+    if (!order || !Array.isArray(order.items)) return { items: [], grandTotal: 0 };
+    let totalSum = 0;
+
+    const cleanItems = order.items.map(it => {
+      const prod = (iceDB.products || []).find(p =>
+        String(p.id) === String(it.productId) ||
+        (p.name && it.productName && p.name.trim() === it.productName.trim())
+      );
+
+      const ppc = prod ? (Number(prod.ppc) || 1) : (Number(it.ppc) || 1);
+      const rateCarton = prod ? (Number(prod.sellCarton) || 0) : (Number(it.sellCarton) || 0);
+      const ratePiece = prod ? (Number(prod.sellPiece) || 0) : (Number(it.sellPiece) || 0);
+
+      let c = Number(it.cartons) || 0;
+      let p = Number(it.pieces) || 0;
+      if (c === 0 && p === 0 && (Number(it.qty) > 0 || Number(it.totalPieces) > 0)) {
+        const raw = Number(it.qty || it.totalPieces) || 0;
+        c = Math.floor(raw / ppc);
+        p = raw % ppc;
+      }
+
+      const bonus = (it.bonus !== undefined)
+        ? (Number(it.bonus) || 0)
+        : ((typeof iceCalculateBonus === 'function' && prod) ? iceCalculateBonus(prod.id, c) : 0);
+
+      const totalPcs = (c * ppc) + p + bonus;
+      let lineTk = Number(it.lineTotal) || Number(it.total) || Number(it.subtotal) || Number(it.amount) || 0;
+      if (lineTk <= 0) {
+        lineTk = Math.round((c * rateCarton) + (p * ratePiece));
+      }
+
+      totalSum += lineTk;
+      return Object.assign({}, it, {
+        productId: prod ? prod.id : it.productId,
+        productName: it.productName || (prod ? prod.name : 'আইসক্রিম'),
+        ppc,
+        cartons: c,
+        pieces: p,
+        bonus,
+        totalPieces: totalPcs,
+        lineTotal: lineTk,
+        total: lineTk,
+        effectiveRate: totalPcs > 0 ? (lineTk / totalPcs) : 0
+      });
+    });
+
+    const finalTk = (Number(order.netTotal) || Number(order.total) || Number(order.subtotal) || 0) || totalSum;
+    return { items: cleanItems, grandTotal: finalTk };
+  }
+
+  // ৩. ট্রান্সফার পপ-আপ মোডাল
+  function ensureCleanTransferModal() {
+    if (document.getElementById('ice-clean-transfer-modal')) return;
+    document.body.insertAdjacentHTML('beforeend', `
+      <div id="ice-clean-transfer-modal" style="display:none; position:fixed; inset:0; background:rgba(15,23,42,0.85); z-index:9999999; align-items:center; justify-content:center; padding:12px;">
+        <div style="background:#fff; border-radius:12px; width:100%; max-width:420px; padding:18px; box-shadow:0 20px 40px rgba(0,0,0,0.5);">
+          <div style="display:flex; justify-content:space-between; align-items:center; border-bottom:2px solid #e2e8f0; padding-bottom:8px; margin-bottom:12px;">
+            <h3 style="margin:0; color:#0f172a; font-size:16px;">🔄 ডেলিভারিম্যান অর্ডার শিফট / ট্রান্সফার</h3>
+            <button type="button" class="btn btn-danger btn-sm" onclick="document.getElementById('ice-clean-transfer-modal').style.display='none'">✕</button>
+          </div>
+          <div id="ice-ct-info" style="font-size:13px; background:#f0f9ff; border:1px solid #bae6fd; padding:10px; border-radius:6px; margin-bottom:12px; line-height:1.5;"></div>
+          <div style="margin-bottom:14px;">
+            <label style="font-size:13px; font-weight:bold; display:block; margin-bottom:6px;">কোন ডেলিভারিম্যানকে দিতে চান? *</label>
+            <select id="ice-ct-driver" style="font-weight:bold; padding:10px; width:100%;"></select>
+          </div>
+          <div style="display:flex; gap:8px; justify-content:flex-end;">
+            <button type="button" class="btn btn-danger" onclick="document.getElementById('ice-clean-transfer-modal').style.display='none'">বাতিল</button>
+            <button type="button" class="btn btn-success" onclick="confirmCleanOrderTransfer()">✅ কনফার্ম করুন</button>
+          </div>
+        </div>
+      </div>
+    `);
+  }
+
+  let transferringOrderId = '';
+
+  window.openCleanTransferModal = function(orderId) {
+    ensureCleanTransferModal();
+    const oid = String(orderId).trim();
+    const order = (iceDB.shopOnlineOrders || []).find(o => String(o.orderId || o.id) === oid);
+    if (!order) return;
+
+    const drivers = [...new Set([
+      ...(iceDB.staffUsers || []).map(s => s.name),
+      ...(iceDB.vanLoads || []).map(v => v.vanMan)
+    ].filter(Boolean))];
+
+    if (drivers.length === 0) {
+      alert('⚠️ আগে সেটিংস থেকে ডেলিভারিম্যান যুক্ত করুন!');
+      return;
+    }
+
+    transferringOrderId = oid;
+    const oldDriver = String(order.assignedVanMan || order.deliveryMan || '').trim();
+    const details = getExactOrderDetails(order);
+
+    document.getElementById('ice-ct-info').innerHTML =
+      `অর্ডার: <strong>#${oid}</strong> | দোকান: <strong>${order.shopName || order.customerName || '-'}</strong><br>` +
+      `মোট বিল: <strong style="color:#15803d; font-size:15px;">৳ ${details.grandTotal}</strong>` +
+      (oldDriver ? `<br><span style="color:#b91c1c;">বর্তমানে আছে: <b>🚐 ${oldDriver}</b> (পরিবর্তন করলে তার কাছ থেকে সাথে সাথে মুছে যাবে)</span>` : '');
+
+    document.getElementById('ice-ct-driver').innerHTML = drivers.map(d =>
+      `<option value="${d}" ${oldDriver === d ? 'selected' : ''}>🚐 ${d}</option>`
+    ).join('');
+
+    document.getElementById('ice-clean-transfer-modal').style.display = 'flex';
+  };
+
+  // ৪. ট্রান্সফার কনফার্ম: সব অ্যারে ও সব Firebase নোড থেকে ১ম ডেলিভারিম্যানের নাম মুছে ২য় জনের নাম বসানো
+  window.confirmCleanOrderTransfer = async function() {
+    const oid = transferringOrderId;
+    const order = (iceDB.shopOnlineOrders || []).find(o => String(o.orderId || o.id) === oid);
+    if (!order) return;
+
+    const newDriver = String(document.getElementById('ice-ct-driver')?.value || '').trim();
+    if (!newDriver) return;
+
+    const oldDriver = String(order.assignedVanMan || order.deliveryMan || '').trim();
+    const details = getExactOrderDetails(order);
+    const nowTs = Date.now();
+
+    const patch = {
+      items: details.items,
+      subtotal: details.grandTotal,
+      netTotal: details.grandTotal,
+      total: details.grandTotal,
+      previousVanMan: oldDriver,
+      assignedVanMan: newDriver,
+      deliveryMan: newDriver,
+      vanMan: newDriver,
+      status: 'shifted',
+      updatedAt: nowTs
+    };
+
+    Object.assign(order, patch);
+
+    // মূল ফাইলের ভেতরের সব সম্ভাব্য অর্ডার অ্যারে আপডেট করা (যাতে পুরোনো বক্সেও আর ১ম ডেলিভারিম্যানের নাম না থাকে)
+    Object.keys(iceDB).forEach(k => {
+      if (Array.isArray(iceDB[k]) && k !== 'products' && k !== 'customers' && k !== 'sales' && k !== 'vanLoads') {
+        iceDB[k].forEach(row => {
+          if (row && typeof row === 'object' && String(row.orderId || row.id) === oid) {
+            Object.assign(row, patch);
+          }
+        });
+      }
+    });
+
+    localStorage.setItem(ICE_DB_KEY, JSON.stringify(iceDB));
+    document.getElementById('ice-clean-transfer-modal').style.display = 'none';
+
+    if (typeof window.iceRenderOnlineOrdersList === 'function') window.iceRenderOnlineOrdersList();
+    if (typeof window.iceRenderStaffAssignedOnlineOrders === 'function') window.iceRenderStaffAssignedOnlineOrders();
+
+    // ক্লাউডের সব সম্ভাব্য নোডে আপডেট পাঠানো
+    if (navigator.onLine) {
+      try {
+        await fetch(FIREBASE_BASE + "/icecream_backup_live.json", {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ data: JSON.stringify(iceDB), _updatedAt: nowTs })
+        });
+      } catch (e) {}
+
+      for (const extraUrl of [FIREBASE_BASE + "/ice_shop_orders.json", FIREBASE_BASE + "/shop_online_orders.json"]) {
+        try {
+          const r = await fetch(extraUrl);
+          const d = await r.json();
+          if (d && typeof d === 'object') {
+            let changed = false;
+            const list = Array.isArray(d) ? d : Object.values(d);
+            list.forEach(item => {
+              if (item && String(item.orderId || item.id) === oid) {
+                Object.assign(item, patch);
+                changed = true;
+              }
+            });
+            if (changed) {
+              await fetch(extraUrl, {
+                method: 'PUT',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(d)
+              });
+            }
+          }
+        } catch (e) {}
+      }
+    }
+
+    alert(
+      oldDriver && oldDriver !== newDriver
+        ? `✅ সফলভাবে ট্রান্সফার হয়েছে!\n• "${oldDriver}"-এর তালিকা থেকে অর্ডারটি মুছে ফেলা হয়েছে।\n• "${newDriver}"-কে পণ্যের বিবরণ ও মোট বিল (৳${details.grandTotal}) সহ দেওয়া হয়েছে।`
+        : `✅ অর্ডার #${oid} "${newDriver}"-কে (মোট বিল: ৳${details.grandTotal}) শিফট করা হয়েছে!`
+    );
+  };
+
+  // ৫. ১ম ডেলিভারিম্যানের স্ক্রিনের পুরোনো 'মালিক কর্তৃক অনুমোদিত দোকানদার অর্ডার' বক্স নিয়ন্ত্রণ ও মুছে ফেলা
+  function syncAndCleanDriverScreen() {
+    if (typeof iceUserRole === 'undefined' || iceUserRole !== 'staff' || !iceActiveStaff) return;
+    const myName = String(iceActiveStaff.name || '').trim();
+
+    // ১ম ডেলিভারিম্যানের স্ক্রিনে মূল ফাইলের পুরোনো 'মালিক কর্তৃক অনুমোদিত দোকানদার অর্ডার' কার্ড থাকলে তা লুকিয়ে ফেলা
+    // কারণ আমাদের নতুন '🛍️ আপনার জন্য নির্ধারিত অনলাইন অর্ডার' কার্ডেই সবকিছু টাকার পরিমাণসহ দেখানো হচ্ছে
+    document.querySelectorAll('#ice-pos .card').forEach(card => {
+      if (card.id === 'ice-staff-assigned-orders-box' || card.id === 'ice-staff-own-challan-card') return;
+      const heading = card.querySelector('h2, h3, .card-header')?.innerText || '';
+      if (heading.includes('মালিক কর্তৃক অনুমোদিত দোকানদার অর্ডার')) {
+        card.style.display = 'none';
+      }
+    });
+
+    // আমার নামে বর্তমানে শিফট করা অর্ডার আছে কি না তা চেক করে বক্স আপডেট করা
+    if (typeof window.iceRenderStaffAssignedOnlineOrders === 'function') {
+      window.iceRenderStaffAssignedOnlineOrders();
+    }
+  }
+
+  // ৬. ডেলিভারিম্যানের মোবাইলে পণ্যের বিবরণ ও টাকার পরিমাণ (৳) সহ অর্ডার কার্ড দেখানো
+  window.iceRenderStaffAssignedOnlineOrders = function() {
+    const posSub = document.getElementById('ice-pos');
+    if (!posSub) return;
+
+    let box = document.getElementById('ice-staff-assigned-orders-box');
+    if (!box) {
+      box = document.createElement('div');
+      box.id = 'ice-staff-assigned-orders-box';
+      box.className = 'card';
+      box.style.cssText = 'display:none; border-top:4px solid #0284c7; background:#f0f9ff; margin-bottom:12px;';
+      const challanCard = document.getElementById('ice-staff-own-challan-card');
+      if (challanCard && challanCard.nextSibling) {
+        posSub.insertBefore(box, challanCard.nextSibling);
+      } else {
+        posSub.insertBefore(box, posSub.firstChild);
+      }
+    }
+
+    if (typeof iceUserRole === 'undefined' || iceUserRole !== 'staff' || !iceActiveStaff) {
+      box.style.display = 'none';
+      return;
+    }
+
+    const myName = String(iceActiveStaff.name || '').trim();
+    const myOrders = (iceDB.shopOnlineOrders || []).filter(o => {
+      const assigned = String(o.assignedVanMan || o.deliveryMan || '').trim();
+      return o.status === 'shifted' && assigned === myName;
+    });
+
+    if (myOrders.length === 0) {
+      box.innerHTML = '';
+      box.style.display = 'none';
+      return;
+    }
+
+    box.style.display = 'block';
+    box.innerHTML = `
+      <div class="card-header" style="color:#0369a1;">
+        <h2>🛍️ আপনার জন্য নির্ধারিত অনলাইন অর্ডার (${myOrders.length} টি)</h2>
+      </div>
+      ${myOrders.map(o => {
+        const oid = String(o.orderId || o.id);
+        const details = getExactOrderDetails(o);
+
+        const itemsHtml = details.items.map(i =>
+          `<div style="display:flex; justify-content:space-between; font-size:13px; padding:3px 0; border-bottom:1px dashed #e2e8f0;">
+            <span>• <b>${i.productName}</b> (${i.cartons} কা ${i.pieces} পি${i.bonus > 0 ? ` +${i.bonus} ফ্রি` : ''})</span>
+            <strong style="color:#0f172a;">৳ ${i.lineTotal}</strong>
+          </div>`
+        ).join('');
+
+        return `
+          <div style="background:#fff; border:1.5px solid #38bdf8; border-radius:8px; padding:10px 12px; margin-bottom:8px;">
+            <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:6px; margin-bottom:6px;">
+              <div>
+                <strong style="font-size:14.5px; color:#0f172a;">#${oid} — ${o.shopName || o.customerName || '-'}</strong>
+                <span class="ice-badge ib-purple">${o.route || ''}</span>
+              </div>
+              <button type="button" class="btn btn-success btn-sm" style="padding:8px 14px; font-size:13px;" onclick="iceLoadAssignedOrderToCart('${oid}')">📥 বিলে লোড করুন</button>
+            </div>
+            <div style="background:#f8fafc; padding:6px 10px; border-radius:6px; border:1px solid #cbd5e1; margin-bottom:6px;">
+              ${itemsHtml}
+            </div>
+            <div style="display:flex; justify-content:space-between; align-items:center; font-size:15px; font-weight:800; color:#15803d;">
+              <span>💰 সর্বমোট অর্ডার বিল:</span>
+              <span style="font-size:17px;">৳ ${details.grandTotal}</span>
+            </div>
+          </div>
+        `;
+      }).join('')}
+    `;
+  };
+
+  // প্রতি ২ সেকেন্ডে ডেলিভারিম্যানের স্ক্রিন সিঙ্ক ও পুরোনো বক্স পরিষ্কার রাখা
+  setInterval(syncAndCleanDriverScreen, 2000);
+  setTimeout(() => {
+    if (typeof window.iceRenderOnlineOrdersList === 'function') window.iceRenderOnlineOrdersList();
+    syncAndCleanDriverScreen();
+  }, 1200);
+})();
+</script>
     
 </body>
 </html>
