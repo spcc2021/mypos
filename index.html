@@ -35647,6 +35647,344 @@ setTimeout(function initIceCreamModuleFinal() {
   }, 1600);
 })();
 </script>
+<!-- ==================== চূড়ান্ত সমাধান: ডেলিভারিম্যান ট্রান্সফার (আগের জন থেকে বাদ + টাকার পরিমাণসহ) ==================== -->
+<script>
+(function masterFixOrderTransferAndAmount() {
+  if (typeof window.iceDB === 'undefined') return;
+
+  // ১. যেকোনো অর্ডার অবজেক্ট থেকে নির্ভুলভাবে প্রতিটি পণ্যের দাম ও সর্বমোট টাকা (৳) বের করা
+  function computeExactOrderPricing(order) {
+    if (!order || !Array.isArray(order.items)) return { items: [], grandTotal: 0 };
+    let sumTk = 0;
+
+    const cleanItems = order.items.map(it => {
+      const prod = (iceDB.products || []).find(p =>
+        String(p.id) === String(it.productId) ||
+        (p.name && it.productName && p.name.trim() === it.productName.trim())
+      );
+
+      const ppc = prod ? (Number(prod.ppc) || 1) : (Number(it.ppc) || 1);
+      const rateCarton = prod ? (Number(prod.sellCarton) || 0) : (Number(it.sellCarton) || 0);
+      const ratePiece = prod ? (Number(prod.sellPiece) || 0) : (Number(it.sellPiece) || 0);
+
+      let c = Number(it.cartons) || 0;
+      let p = Number(it.pieces) || 0;
+      if (c === 0 && p === 0 && (Number(it.qty) > 0 || Number(it.totalPieces) > 0)) {
+        const raw = Number(it.qty || it.totalPieces) || 0;
+        c = Math.floor(raw / ppc);
+        p = raw % ppc;
+      }
+
+      const bonus = (it.bonus !== undefined)
+        ? (Number(it.bonus) || 0)
+        : ((typeof iceCalculateBonus === 'function' && prod) ? iceCalculateBonus(prod.id, c) : 0);
+
+      const totalPcs = (c * ppc) + p + bonus;
+
+      // সম্ভাব্য সব প্রপার্টি থেকে দাম নেওয়া, না থাকলে প্রোডাক্ট রেট দিয়ে গুণ করা
+      let itemPriceTk = Number(it.lineTotal) || Number(it.total) || Number(it.subtotal) || Number(it.amount) || 0;
+      if (itemPriceTk <= 0) {
+        if (Number(it.price) > 0 && (c > 0 || p > 0)) {
+          itemPriceTk = Math.round(Number(it.price) * (c > 0 ? c : p));
+        } else {
+          itemPriceTk = Math.round((c * rateCarton) + (p * ratePiece));
+        }
+      }
+
+      sumTk += itemPriceTk;
+      const effRate = totalPcs > 0 ? (itemPriceTk / totalPcs) : 0;
+
+      return Object.assign({}, it, {
+        productId: prod ? prod.id : it.productId,
+        productName: it.productName || (prod ? prod.name : 'আইসক্রিম'),
+        ppc,
+        cartons: c,
+        pieces: p,
+        bonus,
+        totalPieces: totalPcs,
+        lineTotal: itemPriceTk,
+        total: itemPriceTk,
+        effectiveRate: effRate
+      });
+    });
+
+    const explicitTotal = Number(order.netTotal) || Number(order.grandTotal) || Number(order.total) || Number(order.subtotal) || 0;
+    const finalTotal = explicitTotal > 0 ? explicitTotal : sumTk;
+
+    return { items: cleanItems, grandTotal: finalTotal };
+  }
+
+  // ২. ট্রান্সফার বাটন ক্লিক করলে যে পপ-আপ খুলবে তা নিশ্চিত করা
+  function buildTransferPopupUI() {
+    if (document.getElementById('ice-master-transfer-modal')) return;
+    document.body.insertAdjacentHTML('beforeend', `
+      <div id="ice-master-transfer-modal" style="display:none; position:fixed; inset:0; background:rgba(15,23,42,0.85); z-index:9999999; align-items:center; justify-content:center; padding:12px;">
+        <div style="background:#fff; border-radius:12px; width:100%; max-width:440px; padding:18px; box-shadow:0 20px 40px rgba(0,0,0,0.5);">
+          <div style="display:flex; justify-content:space-between; align-items:center; border-bottom:2px solid #e2e8f0; padding-bottom:8px; margin-bottom:12px;">
+            <h3 style="margin:0; color:#0f172a; font-size:16px;">🔄 ডেলিভারিম্যান অর্ডার ট্রান্সফার</h3>
+            <button type="button" class="btn btn-danger btn-sm" onclick="document.getElementById('ice-master-transfer-modal').style.display='none'">✕</button>
+          </div>
+          <div id="ice-mt-info" style="font-size:13px; background:#f0f9ff; border:1px solid #bae6fd; padding:10px; border-radius:6px; margin-bottom:12px; line-height:1.5;"></div>
+          <div style="margin-bottom:14px;">
+            <label style="font-size:13px; font-weight:bold; display:block; margin-bottom:6px;">নতুন ডেলিভারিম্যান নির্বাচন করুন *</label>
+            <select id="ice-mt-driver-select" style="font-weight:bold; padding:10px; width:100%;"></select>
+          </div>
+          <div style="display:flex; gap:8px; justify-content:flex-end;">
+            <button type="button" class="btn btn-danger" onclick="document.getElementById('ice-master-transfer-modal').style.display='none'">বাতিল</button>
+            <button type="button" class="btn btn-success" onclick="executeMasterOrderTransfer()">✅ কনফার্ম ও ট্রান্সফার</button>
+          </div>
+        </div>
+      </div>
+    `);
+  }
+
+  let activeTransferOrderId = '';
+
+  window.openMasterTransferModal = function(orderId) {
+    buildTransferPopupUI();
+    const oid = String(orderId).trim();
+    const order = (iceDB.shopOnlineOrders || []).find(o => String(o.orderId || o.id) === oid);
+    if (!order) {
+      alert('⚠️ অর্ডারটি পাওয়া যায়নি!');
+      return;
+    }
+
+    const drivers = [...new Set([
+      ...(iceDB.staffUsers || []).map(s => s.name),
+      ...(iceDB.vanLoads || []).map(v => v.vanMan)
+    ].filter(Boolean))];
+
+    if (drivers.length === 0) {
+      alert('⚠️ কোনো ডেলিভারিম্যান পাওয়া যায়নি! আগে সেটিংস থেকে ডেলিভারিম্যান যুক্ত করুন।');
+      return;
+    }
+
+    activeTransferOrderId = oid;
+    const prevDriver = String(order.assignedVanMan || order.deliveryMan || '').trim();
+    const pricing = computeExactOrderPricing(order);
+
+    document.getElementById('ice-mt-info').innerHTML =
+      `অর্ডার নং: <strong>#${oid}</strong> | দোকান: <strong>${order.shopName || order.customerName || '-'}</strong><br>` +
+      `সর্বমোট অর্ডার বিল: <strong style="color:#15803d; font-size:15px;">৳ ${pricing.grandTotal}</strong>` +
+      (prevDriver
+        ? `<br><span style="color:#b91c1c;">বর্তমানে আছে: <b>🚐 ${prevDriver}</b> (ট্রান্সফার করলে এনার তালিকা থেকে সাথে সাথে মুছে যাবে)</span>`
+        : '');
+
+    const sel = document.getElementById('ice-mt-driver-select');
+    sel.innerHTML = drivers.map(d =>
+      `<option value="${d}" ${prevDriver === d ? 'selected' : ''}>🚐 ${d}</option>`
+    ).join('');
+
+    document.getElementById('ice-master-transfer-modal').style.display = 'flex';
+  };
+
+  // ৩. ট্রান্সফার কার্যকর করা (সব অ্যারে + Firebase ক্লাউডে তাৎক্ষণিক আপডেট)
+  window.executeMasterOrderTransfer = async function() {
+    const oid = activeTransferOrderId;
+    const order = (iceDB.shopOnlineOrders || []).find(o => String(o.orderId || o.id) === oid);
+    if (!order) return;
+
+    const newDriver = String(document.getElementById('ice-mt-driver-select')?.value || '').trim();
+    if (!newDriver) return;
+
+    const oldDriver = String(order.assignedVanMan || order.deliveryMan || '').trim();
+    const pricing = computeExactOrderPricing(order);
+    const nowTs = Date.now();
+
+    // অর্ডারের সব ফিল্ড আপডেট করা
+    const updatedFields = {
+      items: pricing.items,
+      subtotal: pricing.grandTotal,
+      netTotal: pricing.grandTotal,
+      total: pricing.grandTotal,
+      previousVanMan: oldDriver,
+      assignedVanMan: newDriver,
+      deliveryMan: newDriver,
+      status: 'shifted',
+      updatedAt: nowTs
+    };
+
+    Object.assign(order, updatedFields);
+
+    // iceDB-এর ভেতরের অন্য সব সম্ভাব্য অ্যারে আপডেট করা যাতে পুরোনো স্ক্রিপ্ট আর ফিরিয়ে না আনে
+    ['onlineOrders', 'shopOrders', 'customerOrders', 'pendingOrders'].forEach(key => {
+      if (Array.isArray(iceDB[key])) {
+        iceDB[key].forEach(item => {
+          if (String(item.orderId || item.id) === oid) {
+            Object.assign(item, updatedFields);
+          }
+        });
+      }
+    });
+
+    // localStorage-এ সংরক্ষণ
+    localStorage.setItem(ICE_DB_KEY, JSON.stringify(iceDB));
+    document.getElementById('ice-master-transfer-modal').style.display = 'none';
+
+    if (typeof window.iceRenderOnlineOrdersList === 'function') window.iceRenderOnlineOrdersList();
+    if (typeof window.iceRenderStaffAssignedOnlineOrders === 'function') window.iceRenderStaffAssignedOnlineOrders();
+
+    // সরাসরি Firebase ক্লাউডে আপলোড (যাতে আগের ডেলিভারিম্যানের মোবাইলে ১ সেকেন্ডের মধ্যে মুছে যায়)
+    if (navigator.onLine) {
+      const cloudUrl = window.iceLiveCloudUrl || "https://firebaseio.com";
+      try {
+        await fetch(cloudUrl, {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ data: JSON.stringify(iceDB), _updatedAt: nowTs })
+        });
+        localStorage.setItem('ice_cloud_last_sync', String(nowTs));
+      } catch (e) {}
+    }
+
+    alert(
+      oldDriver && oldDriver !== newDriver
+        ? `✅ অর্ডার #${oid} সফলভাবে ট্রান্সফার হয়েছে!\n• "${oldDriver}"-এর তালিকা থেকে অর্ডারটি বাদ দেওয়া হয়েছে।\n• "${newDriver}"-কে পণ্যের বিবরণ ও মোট বিল (৳${pricing.grandTotal}) সহ পাঠানো হয়েছে।`
+        : `✅ অর্ডার #${oid} "${newDriver}"-কে (মোট বিল: ৳${pricing.grandTotal}) শিফট করা হয়েছে!`
+    );
+  };
+
+  // ৪. ক্লাউড থেকে ডাটা আসার সময় ট্রান্সফার হওয়া অর্ডার যেন পুরোনো ডেলিভারিম্যানের নামে ফিরে না যায়
+  const prevMerge = window.iceMergeCloudDataSafely;
+  window.iceMergeCloudDataSafely = function(cloudDB) {
+    const res = (typeof prevMerge === 'function') ? prevMerge(cloudDB) : false;
+    if (!cloudDB || !Array.isArray(cloudDB.shopOnlineOrders)) return res;
+
+    let changed = res;
+    const cloudMap = new Map();
+    cloudDB.shopOnlineOrders.forEach(co => cloudMap.set(String(co.orderId || co.id), co));
+
+    (iceDB.shopOnlineOrders || []).forEach((lo, i) => {
+      const k = String(lo.orderId || lo.id);
+      const co = cloudMap.get(k);
+      if (co && Number(co.updatedAt || 0) >= Number(lo.updatedAt || 0)) {
+        if (String(lo.assignedVanMan || '') !== String(co.assignedVanMan || '') || lo.status !== co.status) {
+          iceDB.shopOnlineOrders[i] = co;
+          changed = true;
+        }
+      }
+    });
+
+    return changed;
+  };
+
+  // ৫. ডেলিভারিম্যানের মোবাইলে শুধুমাত্র তার অর্ডার দেখানো + প্রতিটি পণ্যের দাম ও সর্বমোট টাকার পরিমাণ (৳) দেখানো
+  window.iceRenderStaffAssignedOnlineOrders = function() {
+    const posSub = document.getElementById('ice-pos');
+    if (!posSub) return;
+
+    let box = document.getElementById('ice-staff-assigned-orders-box');
+    if (!box) {
+      box = document.createElement('div');
+      box.id = 'ice-staff-assigned-orders-box';
+      box.className = 'card';
+      box.style.cssText = 'display:none; border-top:4px solid #0284c7; background:#f0f9ff; margin-bottom:12px;';
+      const challanCard = document.getElementById('ice-staff-own-challan-card');
+      if (challanCard && challanCard.nextSibling) {
+        posSub.insertBefore(box, challanCard.nextSibling);
+      } else {
+        posSub.insertBefore(box, posSub.firstChild);
+      }
+    }
+
+    if (typeof iceUserRole === 'undefined' || iceUserRole !== 'staff' || !iceActiveStaff) {
+      box.style.display = 'none';
+      return;
+    }
+
+    const myName = String(iceActiveStaff.name || '').trim();
+    const myOrders = (iceDB.shopOnlineOrders || []).filter(o => {
+      const assigned = String(o.assignedVanMan || o.deliveryMan || '').trim();
+      return o.status === 'shifted' && assigned === myName;
+    });
+
+    if (myOrders.length === 0) {
+      box.style.display = 'none';
+      return;
+    }
+
+    box.style.display = 'block';
+    box.innerHTML = `
+      <div class="card-header" style="color:#0369a1;">
+        <h2>🛍️ আপনার জন্য নির্ধারিত অনলাইন অর্ডার (${myOrders.length} টি)</h2>
+      </div>
+      ${myOrders.map(o => {
+        const oid = String(o.orderId || o.id);
+        const pricing = computeExactOrderPricing(o);
+
+        const itemsHtml = pricing.items.map(i =>
+          `<div style="display:flex; justify-content:space-between; font-size:13px; padding:3px 0; border-bottom:1px dashed #e2e8f0;">
+            <span>• <b>${i.productName}</b> (${i.cartons} কা ${i.pieces} পি${i.bonus > 0 ? ` +${i.bonus} ফ্রি` : ''})</span>
+            <strong style="color:#0f172a;">৳ ${i.lineTotal}</strong>
+          </div>`
+        ).join('');
+
+        return `
+          <div style="background:#fff; border:1.5px solid #38bdf8; border-radius:8px; padding:10px 12px; margin-bottom:8px;">
+            <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:6px; margin-bottom:6px;">
+              <div>
+                <strong style="font-size:14.5px; color:#0f172a;">#${oid} — ${o.shopName || o.customerName || '-'}</strong>
+                <span class="ice-badge ib-purple">${o.route || ''}</span>
+              </div>
+              <button type="button" class="btn btn-success btn-sm" style="padding:8px 14px; font-size:13px;" onclick="iceLoadAssignedOrderToCart('${oid}')">📥 বিলে লোড করুন</button>
+            </div>
+            <div style="background:#f8fafc; padding:6px 10px; border-radius:6px; border:1px solid #cbd5e1; margin-bottom:6px;">
+              ${itemsHtml}
+            </div>
+            <div style="display:flex; justify-content:space-between; align-items:center; font-size:15px; font-weight:800; color:#15803d;">
+              <span>💰 সর্বমোট অর্ডার বিল:</span>
+              <span style="font-size:17px;">৳ ${pricing.grandTotal}</span>
+            </div>
+          </div>
+        `;
+      }).join('')}
+    `;
+  };
+
+  // ৬. ডেলিভারিম্যানের কার্টে লোড করার সময়ও সঠিক টাকার পরিমাণ বসানো
+  window.iceLoadAssignedOrderToCart = function(orderId) {
+    const order = (iceDB.shopOnlineOrders || []).find(o => String(o.orderId || o.id) === String(orderId));
+    if (!order) return;
+
+    const pricing = computeExactOrderPricing(order);
+    iceCart = JSON.parse(JSON.stringify(pricing.items));
+    window._activeDeliveringOnlineOrderId = String(orderId);
+
+    const routeEl = document.getElementById('ice-pos-route-filter');
+    if (routeEl) {
+      routeEl.value = '';
+      if (typeof iceFilterPosCustomersByRoute === 'function') iceFilterPosCustomersByRoute();
+    }
+    const custEl = document.getElementById('ice-pos-customer');
+    if (custEl && order.customerId) {
+      custEl.value = order.customerId;
+      if (typeof iceUpdateCustomerCampaignStatus === 'function') iceUpdateCustomerCampaignStatus();
+    }
+
+    if (typeof iceRenderCart === 'function') iceRenderCart();
+    alert(`✅ অর্ডার #${orderId} (${order.shopName || ''}) কার্টে লোড হয়েছে!\nমোট বিল: ৳${pricing.grandTotal}`);
+  };
+
+  // ৭. মালিকের অনলাইন অর্ডার লিস্টের শিফট/ট্রান্সফার বাটনকে নতুন মোডালের সাথে যুক্ত করা
+  document.addEventListener('click', function(e) {
+    const shiftBtn = e.target.closest('#ice-online-orders-tbody .ice-direct-shift-btn');
+    if (shiftBtn) {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      const row = shiftBtn.closest('tr');
+      const idMatch = (row?.cells[0]?.innerText || '').match(/#([^\s\n]+)/);
+      if (idMatch && idMatch[1]) {
+        window.openMasterTransferModal(idMatch[1]);
+      }
+    }
+  }, true);
+
+  setTimeout(function() {
+    window.iceRenderStaffAssignedOnlineOrders();
+    if (typeof window.iceRenderOnlineOrdersList === 'function') window.iceRenderOnlineOrdersList();
+  }, 1500);
+})();
+</script>
     
 </body>
 </html>
