@@ -33933,8 +33933,8 @@ setTimeout(function initIceCreamModuleFinal() {
     iceSaveDB();
     alert(`🗑️ ডেলিভারিম্যান "${st.name}" ডিলিট করা হয়েছে!`);
   };
-
-  // ৫. ডেলিভারিম্যান তালিকায় মোবাইল নম্বর, কল বাটন, এডিট ও ডিলিট বাটন রেন্ডার করা
+</script>
+// ৫. ডেলিভারিম্যান তালিকায় মোবাইল নম্বর, কল বাটন, এডিট ও ডিলিট বাটন রেন্ডার করা
   function renderStaffUsersWithPhoneAndActions() {
     setupStaffFormAndTableUI();
     const tbody = document.getElementById('ice-staff-users-tbody');
@@ -33979,111 +33979,67 @@ setTimeout(function initIceCreamModuleFinal() {
   }, 2600);
 })();
 </script>
-<!-- ==================== দোকানদার পোর্টালে ডেলিভারিম্যানের মোবাইল নম্বর ও সরাসরি কল বাটন ==================== -->
+
+<!-- ==================== দোকানদার পোর্টালে ডেলিভারিম্যানের নম্বর ও কল বাটন (একবার প্রদর্শন) ==================== -->
 <script>
-(function initShopPortalDeliverymanPhoneAndCall() {
-  // ১. ডেলিভারিম্যানের নাম থেকে সেভ করা মোবাইল নম্বর বের করার ফাংশন
-  window.iceGetDeliverymanPhoneByName = function(manName) {
-    if (!manName || typeof window.iceDB === 'undefined') return '';
-    const cleanTarget = String(manName).trim().toLowerCase();
-    const staff = (iceDB.staffUsers || []).find(s =>
-      s.name && s.name.trim().toLowerCase() === cleanTarget
-    );
-    return (staff && staff.phone) ? String(staff.phone).trim() : '';
-  };
-
-  // ২. অর্ডার ডাটাতে ডেলিভারিম্যানের মোবাইল নম্বর স্বয়ংক্রিয়ভাবে সংযুক্ত রাখা
-  function attachPhoneToOrders(ordersList) {
-    if (!Array.isArray(ordersList)) return false;
-    let updated = false;
-    ordersList.forEach(ord => {
-      const manName = ord.assignedTo || ord.deliveryMan || ord.vanMan || ord.staffName || '';
-      if (manName) {
-        const latestPhone = window.iceGetDeliverymanPhoneByName(manName);
-        if (latestPhone && ord.deliveryManPhone !== latestPhone) {
-          ord.deliveryManPhone = latestPhone;
-          updated = true;
-        }
-      }
-    });
-    return updated;
-  }
-
-  // ৩. দোকানদার পোর্টালে অর্ডার স্ট্যাটাসের ভেতরে ডেলিভারিম্যানের নম্বর ও 'কল করুন' বাটন বসানো
-  function injectCallButtonInShopkeeperPortal() {
+(function initSingleShopPortalCallButton() {
+  function renderSingleCallBarPerOrder() {
     const portal = document.getElementById('ice-shopkeeper-portal-app');
     if (!portal || typeof window.iceDB === 'undefined') return;
 
-    // সব সম্ভাব্য অর্ডার তালিকা থেকে ডেলিভারিম্যানের নাম ও নম্বর ম্যাপিং তৈরি
-    const allOrders = [
-      ...(iceDB.onlineOrders || []),
-      ...(iceDB.shopOrders || []),
-      ...(iceDB.orders || []),
-      ...(iceDB.sales || [])
-    ];
-    attachPhoneToOrders(allOrders);
+    const staffList = (iceDB.staffUsers || []).filter(s => s.name && s.phone);
+    if (staffList.length === 0) return;
 
-    // পোর্টালের ভেতরে থাকা অর্ডার কার্ড বা টেবিলের সারি স্ক্যান করে ডেলিভারিম্যানের নামের পাশে নম্বর ও কল বাটন যুক্ত করা
-    const candidates = portal.querySelectorAll('div, p, span, td, small, strong, b');
-    candidates.forEach(el => {
-      // আগে থেকেই বাটন বসানো থাকলে আর বসাবে না
-      if (el.dataset.callBtnInjected === '1' || el.querySelector('.ice-portal-dm-call-box')) return;
-      // ভেতরে অনেক চাইল্ড থাকলে শুধু টেক্সট ধারণকারী ব্লক নেওয়া
-      if (el.children.length > 4) return;
+    const leafNodes = portal.querySelectorAll('span, div, p, b, strong, small');
+    leafNodes.forEach(el => {
+      if (el.children.length > 0) return;
+      if (el.closest('.ice-single-dm-call-box')) return;
 
-      const txt = (el.innerText || '').trim();
-      if (!txt) return;
+      const txt = (el.textContent || '').trim();
+      if (!txt || txt.length > 80) return;
 
-      // ডেলিভারিম্যানের নাম ম্যাচ করা
-      const matchedStaff = (iceDB.staffUsers || []).find(st =>
-        st.name && st.phone && txt.includes(st.name.trim())
-      );
+      const matched = staffList.find(st => {
+        const cleanName = st.name.trim().toLowerCase();
+        return txt.toLowerCase().includes(cleanName);
+      });
 
-      if (matchedStaff) {
-        el.dataset.callBtnInjected = '1';
-        const cleanNum = matchedStaff.phone.replace(/[^0-9+]/g, '');
+      if (!matched) return;
 
-        const callBadge = document.createElement('div');
-        callBadge.className = 'ice-portal-dm-call-box';
-        callBadge.style.cssText = 'margin-top:6px; padding:6px 10px; background:#f0fdf4; border:1px solid #86efac; border-radius:8px; display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap;';
-        callBadge.innerHTML = `
-          <span style="font-size:12.5px; color:#166534; font-weight:700;">
-            📱 ডেলিভারিম্যান নম্বর: <span style="color:#0f172a;">${matchedStaff.phone}</span>
-          </span>
-          <a href="tel:${cleanNum}" style="background:#16a34a; color:#ffffff; text-decoration:none; padding:5px 12px; border-radius:6px; font-size:12.5px; font-weight:800; display:inline-flex; align-items:center; gap:4px; box-shadow:0 2px 5px rgba(22,163,74,0.3);">
-            📞 কল করুন
-          </a>
-        `;
-        el.appendChild(callBadge);
+      let orderCard = el.parentElement;
+      while (orderCard && orderCard !== portal) {
+        const cardText = orderCard.textContent || '';
+        if (cardText.includes('#ORD-') && !cardText.includes('আমার অর্ডারের ইতিহাস')) {
+          break;
+        }
+        orderCard = orderCard.parentElement;
       }
+
+      if (!orderCard || orderCard === portal) return;
+      if (orderCard.querySelector('.ice-single-dm-call-box')) return;
+
+      const cleanPhone = String(matched.phone).replace(/[^0-9+]/g, '');
+      const callBox = document.createElement('div');
+      callBox.className = 'ice-single-dm-call-box';
+      callBox.style.cssText = 'margin-top:8px; padding:7px 10px; background:#ecfdf5; border:1px solid #34d399; border-radius:8px; display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap;';
+      callBox.innerHTML = `
+        <span style="font-size:13px; color:#065f46; font-weight:700;">
+          📱 ডেলিভারিম্যান (${matched.name}): <strong style="color:#0f172a;">${matched.phone}</strong>
+        </span>
+        <a href="tel:${cleanPhone}" style="background:#16a34a; color:#ffffff; text-decoration:none; padding:5px 12px; border-radius:6px; font-size:13px; font-weight:800; display:inline-flex; align-items:center; gap:5px;">
+          📞 কল করুন
+        </a>
+      `;
+      orderCard.appendChild(callBox);
     });
   }
 
-  // ৪. মালিক অর্ডার ট্রান্সফার করার সময়ই অর্ডারে ডেলিভারিম্যানের মোবাইল নম্বর সেভ নিশ্চিত করা
-  if (typeof window.iceSaveDB === 'function') {
-    const prevSave = window.iceSaveDB;
-    window.iceSaveDB = function() {
-      if (typeof window.iceDB !== 'undefined') {
-        attachPhoneToOrders(iceDB.onlineOrders);
-        attachPhoneToOrders(iceDB.shopOrders);
-        attachPhoneToOrders(iceDB.orders);
-      }
-      prevSave();
-      setTimeout(injectCallButtonInShopkeeperPortal, 200);
-    };
-  }
-
-  // ৫. দোকানদার পোর্টাল খোলা থাকলে প্রতি ২ সেকেন্ড পরপর লাইভ চেক করে নম্বর ও কল বাটন আপডেট রাখা
-  setInterval(function() {
-    const portal = document.getElementById('ice-shopkeeper-portal-app');
-    if (portal && portal.offsetParent !== null) {
-      injectCallButtonInShopkeeperPortal();
-    }
-  }, 2000);
-
-  setTimeout(injectCallButtonInShopkeeperPortal, 1500);
+  setInterval(renderSingleCallBarPerOrder, 1500);
+  setTimeout(renderSingleCallBarPerOrder, 1000);
 })();
 </script>
+
+</body>
+</html>
 
 </body>
 </html>
