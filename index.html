@@ -35002,6 +35002,408 @@ setTimeout(function initIceCreamModuleFinal() {
   startSmartOrderCatcher();
 })();
 </script>
+<script>
+(function initSimpleOrderManager() {
+  function startSimpleOrders() {
+    if (typeof window.iceDB === 'undefined') {
+      setTimeout(startSimpleOrders, 500);
+      return;
+    }
+
+    if (!Array.isArray(iceDB.permanentShopOrders)) iceDB.permanentShopOrders = [];
+    if (!Array.isArray(iceDB.deletedPermOrderIds)) iceDB.deletedPermOrderIds = [];
+
+    // ১. ডাটাবেস থেকে সব অর্ডার ও সঠিক তথ্য (টাকা, ডেলিভারিম্যান, স্ট্যাটাস) সংগ্রহ করা
+    function syncAllOrdersCleanly(sourceObj) {
+      if (!sourceObj || typeof sourceObj !== 'object') return false;
+      let changed = false;
+      const delSet = new Set((iceDB.deletedPermOrderIds || []).map(String));
+      const existingMap = new Map();
+      iceDB.permanentShopOrders.forEach(o => existingMap.set(String(o.id), o));
+
+      const skipKeys = ['permanentShopOrders', 'deletedPermOrderIds', 'sales', 'products', 'customers', 'vans', 'expenses', 'purchases', 'suppliers', 'damages', 'freezers', 'campaigns', 'auditLogs', 'deletedSales'];
+
+      Object.keys(sourceObj).forEach(key => {
+        if (skipKeys.includes(key)) return;
+        const arr = sourceObj[key];
+        if (!Array.isArray(arr) || arr.length === 0) return;
+
+        const isOrderKey = /order/i.test(key);
+        arr.forEach(item => {
+          if (!item || typeof item !== 'object') return;
+          const looksLikeOrder = isOrderKey || (Array.isArray(item.items) && (item.customerName || item.shopName || item.customerPhone) && !item.invoiceNo);
+          if (!looksLikeOrder) return;
+
+          const oid = String(item.id || item.orderId || '');
+          if (!oid || delSet.has(oid)) return;
+
+          // সঠিক টাকার পরিমাণ বের করা
+          let calcTotal = Number(item.netTotal || item.total || item.totalAmount || item.grandTotal || item.payable || item.billTotal || 0);
+          if (calcTotal === 0 && Array.isArray(item.items)) {
+            item.items.forEach(it => {
+              calcTotal += Number(it.lineTotal || it.total || it.amount || 0);
+            });
+          }
+
+          // স্ট্যাটাস সহজ ভাষায় রূপান্তর (approved মানে ডেলিভারি সম্পন্ন নয়, এটি ভ্যানে দেওয়া হয়েছে)
+          let rawSt = String(item.status || 'pending').toLowerCase();
+          let cleanSt = 'pending';
+          if (rawSt === 'approved' || rawSt === 'assigned' || rawSt === 'processing') cleanSt = 'assigned';
+          else if (rawSt === 'delivered' || rawSt === 'completed') cleanSt = 'delivered';
+          else if (rawSt === 'cancelled' || rawSt === 'rejected') cleanSt = 'cancelled';
+
+          const dmName = item.deliveryman || item.vanName || item.assignedTo || item.staffName || '';
+
+          const old = existingMap.get(oid);
+          if (!old) {
+            existingMap.set(oid, {
+              id: oid,
+              date: item.date || item.orderDate || new Date().toISOString().slice(0, 10),
+              time: item.time || item.orderTime || '',
+              customerId: item.customerId || item.shopId || '',
+              customerName: item.customerName || item.shopName || 'দোকানদার',
+              customerPhone: item.customerPhone || item.phone || '',
+              customerRoute: item.customerRoute || item.route || '',
+              items: Array.isArray(item.items) ? JSON.parse(JSON.stringify(item.items)) : [],
+              netTotal: calcTotal,
+              status: cleanSt,
+              deliveryman: dmName,
+              cancelReason: item.cancelReason || '',
+              updatedAt: Number(item.updatedAt || 0)
+            });
+            changed = true;
+          } else {
+            // আগের অর্ডারে টাকা ০ থাকলে বা ডেলিভারিম্যান আপডেট হলে ঠিক করে নেওয়া
+            if (old.netTotal === 0 && calcTotal > 0) { old.netTotal = calcTotal; changed = true; }
+            if (!old.deliveryman && dmName) { old.deliveryman = dmName; changed = true; }
+          }
+        });
+      });
+
+      if (changed) {
+        iceDB.permanentShopOrders = Array.from(existingMap.values()).sort((a, b) => String(b.id).localeCompare(String(a.id)));
+        if (typeof iceSaveDB === 'function') iceSaveDB();
+      }
+      return changed;
+    }
+
+    // ২. সব ডেলিভারিম্যানের নাম বের করা
+    function getSimpleDeliverymanOptions(currentDm) {
+      const names = new Set();
+      (iceDB.deliverymen || []).forEach(d => { const n = typeof d === 'string' ? d : (d.name || ''); if (n) names.add(n); });
+      (iceDB.staff || []).forEach(s => { if (s && s.name) names.add(s.name); });
+      (iceDB.vans || []).forEach(v => { if (v && v.deliveryman) names.add(v.deliveryman); if (v && v.name) names.add(v.name); });
+      if (currentDm) names.add(currentDm);
+
+      let html = '<option value="">-- ডেলিভারিম্যান বাছুন --</option>';
+      names.forEach(n => {
+        const sel = (String(n) === String(currentDm)) ? ' selected' : '';
+        html += '<option value="' + n.replace(/"/g, '&quot;') + '"' + sel + '>' + n + '</option>';
+      });
+      return html;
+    }
+
+    // ৩. মেনু ও সহজ টেবিল তৈরি (কলামগুলো একদম সোজাসুজি ও স্পষ্ট)
+    const dropdownMenu = document.getElementById('ice-pulldown-menu');
+    const mount = document.getElementById('ice-subtabs-mount');
+    if (dropdownMenu && mount && !document.getElementById('ice-btn-perm-orders')) {
+      const btn = document.createElement('button');
+      btn.id = 'ice-btn-perm-orders';
+      btn.type = 'button';
+      btn.className = 'ice-nav-btn ice-owner-only';
+      btn.innerHTML = '📦 দোকানদার অর্ডার (স্থায়ী তালিকা)';
+      btn.onclick = function() {
+        if (typeof iceSelectDropTab === 'function') iceSelectDropTab('ice-perm-orders-tab', this);
+        window.iceRenderPermOrdersTable();
+      };
+      dropdownMenu.insertBefore(btn, dropdownMenu.firstChild);
+
+      mount.insertAdjacentHTML('beforeend',
+        '<div id="ice-perm-orders-tab" class="ice-subtab">' +
+          '<div class="card" style="border-top:4px solid #0284c7;">' +
+            '<div class="card-header">' +
+              '<h2>📦 দোকানদারদের সকল অর্ডার (সহজ তালিকা)</h2>' +
+              '<div style="display:flex; gap:8px; flex-wrap:wrap;">' +
+                '<select id="ice-po-filter-status" style="max-width:175px;" onchange="iceRenderPermOrdersTable()">' +
+                  '<option value="all">সব অর্ডার দেখুন</option>' +
+                  '<option value="pending">⏳ নতুন অর্ডার</option>' +
+                  '<option value="assigned">🚚 ভ্যানে দেওয়া হয়েছে</option>' +
+                  '<option value="delivered">✅ ডেলিভারি শেষ</option>' +
+                  '<option value="cancelled">❌ বাতিল অর্ডার</option>' +
+                '</select>' +
+                '<input type="date" id="ice-po-filter-date" style="max-width:145px;" onchange="iceRenderPermOrdersTable()">' +
+                '<button type="button" class="btn btn-sm" style="background:#0f172a; color:#fff;" onclick="document.getElementById(\'ice-po-filter-date\').value=\'\'; iceRenderPermOrdersTable();">সব তারিখ</button>' +
+              '</div>' +
+            '</div>' +
+            '<div style="overflow-x:auto;">' +
+              '<table>' +
+                '<thead>' +
+                  '<tr>' +
+                    '<th>অর্ডার ও তারিখ</th>' +
+                    '<th>দোকানদার ও ঠিকানা</th>' +
+                    '<th>অর্ডারকৃত মাল</th>' +
+                    '<th>মোট টাকা</th>' +
+                    '<th>বর্তমান অবস্থা ও ডেলিভারিম্যান</th>' +
+                    '<th>কাজ (Action)</th>' +
+                  '</tr>' +
+                '</thead>' +
+                '<tbody id="ice-perm-orders-tbody"></tbody>' +
+              '</table>' +
+            '</div>' +
+          '</div>' +
+        '</div>'
+      );
+    }
+
+    // ৪. উপরের সহজ নোটিফিকেশন বার
+    const iceTab = document.getElementById('icecream-tab');
+    if (iceTab && mount && !document.getElementById('ice-perm-orders-banner')) {
+      const banner = document.createElement('div');
+      banner.id = 'ice-perm-orders-banner';
+      banner.style.cssText = 'display:none; background:#fffbeb; border:2px solid #f59e0b; border-radius:8px; padding:10px 14px; margin-bottom:12px; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;';
+      iceTab.insertBefore(banner, mount);
+    }
+
+    // ৫. সহজ ভাষায় টেবিল দেখানো (৬টি হেডার = ৬টি ডাটা ঘর, কোনো এলোমেলো হবে না)
+    window.iceRenderPermOrdersTable = function() {
+      syncAllOrdersCleanly(iceDB);
+
+      const tbody = document.getElementById('ice-perm-orders-tbody');
+      const banner = document.getElementById('ice-perm-orders-banner');
+      const allOrders = iceDB.permanentShopOrders || [];
+
+      const activeCount = allOrders.filter(o => o.status === 'pending' || o.status === 'assigned').length;
+      if (banner) {
+        if (typeof iceUserRole !== 'undefined' && iceUserRole === 'owner' && activeCount > 0) {
+          banner.style.display = 'flex';
+          banner.innerHTML = '<span>📦 দোকানদারদের <strong>' + activeCount + 'টি অর্ডার</strong> চলমান আছে।</span>' +
+            '<button type="button" class="btn btn-primary btn-sm" onclick="if(typeof iceSwitchSubTab===\'function\'){iceSwitchSubTab(\'ice-perm-orders-tab\', null);} iceRenderPermOrdersTable();">👁️ অর্ডার দেখুন</button>';
+        } else {
+          banner.style.display = 'none';
+        }
+      }
+
+      if (!tbody) return;
+      const stFilter = document.getElementById('ice-po-filter-status')?.value || 'all';
+      const dtFilter = document.getElementById('ice-po-filter-date')?.value || '';
+
+      const list = allOrders.filter(o => {
+        if (stFilter !== 'all' && o.status !== stFilter) return false;
+        if (dtFilter && o.date !== dtFilter) return false;
+        return true;
+      });
+
+      if (list.length === 0) {
+        tbody.innerHTML = '<tr><td colspan="6" style="text-align:center; color:#64748b; padding:16px;">কোনো অর্ডার নেই।</td></tr>';
+        return;
+      }
+
+      tbody.innerHTML = list.map(o => {
+        const itemsText = (o.items || []).map(i => (i.productName || i.name || '') + ' (' + (i.cartons || 0) + 'কা ' + (i.pieces || 0) + 'পি' + (i.bonus ? ' +' + i.bonus + 'ফ্রি' : '') + ')').join('<br>');
+
+        // সহজ ও স্পষ্ট স্ট্যাটাস ব্যাজ
+        let statusBox = '<span class="ice-badge ib-amber">⏳ নতুন অর্ডার (অপেক্ষমাণ)</span>';
+        if (o.status === 'assigned') {
+          statusBox = '<span class="ice-badge" style="background:#dbeafe; color:#1e40af; border:1px solid #93c5fd;">🚚 ভ্যানে দেওয়া হয়েছে</span>';
+        } else if (o.status === 'delivered') {
+          statusBox = '<span class="ice-badge ib-green">✅ ডেলিভারি শেষ</span>';
+        } else if (o.status === 'cancelled') {
+          statusBox = '<span class="ice-badge ib-red">❌ বাতিল করা হয়েছে</span>' +
+            (o.cancelReason ? '<div style="margin-top:5px; font-size:12px; color:#b91c1c; background:#fef2f2; border:1px solid #fecaca; padding:4px 7px; border-radius:5px;"><strong>বাতিলের কারণ:</strong> ' + o.cancelReason + '</div>' : '');
+        }
+
+        // ডেলিভারিম্যানের নাম স্পষ্টভাবে দেখানো ও পরিবর্তনের সহজ বক্স
+        const dmBox =
+          '<div style="margin-top:6px; padding:6px; background:#f8fafc; border:1px solid #cbd5e1; border-radius:6px;">' +
+            '<div style="font-size:12px; margin-bottom:4px;">👤 দায়িত্বে: <strong style="color:#0f172a;">' + (o.deliveryman || 'এখনো দেওয়া হয়নি') + '</strong></div>' +
+            '<div style="display:flex; gap:4px; align-items:center;">' +
+              '<select style="padding:3px 6px; font-size:12px; max-width:140px;" onchange="iceSetOrderDeliveryman(\'' + o.id + '\', this.value)">' +
+                getSimpleDeliverymanOptions(o.deliveryman || '') +
+              '</select>' +
+              '<button type="button" class="btn btn-sm" style="padding:3px 7px; font-size:11px; background:#e2e8f0; color:#0f172a;" onclick="iceTypeDeliverymanName(\'' + o.id + '\')" title="নতুন নাম লিখুন">✏️</button>' +
+            '</div>' +
+          '</div>';
+
+        // সহজ অ্যাকশন বাটনগুলো
+        let buttons = '';
+        if (o.status !== 'cancelled' && o.status !== 'delivered') {
+          buttons += '<button type="button" class="btn btn-primary btn-sm" style="margin-bottom:4px;" onclick="iceSendOrderToBill(\'' + o.id + '\')">🛒 বিল তৈরি করুন</button><br>';
+          buttons += '<button type="button" class="btn btn-success btn-sm" onclick="iceMarkOrderDone(\'' + o.id + '\')">✅ ডেলিভারি শেষ</button> ';
+          buttons += '<button type="button" class="btn btn-warning btn-sm" onclick="iceCancelOrderSimple(\'' + o.id + '\')">❌ বাতিল</button> ';
+        } else {
+          buttons += '<button type="button" class="btn btn-sm" style="background:#475569; color:#fff;" onclick="iceReopenOrder(\'' + o.id + '\')">↩️ আবার চালু করুন</button> ';
+        }
+        buttons += '<button type="button" class="btn btn-danger btn-sm" onclick="iceRemoveOrderForever(\'' + o.id + '\')" title="মুছে ফেলুন">🗑️</button>';
+
+        return '<tr>' +
+          '<td><strong>#' + o.id + '</strong><br><small style="color:#64748b;">' + (o.date || '') + '<br>' + (o.time || '') + '</small></td>' +
+          '<td><strong>' + (o.customerName || 'দোকানদার') + '</strong><br>' + (o.customerRoute ? '<span class="ice-badge ib-purple">' + o.customerRoute + '</span> ' : '') + '<small>' + (o.customerPhone || '') + '</small></td>' +
+          '<td style="font-size:13px;">' + (itemsText || '-') + '</td>' +
+          '<td><strong style="color:#0284c7; font-size:15px;">৳ ' + (o.netTotal || 0) + '</strong></td>' +
+          '<td>' + statusBox + (o.status !== 'cancelled' ? dmBox : '') + '</td>' +
+          '<td style="white-space:nowrap;">' + buttons + '</td>' +
+        '</tr>';
+      }).join('');
+    };
+
+    // ৬. মূল ডাটাবেসেও পরিবর্তন পাঠানো (যাতে দোকানদার পোর্টালেও সাথে সাথে আপডেট হয়)
+    function updateOriginalPortalOrders(orderId, patch) {
+      const targetId = String(orderId);
+      Object.keys(iceDB).forEach(k => {
+        if (k === 'permanentShopOrders' || k === 'deletedPermOrderIds') return;
+        if (Array.isArray(iceDB[k])) {
+          iceDB[k].forEach(item => {
+            if (item && typeof item === 'object' && String(item.id || item.orderId) === targetId) {
+              Object.assign(item, patch);
+            }
+          });
+        }
+      });
+    }
+
+    // ডেলিভারিম্যান পরিবর্তন করা (পরিবর্তন করলে স্ট্যাটাস 'ভ্যানে দেওয়া হয়েছে' হবে, 'ডেলিভারি শেষ' হবে না)
+    window.iceSetOrderDeliveryman = function(orderId, dmName) {
+      const ord = (iceDB.permanentShopOrders || []).find(o => String(o.id) === String(orderId));
+      if (!ord) return;
+      ord.deliveryman = dmName;
+      if (dmName && ord.status === 'pending') ord.status = 'assigned';
+      if (!dmName && ord.status === 'assigned') ord.status = 'pending';
+      ord.updatedAt = Date.now();
+
+      updateOriginalPortalOrders(orderId, {
+        deliveryman: dmName,
+        vanName: dmName,
+        assignedTo: dmName,
+        status: dmName ? 'approved' : 'pending'
+      });
+      if (typeof iceSaveDB === 'function') iceSaveDB();
+      window.iceRenderPermOrdersTable();
+    };
+
+    window.iceTypeDeliverymanName = function(orderId) {
+      const ord = (iceDB.permanentShopOrders || []).find(o => String(o.id) === String(orderId));
+      if (!ord) return;
+      const name = prompt('কোন ডেলিভারিম্যানকে দিতে চান? তার নাম লিখুন:', ord.deliveryman || '');
+      if (name === null) return;
+      window.iceSetOrderDeliveryman(orderId, name.trim());
+    };
+
+    // কারণসহ বাতিল করা
+    window.iceCancelOrderSimple = function(orderId) {
+      const ord = (iceDB.permanentShopOrders || []).find(o => String(o.id) === String(orderId));
+      if (!ord) return;
+      const reason = prompt('কেন অর্ডারটি বাতিল করছেন? কারণটি লিখুন:', ord.cancelReason || '');
+      if (reason === null) return;
+      const text = reason.trim() || 'মালিক অর্ডারটি বাতিল করেছেন';
+      ord.status = 'cancelled';
+      ord.cancelReason = text;
+      ord.updatedAt = Date.now();
+
+      updateOriginalPortalOrders(orderId, { status: 'cancelled', cancelReason: text });
+      if (typeof iceSaveDB === 'function') iceSaveDB();
+      window.iceRenderPermOrdersTable();
+    };
+
+    // ডেলিভারি শেষ মার্ক করা
+    window.iceMarkOrderDone = function(orderId) {
+      const ord = (iceDB.permanentShopOrders || []).find(o => String(o.id) === String(orderId));
+      if (!ord) return;
+      ord.status = 'delivered';
+      ord.updatedAt = Date.now();
+      updateOriginalPortalOrders(orderId, { status: 'delivered' });
+      if (typeof iceSaveDB === 'function') iceSaveDB();
+      window.iceRenderPermOrdersTable();
+    };
+
+    // বাতিল বা শেষ হওয়া অর্ডার আবার চালু করা
+    window.iceReopenOrder = function(orderId) {
+      const ord = (iceDB.permanentShopOrders || []).find(o => String(o.id) === String(orderId));
+      if (!ord) return;
+      ord.status = ord.deliveryman ? 'assigned' : 'pending';
+      ord.cancelReason = '';
+      ord.updatedAt = Date.now();
+      updateOriginalPortalOrders(orderId, { status: ord.deliveryman ? 'approved' : 'pending', cancelReason: '' });
+      if (typeof iceSaveDB === 'function') iceSaveDB();
+      window.iceRenderPermOrdersTable();
+    };
+
+    window.iceRemoveOrderForever = function(orderId) {
+      if (!confirm('আপনি কি নিশ্চিত এই অর্ডারটি তালিকা থেকে একেবারে মুছে ফেলতে চান?')) return;
+      const cid = String(orderId);
+      if (!Array.isArray(iceDB.deletedPermOrderIds)) iceDB.deletedPermOrderIds = [];
+      if (!iceDB.deletedPermOrderIds.includes(cid)) iceDB.deletedPermOrderIds.push(cid);
+      iceDB.permanentShopOrders = (iceDB.permanentShopOrders || []).filter(o => String(o.id) !== cid);
+      if (typeof iceSaveDB === 'function') iceSaveDB();
+      window.iceRenderPermOrdersTable();
+    };
+
+    window.iceSendOrderToBill = function(orderId) {
+      const ord = (iceDB.permanentShopOrders || []).find(o => String(o.id) === String(orderId));
+      if (!ord || !Array.isArray(ord.items)) return;
+      if (typeof iceCart !== 'undefined') {
+        iceCart = JSON.parse(JSON.stringify(ord.items));
+        if (typeof iceRenderCart === 'function') iceRenderCart();
+      }
+      const routeSel = document.getElementById('ice-pos-route-filter');
+      if (routeSel) { routeSel.value = ''; if (typeof iceFilterPosCustomersByRoute === 'function') iceFilterPosCustomersByRoute(); }
+      const custSel = document.getElementById('ice-pos-customer');
+      if (custSel && ord.customerId) { custSel.value = ord.customerId; if (typeof iceUpdateCustomerCampaignStatus === 'function') iceUpdateCustomerCampaignStatus(); }
+      if (typeof iceSwitchSubTab === 'function') iceSwitchSubTab('ice-pos', document.getElementById('ice-subnav-pos'));
+    };
+
+    // ৭. ক্লাউড সিঙ্কে সব তথ্য নিরাপদে রাখা
+    if (typeof window.iceMergeCloudDataSafely === 'function') {
+      const prevMerge = window.iceMergeCloudDataSafely;
+      window.iceMergeCloudDataSafely = function(cloudDB) {
+        let changed = prevMerge(cloudDB);
+        if (!cloudDB || typeof window.iceDB === 'undefined') return changed;
+
+        if (Array.isArray(cloudDB.deletedPermOrderIds)) {
+          iceDB.deletedPermOrderIds = [...new Set([...(iceDB.deletedPermOrderIds || []), ...cloudDB.deletedPermOrderIds])];
+        }
+        const delSet = new Set((iceDB.deletedPermOrderIds || []).map(String));
+
+        if (syncAllOrdersCleanly(cloudDB)) changed = true;
+
+        if (Array.isArray(cloudDB.permanentShopOrders)) {
+          const map = new Map();
+          (iceDB.permanentShopOrders || []).forEach(o => { if (!delSet.has(String(o.id))) map.set(String(o.id), o); });
+          cloudDB.permanentShopOrders.forEach(co => {
+            const k = String(co.id);
+            if (delSet.has(k)) return;
+            const lo = map.get(k);
+            if (!lo) {
+              map.set(k, co);
+              changed = true;
+            } else if (Number(co.updatedAt || 0) > Number(lo.updatedAt || 0)) {
+              map.set(k, Object.assign({}, lo, co));
+              changed = true;
+            }
+          });
+          iceDB.permanentShopOrders = Array.from(map.values()).sort((a, b) => String(b.id).localeCompare(String(a.id)));
+        }
+        return changed;
+      };
+    }
+
+    setInterval(function() {
+      if (syncAllOrdersCleanly(iceDB)) window.iceRenderPermOrdersTable();
+    }, 2500);
+
+    if (typeof window.iceRefreshAllUI === 'function') {
+      const prevRefresh = window.iceRefreshAllUI;
+      window.iceRefreshAllUI = function() {
+        prevRefresh();
+        window.iceRenderPermOrdersTable();
+      };
+    }
+
+    window.iceRenderPermOrdersTable();
+  }
+
+  startSimpleOrders();
+})();
+</script>
 
 </body>
 </html>
