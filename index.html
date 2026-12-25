@@ -34323,17 +34323,97 @@ setTimeout(function initIceCreamModuleFinal() {
 })();
 </script>
 <script>
-(function initPersistentShopkeeperOrdersFull() {
-  function bootOrderSystem() {
+(function initAutoCatchShopkeeperOrders() {
+  function startSmartOrderCatcher() {
     if (typeof window.iceDB === 'undefined') {
-      setTimeout(bootOrderSystem, 500);
+      setTimeout(startSmartOrderCatcher, 500);
       return;
     }
 
-    if (!Array.isArray(iceDB.onlineOrders)) iceDB.onlineOrders = [];
-    if (!Array.isArray(iceDB.deletedOnlineOrderIds)) iceDB.deletedOnlineOrderIds = [];
+    if (!Array.isArray(iceDB.permanentShopOrders)) iceDB.permanentShopOrders = [];
+    if (!Array.isArray(iceDB.deletedPermOrderIds)) iceDB.deletedPermOrderIds = [];
 
-    // ১. মেনুবারে '📦 দোকানদার অর্ডার (স্থায়ী তালিকা)' বাটন ও ট্যাব যুক্ত করা
+    // ১. ডাটাবেসের যেকোনো নামে থাকা দোকানদার অর্ডার স্বয়ংক্রিয়ভাবে খুঁজে স্থায়ী তালিকায় জমা করা
+    function harvestAllOrdersFromObject(sourceObj) {
+      if (!sourceObj || typeof sourceObj !== 'object') return false;
+      let foundNew = false;
+      const delSet = new Set((iceDB.deletedPermOrderIds || []).map(String));
+      const existingMap = new Map();
+      iceDB.permanentShopOrders.forEach(o => existingMap.set(String(o.id), o));
+
+      // যেসব অ্যারেতে অর্ডার থাকতে পারে তা স্বয়ংক্রিয়ভাবে স্ক্যান করা
+      const candidateKeys = [
+        'onlineOrders', 'shopOrders', 'shopkeeperOrders', 'portalOrders',
+        'customerOrders', 'pendingOrders', 'incomingOrders', 'orders',
+        'webOrders', 'appOrders', 'deliveryOrders'
+      ];
+
+      Object.keys(sourceObj).forEach(key => {
+        if (key === 'permanentShopOrders' || key === 'deletedPermOrderIds') return;
+        const arr = sourceObj[key];
+        if (!Array.isArray(arr) || arr.length === 0) return;
+
+        // মূল বিক্রয় ইনভয়েস, পণ্য, কাস্টমার, চালান বাদ দিয়ে শুধু অর্ডার শনাক্ত করা
+        if (['sales', 'products', 'customers', 'vans', 'expenses', 'purchases', 'suppliers', 'damages', 'freezers', 'campaigns', 'auditLogs', 'deletedSales'].includes(key)) return;
+
+        const isOrderKey = candidateKeys.includes(key) || /order/i.test(key);
+        arr.forEach(item => {
+          if (!item || typeof item !== 'object') return;
+          // অর্ডারের সাধারণ বৈশিষ্ট্য যাচাই (আইটেম তালিকা বা দোকানদারের নাম/আইডি থাকা)
+          const looksLikeOrder = isOrderKey || (Array.isArray(item.items) && (item.customerName || item.shopName || item.customerPhone || item.phone) && !item.invoiceNo);
+          if (!looksLikeOrder) return;
+
+          const oid = String(item.id || item.orderId || (Date.now() + '_' + Math.random().toString(36).slice(2, 6)));
+          if (delSet.has(oid)) return;
+
+          if (!existingMap.has(oid)) {
+            const normalized = {
+              id: oid,
+              date: item.date || item.orderDate || new Date().toISOString().slice(0, 10),
+              time: item.time || item.orderTime || '',
+              customerId: item.customerId || item.shopId || '',
+              customerName: item.customerName || item.shopName || item.name || 'দোকানদার',
+              customerPhone: item.customerPhone || item.phone || item.mobile || '',
+              customerRoute: item.customerRoute || item.route || item.market || '',
+              items: Array.isArray(item.items) ? JSON.parse(JSON.stringify(item.items)) : [],
+              netTotal: Number(item.netTotal || item.total || item.grandTotal || item.amount || 0),
+              status: item.status || 'pending',
+              note: item.note || item.address || ''
+            };
+            existingMap.set(oid, normalized);
+            foundNew = true;
+          }
+        });
+      });
+
+      if (foundNew) {
+        iceDB.permanentShopOrders = Array.from(existingMap.values()).sort((a, b) => String(b.id).localeCompare(String(a.id)));
+        if (typeof iceSaveDB === 'function') iceSaveDB();
+      }
+      return foundNew;
+    }
+
+    // ২. ব্রাউজারের localStorage-এ থাকা অন্য কোনো অর্ডার কী-ও স্ক্যান করা
+    function harvestFromLocalStorage() {
+      let found = false;
+      try {
+        for (let i = 0; i < localStorage.length; i++) {
+          const k = localStorage.key(i);
+          if (!k || !/order|portal|shop|ice/i.test(k)) continue;
+          const raw = localStorage.getItem(k);
+          if (!raw || raw[0] !== '[' && raw[0] !== '{') continue;
+          const parsed = JSON.parse(raw);
+          if (Array.isArray(parsed)) {
+            if (harvestAllOrdersFromObject({ [k]: parsed })) found = true;
+          } else if (parsed && typeof parsed === 'object') {
+            if (harvestAllOrdersFromObject(parsed)) found = true;
+          }
+        }
+      } catch (e) {}
+      return found;
+    }
+
+    // ৩. মেনুবারে '📦 দোকানদার অর্ডার (স্থায়ী তালিকা)' বাটন ও ট্যাব বসানো
     const dropdownMenu = document.getElementById('ice-pulldown-menu');
     const mount = document.getElementById('ice-subtabs-mount');
     if (dropdownMenu && mount && !document.getElementById('ice-btn-perm-orders')) {
@@ -34375,7 +34455,7 @@ setTimeout(function initIceCreamModuleFinal() {
       );
     }
 
-    // ২. উপরের স্থায়ী নোটিফিকেশন বক্স তৈরি (ডেলিভারি না দেওয়া পর্যন্ত থাকবে)
+    // ৪. উপরের স্থায়ী নোটিফিকেশন বার
     const iceTab = document.getElementById('icecream-tab');
     if (iceTab && mount && !document.getElementById('ice-perm-orders-banner')) {
       const banner = document.createElement('div');
@@ -34384,11 +34464,14 @@ setTimeout(function initIceCreamModuleFinal() {
       iceTab.insertBefore(banner, mount);
     }
 
-    // ৩. অর্ডার তালিকা ও ব্যানার রেন্ডার ফাংশন
+    // ৫. অর্ডার টেবিল রেন্ডার করা
     window.iceRenderPermOrdersTable = function() {
+      harvestAllOrdersFromObject(iceDB);
+      harvestFromLocalStorage();
+
       const tbody = document.getElementById('ice-perm-orders-tbody');
       const banner = document.getElementById('ice-perm-orders-banner');
-      const allOrders = iceDB.onlineOrders || [];
+      const allOrders = iceDB.permanentShopOrders || [];
 
       const pendingCount = allOrders.filter(o => (o.status || 'pending') === 'pending').length;
       if (banner) {
@@ -34413,7 +34496,7 @@ setTimeout(function initIceCreamModuleFinal() {
       });
 
       if (list.length === 0) {
-        tbody.innerHTML = '<tr><td colspan="6" style="text-align:center; color:#64748b; padding:14px;">কোনো অর্ডার পাওয়া যায়নি।</td></tr>';
+        tbody.innerHTML = '<tr><td colspan="6" style="text-align:center; color:#64748b; padding:14px;">কোনো অর্ডার পাওয়া যায়নি। নতুন অর্ডার এলে এখানে স্থায়ীভাবে জমা হবে।</td></tr>';
         return;
       }
 
@@ -34441,9 +34524,9 @@ setTimeout(function initIceCreamModuleFinal() {
       }).join('');
     };
 
-    // ৪. স্ট্যাটাস পরিবর্তন, বিলে লোড ও স্থায়ী ডিলিট ফাংশন
+    // ৬. স্ট্যাটাস পরিবর্তন, বিলে লোড ও স্থায়ী ডিলিট
     window.iceChangeOrderStatus = function(orderId, newStatus) {
-      const ord = (iceDB.onlineOrders || []).find(o => String(o.id) === String(orderId));
+      const ord = (iceDB.permanentShopOrders || []).find(o => String(o.id) === String(orderId));
       if (!ord) return;
       ord.status = newStatus;
       if (typeof iceSaveDB === 'function') iceSaveDB();
@@ -34453,15 +34536,15 @@ setTimeout(function initIceCreamModuleFinal() {
     window.iceDeletePermOrder = function(orderId) {
       if (!confirm('আপনি কি নিশ্চিত এই অর্ডার রেকর্ডটি স্থায়ীভাবে মুছে ফেলতে চান?')) return;
       const cid = String(orderId);
-      if (!Array.isArray(iceDB.deletedOnlineOrderIds)) iceDB.deletedOnlineOrderIds = [];
-      if (!iceDB.deletedOnlineOrderIds.includes(cid)) iceDB.deletedOnlineOrderIds.push(cid);
-      iceDB.onlineOrders = (iceDB.onlineOrders || []).filter(o => String(o.id) !== cid);
+      if (!Array.isArray(iceDB.deletedPermOrderIds)) iceDB.deletedPermOrderIds = [];
+      if (!iceDB.deletedPermOrderIds.includes(cid)) iceDB.deletedPermOrderIds.push(cid);
+      iceDB.permanentShopOrders = (iceDB.permanentShopOrders || []).filter(o => String(o.id) !== cid);
       if (typeof iceSaveDB === 'function') iceSaveDB();
       window.iceRenderPermOrdersTable();
     };
 
     window.iceLoadOrderIntoPos = function(orderId) {
-      const ord = (iceDB.onlineOrders || []).find(o => String(o.id) === String(orderId));
+      const ord = (iceDB.permanentShopOrders || []).find(o => String(o.id) === String(orderId));
       if (!ord || !Array.isArray(ord.items)) return;
       if (typeof iceCart !== 'undefined') {
         iceCart = JSON.parse(JSON.stringify(ord.items));
@@ -34474,22 +34557,25 @@ setTimeout(function initIceCreamModuleFinal() {
       if (typeof iceSwitchSubTab === 'function') iceSwitchSubTab('ice-pos', document.getElementById('ice-subnav-pos'));
     };
 
-    // ৫. ক্লাউড সিঙ্কে অর্ডারগুলো স্থায়ীভাবে সংরক্ষণ ও মার্জ করা (একবার দেখার পর যেন না হারায়)
+    // ৭. ক্লাউড সিঙ্কে অর্ডারগুলো স্থায়ীভাবে ধরে রাখা
     if (typeof window.iceMergeCloudDataSafely === 'function') {
       const prevMerge = window.iceMergeCloudDataSafely;
       window.iceMergeCloudDataSafely = function(cloudDB) {
         let changed = prevMerge(cloudDB);
         if (!cloudDB || typeof window.iceDB === 'undefined') return changed;
 
-        if (Array.isArray(cloudDB.deletedOnlineOrderIds)) {
-          iceDB.deletedOnlineOrderIds = [...new Set([...(iceDB.deletedOnlineOrderIds || []), ...cloudDB.deletedOnlineOrderIds])];
+        if (Array.isArray(cloudDB.deletedPermOrderIds)) {
+          iceDB.deletedPermOrderIds = [...new Set([...(iceDB.deletedPermOrderIds || []), ...cloudDB.deletedPermOrderIds])];
         }
-        const delSet = new Set((iceDB.deletedOnlineOrderIds || []).map(String));
+        const delSet = new Set((iceDB.deletedPermOrderIds || []).map(String));
 
-        if (Array.isArray(cloudDB.onlineOrders)) {
+        // ক্লাউড ডাটাবেসে নতুন কোনো অর্ডার এলে তা স্থায়ী তালিকায় যোগ করা
+        if (harvestAllOrdersFromObject(cloudDB)) changed = true;
+
+        if (Array.isArray(cloudDB.permanentShopOrders)) {
           const map = new Map();
-          (iceDB.onlineOrders || []).forEach(o => { if (!delSet.has(String(o.id))) map.set(String(o.id), o); });
-          cloudDB.onlineOrders.forEach(co => {
+          (iceDB.permanentShopOrders || []).forEach(o => { if (!delSet.has(String(o.id))) map.set(String(o.id), o); });
+          cloudDB.permanentShopOrders.forEach(co => {
             const k = String(co.id);
             if (delSet.has(k)) return;
             const lo = map.get(k);
@@ -34503,11 +34589,18 @@ setTimeout(function initIceCreamModuleFinal() {
               changed = true;
             }
           });
-          iceDB.onlineOrders = Array.from(map.values());
+          iceDB.permanentShopOrders = Array.from(map.values());
         }
         return changed;
       };
     }
+
+    // ৮. প্রতি ২ সেকেন্ড পরপর নতুন অর্ডার স্ক্যান করে স্থায়ীভাবে সেভ রাখা (যাতে মূল কোড মুছে ফেলার আগেই ধরে ফেলে)
+    setInterval(function() {
+      if (harvestAllOrdersFromObject(iceDB) || harvestFromLocalStorage()) {
+        window.iceRenderPermOrdersTable();
+      }
+    }, 2000);
 
     if (typeof window.iceRefreshAllUI === 'function') {
       const prevRefresh = window.iceRefreshAllUI;
@@ -34520,7 +34613,7 @@ setTimeout(function initIceCreamModuleFinal() {
     window.iceRenderPermOrdersTable();
   }
 
-  bootOrderSystem();
+  startSmartOrderCatcher();
 })();
 </script>
 
