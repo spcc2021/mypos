@@ -34586,6 +34586,321 @@ setTimeout(function initIceCreamModuleFinal() {
   }, 2600);
 })();
 </script>
+<!-- ==================== দোকানদারের অনুমোদিত অর্ডার মেনু বাটন, আলাদা পেজ ও স্থায়ী ডিলিট ফিক্স ==================== -->
+<script>
+(function setupApprovedShopOrdersMenuTab() {
+  if (typeof window.iceDB === 'undefined') return;
+
+  if (!Array.isArray(iceDB.approvedShopOrders)) {
+    iceDB.approvedShopOrders = [];
+  }
+  if (!Array.isArray(iceDB.deletedApprovedOrderIds)) {
+    iceDB.deletedApprovedOrderIds = [];
+  }
+
+  // ১. অনুমোদনের সময় অর্ডারটি স্থায়ী তালিকায় সংরক্ষণ করা
+  const possibleApproveFns = [
+    'iceApproveShopOrder',
+    'iceApproveShopPortalOrder',
+    'iceAcceptShopOrder',
+    'iceApprovePendingShopOrder'
+  ];
+
+  possibleApproveFns.forEach(fnName => {
+    if (typeof window[fnName] === 'function') {
+      const origFn = window[fnName];
+      window[fnName] = function(orderId) {
+        const orderLists = [
+          iceDB.shopOrders,
+          iceDB.shopPortalOrders,
+          iceDB.pendingShopOrders,
+          iceDB.onlineShopOrders
+        ].filter(Array.isArray);
+
+        let targetOrder = null;
+        for (const list of orderLists) {
+          const found = list.find(o => String(o.id || o.orderId) === String(orderId));
+          if (found) {
+            targetOrder = JSON.parse(JSON.stringify(found));
+            break;
+          }
+        }
+
+        origFn.apply(this, arguments);
+
+        if (targetOrder) {
+          const cleanId = String(orderId);
+          // ডিলিট ব্লক লিস্টে থাকলে সরিয়ে নেওয়া (যদি নতুন করে অ্যাপ্রুভ হয়)
+          iceDB.deletedApprovedOrderIds = (iceDB.deletedApprovedOrderIds || []).filter(d => String(d) !== cleanId);
+
+          targetOrder.status = 'Approved';
+          targetOrder.approvedDate = (typeof iceTodayStr === 'function') ? iceTodayStr() : new Date().toISOString().split('T')[0];
+          targetOrder.approvedTime = new Date().toLocaleTimeString('bn-BD', { hour: '2-digit', minute: '2-digit' });
+
+          if (!iceDB.approvedShopOrders.some(a => String(a.id || a.orderId) === cleanId)) {
+            iceDB.approvedShopOrders.unshift(targetOrder);
+          }
+          if (typeof iceSaveDB === 'function') iceSaveDB();
+          renderApprovedShopOrdersCard();
+        }
+      };
+    }
+  });
+
+  function syncAnyApprovedOrdersFromDB() {
+    const deletedSet = new Set((iceDB.deletedApprovedOrderIds || []).map(String));
+    const allPossibleLists = [
+      iceDB.shopOrders,
+      iceDB.shopPortalOrders,
+      iceDB.onlineShopOrders
+    ].filter(Array.isArray);
+
+    let changed = false;
+
+    // আগে থেকে ডিলিট করা আইডিগুলো বর্তমান তালিকা থেকে পরিষ্কার রাখা
+    const beforeLen = iceDB.approvedShopOrders.length;
+    iceDB.approvedShopOrders = iceDB.approvedShopOrders.filter(a => !deletedSet.has(String(a.id || a.orderId)));
+    if (iceDB.approvedShopOrders.length !== beforeLen) changed = true;
+
+    allPossibleLists.forEach(list => {
+      list.forEach(ord => {
+        const st = String(ord.status || '').toLowerCase();
+        const oid = String(ord.id || ord.orderId || '');
+        if (!oid || deletedSet.has(oid)) return; // ডিলিট করা থাকলে আর যোগ করবে না
+
+        if (st === 'approved' || st === 'delivered' || st === 'completed' || ord.isApproved === true) {
+          if (!iceDB.approvedShopOrders.some(a => String(a.id || a.orderId) === oid)) {
+            const copy = JSON.parse(JSON.stringify(ord));
+            copy.approvedDate = copy.approvedDate || copy.date || ((typeof iceTodayStr === 'function') ? iceTodayStr() : '');
+            iceDB.approvedShopOrders.unshift(copy);
+            changed = true;
+          }
+        }
+      });
+    });
+
+    if (changed && typeof iceSaveDB === 'function') iceSaveDB();
+  }
+
+  // ২. "📂 আইসক্রিম মেনু ও লেজার ▼" ড্রপডাউনে নতুন বাটন এবং আলাদা পেজ (Tab) তৈরি
+  function createApprovedOrdersMenuAndTab() {
+    const dropMenu = document.getElementById('ice-pulldown-menu');
+    const mount = document.getElementById('ice-subtabs-mount');
+    if (!dropMenu || !mount || document.getElementById('ice-approved-orders-tab')) return;
+
+    const menuBtn = document.createElement('button');
+    menuBtn.type = 'button';
+    menuBtn.className = 'ice-nav-btn ice-owner-only';
+    menuBtn.innerHTML = '✅ অনুমোদিত দোকানদার অর্ডার';
+    menuBtn.onclick = function() {
+      if (typeof iceSelectDropTab === 'function') {
+        iceSelectDropTab('ice-approved-orders-tab', this);
+      }
+      renderApprovedShopOrdersCard();
+    };
+
+    const firstBtn = dropMenu.querySelector('button');
+    if (firstBtn && firstBtn.nextSibling) {
+      dropMenu.insertBefore(menuBtn, firstBtn.nextSibling);
+    } else {
+      dropMenu.appendChild(menuBtn);
+    }
+
+    const subTab = document.createElement('div');
+    subTab.id = 'ice-approved-orders-tab';
+    subTab.className = 'ice-subtab';
+    subTab.innerHTML = `
+      <div class="card" style="border-top:4px solid #16a34a;">
+        <div class="card-header">
+          <h2 style="color:#15803d;">✅ অনুমোদিত দোকানদার অনলাইন অর্ডার তালিকা (<span id="ice-approved-ord-count">0</span> টি)</h2>
+          <div style="display:flex; gap:6px; flex-wrap:wrap; align-items:center;">
+            <input type="text" id="ice-approved-ord-search" placeholder="🔍 দোকান, রুট বা অর্ডার # খুঁজুন..." style="max-width:210px;" oninput="renderApprovedShopOrdersCard()">
+            <input type="date" id="ice-approved-ord-date" style="max-width:145px;" onchange="renderApprovedShopOrdersCard()">
+            <button type="button" class="btn btn-warning btn-sm" onclick="document.getElementById('ice-approved-ord-search').value=''; document.getElementById('ice-approved-ord-date').value=''; renderApprovedShopOrdersCard();">সব দেখুন</button>
+          </div>
+        </div>
+        <div style="overflow-x:auto;">
+          <table>
+            <thead>
+              <tr>
+                <th>অর্ডার # ও তারিখ</th>
+                <th>দোকানদার ও রুট</th>
+                <th>অর্ডারকৃত আইসক্রিম</th>
+                <th>মোট বিল (৳)</th>
+                <th>অনুমোদনের সময়</th>
+                <th>অ্যাকশন</th>
+              </tr>
+            </thead>
+            <tbody id="ice-approved-shop-orders-tbody"></tbody>
+          </table>
+        </div>
+      </div>
+    `;
+    mount.appendChild(subTab);
+  }
+
+  // ৩. তালিকা রেন্ডার করা
+  window.renderApprovedShopOrdersCard = function() {
+    syncAnyApprovedOrdersFromDB();
+    const tbody = document.getElementById('ice-approved-shop-orders-tbody');
+    const countEl = document.getElementById('ice-approved-ord-count');
+    if (!tbody) return;
+
+    const q = (document.getElementById('ice-approved-ord-search')?.value || '').toLowerCase().trim();
+    const fDate = document.getElementById('ice-approved-ord-date')?.value || '';
+
+    const list = (iceDB.approvedShopOrders || []).filter(o => {
+      const ordDate = o.approvedDate || o.date || '';
+      if (fDate && ordDate !== fDate) return false;
+      if (!q) return true;
+      const text = `${o.id || o.orderId || ''} ${o.customerName || o.shopName || ''} ${o.route || ''}`.toLowerCase();
+      return text.includes(q);
+    });
+
+    if (countEl) countEl.innerText = list.length;
+
+    if (list.length === 0) {
+      tbody.innerHTML = '<tr><td colspan="6" style="text-align:center; color:#64748b; padding:16px;">কোনো অনুমোদিত অর্ডারের রেকর্ড পাওয়া যায়নি।</td></tr>';
+      return;
+    }
+
+    tbody.innerHTML = list.map((o, idx) => {
+      const oid = o.id || o.orderId || ('ORD-' + (idx + 1));
+      const shopName = o.customerName || o.shopName || 'দোকানদার';
+      const route = o.route || o.customerRoute || 'সাধারণ';
+      const itemsHtml = (o.items || []).map(it =>
+        `${it.productName || it.name} (${it.cartons || 0}কা ${it.pieces || 0}পি${it.bonus ? ' +' + it.bonus + 'ফ্রি' : ''})`
+      ).join('<br>');
+      const totalAmt = o.netTotal || o.total || 0;
+
+      return `
+        <tr>
+          <td><strong>#${oid}</strong><br><small style="color:#64748b;">অর্ডার তাং: ${o.date || '-'}</small></td>
+          <td><strong>🏪 ${shopName}</strong><br><span class="ice-badge ib-purple">${route}</span></td>
+          <td style="font-size:12.5px;">${itemsHtml || '-'}</td>
+          <td><strong style="color:#15803d; font-size:14px;">৳${totalAmt}</strong></td>
+          <td><span class="ice-badge ib-green">✔️ অনুমোদিত</span><br><small>${o.approvedDate || ''} ${o.approvedTime || ''}</small></td>
+          <td style="white-space:nowrap;">
+            <button type="button" class="btn btn-primary btn-sm" onclick="iceReprintApprovedShopOrder('${oid}')">🖨️ রিসিট</button>
+            <button type="button" class="btn btn-danger btn-sm" onclick="iceDeleteApprovedShopOrder('${oid}')">🗑️ মুছুন</button>
+          </td>
+        </tr>
+      `;
+    }).join('');
+  };
+
+  // ৪. রিসিট প্রিন্ট ও স্থায়ী ডিলিট ফাংশন (ক্লাউড ও লোকাল উভয় জায়গা থেকে মুছবে)
+  window.iceReprintApprovedShopOrder = function(oid) {
+    const ord = (iceDB.approvedShopOrders || []).find(o => String(o.id || o.orderId) === String(oid));
+    if (!ord) return;
+
+    const rows = (ord.items || []).map(i =>
+      `<tr><td colspan="3"><b>${i.productName || i.name}</b></td></tr>
+       <tr><td>${i.cartons || 0}কা ${i.pieces || 0}পি (+${i.bonus || 0}ফ্রি)</td><td></td><td class="rec-right">৳${i.lineTotal || 0}</td></tr>`
+    ).join('');
+
+    const html = `
+      <div class="rec-center">
+        <div class="rec-shop-name">${iceDB.settings.companyName}</div>
+        <div class="rec-info">${iceDB.settings.companyInfo}</div>
+        <div class="rec-info" style="border:1px solid #000; margin-top:3px; padding:2px; font-weight:bold;">✅ অনুমোদিত দোকানদার অর্ডার</div>
+      </div>
+      <div class="rec-divider"></div>
+      <div class="rec-info">অর্ডার নং: <b>#${oid}</b> | তাং: ${ord.date || ''}</div>
+      <div class="rec-info">দোকান: <b>${ord.customerName || ord.shopName || ''}</b> (${ord.route || ''})</div>
+      <div class="rec-divider"></div>
+      <table class="rec-table"><thead><tr><th>বিবরণ</th><th></th><th class="rec-right">টাকা</th></tr></thead><tbody>${rows}</tbody></table>
+      <div class="rec-divider"></div>
+      <table class="rec-totals">
+        <tr><td class="rec-grand">মোট অর্ডার মূল্য:</td><td class="rec-right rec-grand">৳${ord.netTotal || ord.total || 0}</td></tr>
+      </table>
+      <div class="rec-center" style="margin-top:6px;"><b>${iceDB.settings.receiptFooter}</b></div>
+    `;
+
+    if (typeof iceTriggerThermalPrint === 'function') iceTriggerThermalPrint(html);
+  };
+
+  window.iceDeleteApprovedShopOrder = function(oid) {
+    const cleanId = String(oid);
+    if (!confirm(`আপনি কি নিশ্চিত অনুমোদিত অর্ডার #${cleanId} স্থায়ীভাবে মুছে ফেলতে চান?`)) return;
+
+    // ১. ডিলিট করা আইডি ব্লক লিস্টে সংরক্ষণ করা যাতে ক্লাউড সিঙ্ক আর না আনে
+    if (!Array.isArray(iceDB.deletedApprovedOrderIds)) iceDB.deletedApprovedOrderIds = [];
+    if (!iceDB.deletedApprovedOrderIds.includes(cleanId)) {
+      iceDB.deletedApprovedOrderIds.push(cleanId);
+    }
+
+    // ২. অনুমোদিত তালিকা ও মূল অর্ডার তালিকা থেকে মুছে ফেলা
+    iceDB.approvedShopOrders = (iceDB.approvedShopOrders || []).filter(o => String(o.id || o.orderId) !== cleanId);
+    ['shopOrders', 'shopPortalOrders', 'onlineShopOrders', 'pendingShopOrders'].forEach(key => {
+      if (Array.isArray(iceDB[key])) {
+        iceDB[key] = iceDB[key].filter(o => String(o.id || o.orderId) !== cleanId);
+      }
+    });
+
+    if (typeof iceSaveDB === 'function') iceSaveDB();
+    renderApprovedShopOrdersCard();
+  };
+
+  // ৫. ক্লাউড সিঙ্কে ডিলিট করা আইডি ব্লক রাখা (যাতে আর ফিরে না আসে)
+  if (typeof window.iceMergeCloudDataSafely === 'function') {
+    const prevMerge = window.iceMergeCloudDataSafely;
+    window.iceMergeCloudDataSafely = function(cloudDB) {
+      const changed = prevMerge(cloudDB);
+      if (!cloudDB || typeof window.iceDB === 'undefined') return changed;
+
+      if (Array.isArray(cloudDB.deletedApprovedOrderIds)) {
+        iceDB.deletedApprovedOrderIds = [...new Set([...(iceDB.deletedApprovedOrderIds || []), ...cloudDB.deletedApprovedOrderIds])];
+      }
+
+      const deletedSet = new Set((iceDB.deletedApprovedOrderIds || []).map(String));
+      let hasLocalChange = false;
+
+      if (Array.isArray(cloudDB.approvedShopOrders)) {
+        const map = new Map();
+        (iceDB.approvedShopOrders || []).forEach(o => {
+          const k = String(o.id || o.orderId);
+          if (!deletedSet.has(k)) map.set(k, o);
+        });
+        cloudDB.approvedShopOrders.forEach(co => {
+          const k = String(co.id || co.orderId);
+          if (!deletedSet.has(k) && !map.has(k)) {
+            map.set(k, co);
+            hasLocalChange = true;
+          }
+        });
+        const newList = Array.from(map.values());
+        if (newList.length !== (iceDB.approvedShopOrders || []).length) hasLocalChange = true;
+        iceDB.approvedShopOrders = newList;
+      }
+
+      // মূল অর্ডার লিস্ট থেকেও ডিলিট করা অর্ডার পরিষ্কার রাখা
+      ['shopOrders', 'shopPortalOrders', 'onlineShopOrders', 'pendingShopOrders'].forEach(key => {
+        if (Array.isArray(iceDB[key]) && deletedSet.size > 0) {
+          const bLen = iceDB[key].length;
+          iceDB[key] = iceDB[key].filter(o => !deletedSet.has(String(o.id || o.orderId)));
+          if (iceDB[key].length !== bLen) hasLocalChange = true;
+        }
+      });
+
+      return changed || hasLocalChange;
+    };
+  }
+
+  setTimeout(function() {
+    createApprovedOrdersMenuAndTab();
+    renderApprovedShopOrdersCard();
+
+    if (typeof window.iceRefreshAllUI === 'function') {
+      const prevUI = window.iceRefreshAllUI;
+      window.iceRefreshAllUI = function() {
+        prevUI();
+        renderApprovedShopOrdersCard();
+      };
+    }
+  }, 2600);
+})();
+</script>
 
 </body>
 </html>
