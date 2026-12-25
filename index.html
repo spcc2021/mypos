@@ -33746,7 +33746,6 @@ setTimeout(function initIceCreamModuleFinal() {
     dueEl.innerText = '৳ ' + realDue.toLocaleString('en-IN');
   }, 800);
 })();
-</script>
 <!-- ==================== আইসক্রিম মাস্টার আপগ্রেড (৫ পার্ট) ==================== -->
 <script>
 window.iceMasterSuite = {
@@ -33754,27 +33753,55 @@ window.iceMasterSuite = {
     const bn = { '০':'0','১':'1','২':'2','৩':'3','৪':'4','৫':'5','৬':'6','৭':'7','৮':'8','৯':'9' };
     return String(str || '').replace(/[০-৯]/g, d => bn[d]).replace(/[^0-9+]/g, '').trim();
   },
-  getOrderKey: function(o) {
-    if (!o) return '';
-    if (!o._uid) {
-      o._uid = String(o.orderNo || o.id || ('ORD-' + (o.timestamp || (String(o.date || '') + '_' + String(o.time || '') + '_' + String(o.customerPhone || o.phone || '') + '_' + String(o.totalAmount || o.total || 0))))).replace(/[^a-zA-Z0-9_-]/g, '');
+  getDeletedList: function() {
+    try {
+      return JSON.parse(localStorage.getItem('ice_perm_deleted_orders') || '[]');
+    } catch (e) {
+      return [];
     }
-    return o._uid;
+  },
+  markOrderDeleted: function(sig) {
+    if (!sig) return;
+    const list = this.getDeletedList();
+    if (!list.includes(sig)) {
+      list.push(sig);
+      localStorage.setItem('ice_perm_deleted_orders', JSON.stringify(list));
+    }
+    if (typeof window.iceDB !== 'undefined') {
+      if (!Array.isArray(iceDB.deletedOrders)) iceDB.deletedOrders = [];
+      if (!iceDB.deletedOrders.includes(sig)) iceDB.deletedOrders.push(sig);
+    }
+  },
+  getOrderSig: function(o) {
+    if (!o) return '';
+    return String(o.orderNo || o.id || (
+      String(o.date || '') + '_' +
+      String(o.time || '') + '_' +
+      String(o.customerPhone || o.phone || o.customerName || '') + '_' +
+      String(o.totalAmount || o.netTotal || o.total || 0)
+    )).trim();
+  },
+  isOrderDeleted: function(o) {
+    const sig = this.getOrderSig(o);
+    if (!sig) return false;
+    const localDel = this.getDeletedList();
+    const dbDel = (typeof window.iceDB !== 'undefined' && Array.isArray(iceDB.deletedOrders)) ? iceDB.deletedOrders : [];
+    return localDel.includes(sig) || dbDel.includes(sig);
   },
   getAllOrders: function() {
     if (typeof window.iceDB === 'undefined') return [];
     if (!Array.isArray(iceDB.shopOrders)) iceDB.shopOrders = [];
-    if (!Array.isArray(iceDB.deletedShopOrderKeys)) iceDB.deletedShopOrderKeys = [];
 
     if (Array.isArray(iceDB.onlineOrders)) {
       iceDB.onlineOrders.forEach(o => {
-        const k = this.getOrderKey(o);
-        if (k && !iceDB.deletedShopOrderKeys.includes(k) && !iceDB.shopOrders.some(x => this.getOrderKey(x) === k)) {
+        if (this.isOrderDeleted(o)) return;
+        const sig = this.getOrderSig(o);
+        if (sig && !iceDB.shopOrders.some(x => this.getOrderSig(x) === sig)) {
           iceDB.shopOrders.push(o);
         }
       });
     }
-    iceDB.shopOrders = iceDB.shopOrders.filter(o => !iceDB.deletedShopOrderKeys.includes(this.getOrderKey(o)));
+    iceDB.shopOrders = iceDB.shopOrders.filter(o => !this.isOrderDeleted(o));
     return iceDB.shopOrders;
   },
   getStaffPhone: function(name) {
@@ -33976,12 +34003,14 @@ window.updateShopkeeperPortalCardsOnce = function() {
 };
 </script>
 <script>
-window.iceApproveAndTransferShopOrder = function(orderKey) {
-  const ord = iceMasterSuite.getAllOrders().find(o => iceMasterSuite.getOrderKey(o) === String(orderKey));
+window.iceApproveAndTransferShopOrder = function(idx) {
+  const orders = iceMasterSuite.getAllOrders();
+  const ord = orders[Number(idx)];
   if (!ord) return alert('⚠️ অর্ডারটি পাওয়া যায়নি!');
-  const sel = document.getElementById('ice-ord-assign-' + orderKey);
-  const chosenMan = sel ? sel.value.trim() : (ord.assignedTo || '');
-  if (!chosenMan) return alert('⚠️ আগে ডেলিভারিম্যান নির্বাচন করুন!');
+
+  const sel = document.getElementById('ice-ord-assign-idx-' + idx);
+  const chosenMan = sel ? sel.value.trim() : (ord.assignedTo || ord.deliveryMan || '');
+  if (!chosenMan) return alert('⚠️ অনুগ্রহ করে আগে ড্রপডাউন থেকে একজন ডেলিভারিম্যান নির্বাচন করুন!');
 
   const manPhone = iceMasterSuite.getStaffPhone(chosenMan);
   ord.status = 'approved';
@@ -33991,44 +34020,60 @@ window.iceApproveAndTransferShopOrder = function(orderKey) {
   ord.deliveryManPhone = manPhone;
   ord.cancelReason = '';
 
+  const sig = iceMasterSuite.getOrderSig(ord);
   if (Array.isArray(iceDB.onlineOrders)) {
-    const o2 = iceDB.onlineOrders.find(x => iceMasterSuite.getOrderKey(x) === String(orderKey));
-    if (o2) Object.assign(o2, ord);
+    iceDB.onlineOrders.forEach(x => {
+      if (iceMasterSuite.getOrderSig(x) === sig) Object.assign(x, ord);
+    });
   }
-  iceSaveDB();
+
+  if (typeof window.iceSaveDB === 'function') iceSaveDB();
   renderOwnerShopOrdersManager();
-  alert('✅ অর্ডারটি ডেলিভারিম্যান "' + chosenMan + '"-কে ট্রান্সফার হয়েছে!');
+  alert('✅ অর্ডারটি ডেলিভারিম্যান "' + chosenMan + '"-এর কাছে ট্রান্সফার হয়েছে!');
 };
 
-window.iceCancelShopOrderWithReason = function(orderKey) {
-  const ord = iceMasterSuite.getAllOrders().find(o => iceMasterSuite.getOrderKey(o) === String(orderKey));
+window.iceCancelShopOrderWithReason = function(idx) {
+  const orders = iceMasterSuite.getAllOrders();
+  const ord = orders[Number(idx)];
   if (!ord) return alert('⚠️ অর্ডারটি পাওয়া যায়নি!');
-  const reason = prompt('❌ অর্ডারটি বাতিল করার কারণ লিখুন:', ord.cancelReason || 'স্টক সাময়িকভাবে শেষ');
+
+  const reason = prompt('❌ অর্ডারটি বাতিল করার কারণ লিখুন (যেমন: স্টক শেষ, রুট বন্ধ, ভুল অর্ডার):', ord.cancelReason || 'স্টক সাময়িকভাবে শেষ');
   if (reason === null) return;
-  if (!reason.trim()) return alert('⚠️ বাতিলের কারণ অবশ্যই লিখতে হবে!');
+  if (!reason.trim()) return alert('⚠️ অর্ডার বাতিল করতে হলে অবশ্যই কারণ উল্লেখ করতে হবে!');
 
   ord.status = 'cancelled';
   ord.cancelReason = reason.trim();
+
+  const sig = iceMasterSuite.getOrderSig(ord);
   if (Array.isArray(iceDB.onlineOrders)) {
-    const o2 = iceDB.onlineOrders.find(x => iceMasterSuite.getOrderKey(x) === String(orderKey));
-    if (o2) Object.assign(o2, ord);
+    iceDB.onlineOrders.forEach(x => {
+      if (iceMasterSuite.getOrderSig(x) === sig) Object.assign(x, ord);
+    });
   }
-  iceSaveDB();
+
+  if (typeof window.iceSaveDB === 'function') iceSaveDB();
   renderOwnerShopOrdersManager();
-  alert('❌ অর্ডারটি বাতিল হয়েছে এবং কারণ সেভ হয়েছে!');
+  alert('❌ অর্ডারটি বাতিল করা হয়েছে এবং কারণ সেভ হয়েছে!');
 };
 
-window.iceDeleteShopOrderPermanent = function(orderKey) {
-  if (!confirm('🗑️ অর্ডারটি স্থায়ীভাবে ডিলিট করতে চান? (ক্লাউড সিঙ্কেও আর ফিরবে না)')) return;
-  if (!Array.isArray(iceDB.deletedShopOrderKeys)) iceDB.deletedShopOrderKeys = [];
-  if (!iceDB.deletedShopOrderKeys.includes(String(orderKey))) {
-    iceDB.deletedShopOrderKeys.push(String(orderKey));
+window.iceDeleteShopOrderPermanent = function(idx) {
+  const orders = iceMasterSuite.getAllOrders();
+  const ord = orders[Number(idx)];
+  if (!ord) return;
+
+  if (!confirm('🗑️ আপনি কি নিশ্চিত এই অর্ডারটি স্থায়ীভাবে ডিলিট করতে চান?')) return;
+
+  const sig = iceMasterSuite.getOrderSig(ord);
+  iceMasterSuite.markOrderDeleted(sig);
+
+  iceDB.shopOrders.splice(Number(idx), 1);
+  if (Array.isArray(iceDB.onlineOrders)) {
+    iceDB.onlineOrders = iceDB.onlineOrders.filter(x => iceMasterSuite.getOrderSig(x) !== sig);
   }
-  if (Array.isArray(iceDB.shopOrders)) iceDB.shopOrders = iceDB.shopOrders.filter(o => iceMasterSuite.getOrderKey(o) !== String(orderKey));
-  if (Array.isArray(iceDB.onlineOrders)) iceDB.onlineOrders = iceDB.onlineOrders.filter(o => iceMasterSuite.getOrderKey(o) !== String(orderKey));
-  iceSaveDB();
+
+  if (typeof window.iceSaveDB === 'function') iceSaveDB();
   renderOwnerShopOrdersManager();
-  alert('🗑️ অর্ডারটি স্থায়ীভাবে ডিলিট হয়েছে!');
+  alert('🗑️ অর্ডারটি স্থায়ীভাবে ডিলিট করা হয়েছে!');
 };
 
 window.renderOwnerShopOrdersManager = function() {
@@ -34081,36 +34126,24 @@ window.renderOwnerShopOrdersManager = function() {
   const fVan = vanSel?.value || '';
   const fSearch = (document.getElementById('ice-ord-filt-search')?.value || '').toLowerCase().trim();
 
-  const orders = iceMasterSuite.getAllOrders();
-  const filtered = orders.filter(o => {
+  const allOrders = iceMasterSuite.getAllOrders();
+  const rows = [];
+
+  allOrders.forEach((o, idx) => {
     const d = String(o.date || o.createdAt || '').slice(0, 10);
-    if (fDate && d && d !== fDate) return false;
+    if (fDate && d && d !== fDate) return;
     const st = o.status || 'pending';
-    if (fStatus === 'pending' && st !== 'pending') return false;
-    if (fStatus === 'approved' && st !== 'approved' && st !== 'delivered') return false;
-    if (fStatus === 'cancelled' && st !== 'cancelled' && st !== 'rejected') return false;
+    if (fStatus === 'pending' && st !== 'pending') return;
+    if (fStatus === 'approved' && st !== 'approved' && st !== 'delivered') return;
+    if (fStatus === 'cancelled' && st !== 'cancelled' && st !== 'rejected') return;
     const asg = o.assignedTo || o.deliveryMan || o.vanMan || '';
-    if (fVan && asg !== fVan) return false;
+    if (fVan && asg !== fVan) return;
     if (fSearch) {
-      const m = (iceMasterSuite.getOrderKey(o) + ' ' + (o.customerName || o.shopName || '') + ' ' + (o.customerPhone || o.phone || '')).toLowerCase();
-      if (!m.includes(fSearch)) return false;
+      const m = ((o.orderNo || o.id || '') + ' ' + (o.customerName || o.shopName || '') + ' ' + (o.customerPhone || o.phone || '')).toLowerCase();
+      if (!m.includes(fSearch)) return;
     }
-    return true;
-  });
 
-  const badge = document.getElementById('ice-ord-mgr-count');
-  if (badge) badge.innerText = 'দেখাচ্ছে: ' + filtered.length + ' / মোট ' + orders.length;
-
-  if (!filtered.length) {
-    tbody.innerHTML = '<tr><td colspan="6" style="text-align:center; padding:15px;">কোনো অর্ডার পাওয়া যায়নি।</td></tr>';
-    return;
-  }
-
-  tbody.innerHTML = filtered.map(o => {
-    const k = iceMasterSuite.getOrderKey(o);
-    const displayNo = o.orderNo || o.id || k.slice(0, 12);
-    const st = o.status || 'pending';
-    const asg = o.assignedTo || o.deliveryMan || o.vanMan || '';
+    const displayNo = o.orderNo || o.id || ('ORD-' + (idx + 1));
     const ph = iceMasterSuite.getStaffPhone(asg) || o.deliveryManPhone || '';
     let tot = Number(o.totalAmount || o.netTotal || o.total || 0);
     if (!tot && Array.isArray(o.items)) tot = o.items.reduce((s, it) => s + Number(it.lineTotal || it.total || 0), 0);
@@ -34123,25 +34156,34 @@ window.renderOwnerShopOrdersManager = function() {
     if (st === 'approved' || st === 'delivered') {
       stHtml = '<span class="ice-badge ib-green">✅ অনুমোদিত (' + asg + ')</span>' + (ph ? '<br><small style="color:#0284c7; font-weight:bold;">📞 ' + ph + '</small>' : '');
     } else if (st === 'cancelled' || st === 'rejected') {
-      stHtml = '<span class="ice-badge ib-red">❌ বাতিল</span>' + (o.cancelReason ? '<div style="font-size:11px; color:#b91c1c;">কারণ: ' + o.cancelReason + '</div>' : '');
+      stHtml = '<span class="ice-badge ib-red">❌ বাতিল</span>' + (o.cancelReason ? '<div style="font-size:11px; color:#b91c1c; margin-top:2px;">কারণ: ' + o.cancelReason + '</div>' : '');
     }
 
     const opts = '<option value="">-- ডেলিভারিম্যান --</option>' + allStaff.map(n => '<option value="' + n + '"' + (asg === n ? ' selected' : '') + '>🚐 ' + n + '</option>').join('');
 
-    return '<tr>' +
+    rows.push(
+      '<tr>' +
       '<td><strong>#' + displayNo + '</strong><br><small>' + (o.date || '') + ' ' + (o.time || '') + '</small></td>' +
       '<td><strong>' + (o.customerName || o.shopName || 'দোকানদার') + '</strong><br><small>' + (o.route || '') + ' ' + (o.customerPhone || o.phone || '') + '</small></td>' +
       '<td style="font-size:12px;">' + itemsHtml + '</td>' +
       '<td><strong>৳' + tot + '</strong></td>' +
       '<td>' + stHtml + '</td>' +
-      '<td style="min-width:200px;">' +
-      '<select id="ice-ord-assign-' + k + '" style="margin-bottom:4px; padding:4px; font-size:12px;">' + opts + '</select>' +
+      '<td style="min-width:205px;">' +
+      '<select id="ice-ord-assign-idx-' + idx + '" style="margin-bottom:4px; padding:4px; font-size:12px;">' + opts + '</select>' +
       '<div style="display:flex; gap:4px; flex-wrap:wrap;">' +
-      '<button type="button" class="btn btn-success btn-sm" onclick="iceApproveAndTransferShopOrder(\'' + k + '\')">✅ ট্রান্সফার</button>' +
-      (st !== 'cancelled' ? '<button type="button" class="btn btn-danger btn-sm" onclick="iceCancelShopOrderWithReason(\'' + k + '\')">❌ বাতিল</button>' : '') +
-      '<button type="button" class="btn btn-warning btn-sm" onclick="iceDeleteShopOrderPermanent(\'' + k + '\')">🗑️ ডিলিট</button>' +
-      '</div></td></tr>';
-  }).join('');
+      '<button type="button" class="btn btn-success btn-sm" onclick="iceApproveAndTransferShopOrder(' + idx + ')">✅ ট্রান্সফার</button>' +
+      (st !== 'cancelled' ? '<button type="button" class="btn btn-danger btn-sm" onclick="iceCancelShopOrderWithReason(' + idx + ')">❌ বাতিল</button>' : '') +
+      '<button type="button" class="btn btn-warning btn-sm" onclick="iceDeleteShopOrderPermanent(' + idx + ')">🗑️ ডিলিট</button>' +
+      '</div></td></tr>'
+    );
+  });
+
+  const badge = document.getElementById('ice-ord-mgr-count');
+  if (badge) badge.innerText = 'দেখাচ্ছে: ' + rows.length + ' / মোট ' + allOrders.length;
+
+  tbody.innerHTML = rows.length
+    ? rows.join('')
+    : '<tr><td colspan="6" style="text-align:center; padding:15px;">কোনো অর্ডার পাওয়া যায়নি।</td></tr>';
 };
 </script>
 <script>
