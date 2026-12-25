@@ -34244,7 +34244,7 @@ setTimeout(function initIceCreamModuleFinal() {
   setInterval(updateShopOrderBadges, 1000);
 })();
 </script>
-<!-- ==================== দোকানদার পোর্টালে ডেলিভারিম্যানের মোবাইল নম্বর দেখানোর আপডেট (Final Clean) ==================== -->
+<!-- ==================== দোকানদার পোর্টালে ডেলিভারিম্যানের মোবাইল নম্বর দেখানোর আপডেট (Exact Single Button) ==================== -->
 <script>
 (function showDeliverymanPhoneInShopBadge() {
   const bnToEn = { '০':'0','১':'1','২':'2','৩':'3','৪':'4','৫':'5','৬':'6','৭':'7','৮':'8','৯':'9' };
@@ -34278,13 +34278,21 @@ setTimeout(function initIceCreamModuleFinal() {
   }
 
   function updateShopOrderBadges() {
-    // শুধুমাত্র একদম ভেতরের আসল ব্যাজ (যার ভেতরে কোনো চাইল্ড ট্যাগ নেই) সেটিকেই ধরবে
-    const badges = document.querySelectorAll('span, div, small, strong, p');
-    badges.forEach(badge => {
-      if (badge.children.length > 0) return;
+    // ১. আগের কোনো ভুল জায়গায় বসা বাড়তি বাটন থাকলে তা পরিষ্কার করা
+    document.querySelectorAll('.shop-driver-phone-pill').forEach(old => {
+      if (!old.dataset.exactPlaced) old.remove();
+    });
 
-      const txt = (badge.textContent || '').trim();
-      if (!txt.includes('ভ্যান:')) return;
+    // ২. শুধুমাত্র ডানপাশের "অনুমোদিত (ভ্যান: ...)" ব্যাজটিকেই ধরা
+    const allEls = document.querySelectorAll('span, div, small, strong, p');
+    allEls.forEach(el => {
+      const txt = (el.textContent || '').trim();
+      // ব্যাজটি ছোট লেখার হবে (পুরো কার্ডের লেখা নয়) এবং এর ভেতরে "ভ্যান:" থাকবে
+      if (txt.length > 60 || !txt.includes('ভ্যান:')) return;
+
+      // যদি এর ভেতরেই আরেকটি চাইল্ড এলিমেন্ট থাকে যাতে "ভ্যান:" লেখা আছে, তবে বাইরেরটি বাদ দেবে
+      const hasInnerMatch = Array.from(el.children).some(ch => (ch.textContent || '').includes('ভ্যান:'));
+      if (hasInnerMatch) return;
 
       const match = txt.match(/ভ্যান\s*:\s*([^)\n\r]+)/);
       if (!match) return;
@@ -34293,24 +34301,25 @@ setTimeout(function initIceCreamModuleFinal() {
       const phone = findPhoneByDriverName(driverName);
       if (!phone) return;
 
-      // ব্যাজের ঠিক পরের এলিমেন্টটিই যদি আমাদের বাটন হয়, তবে আর দ্বিতীয়বার বসাবে না
-      if (badge.nextElementSibling && badge.nextElementSibling.classList.contains('shop-driver-phone-pill')) {
+      // ঠিক পরের এলিমেন্টটি ইতিমধ্যেই বসানো থাকলে আর বসাবে না
+      if (el.nextElementSibling && el.nextElementSibling.classList.contains('shop-driver-phone-pill')) {
         return;
       }
 
       const phonePill = document.createElement('div');
       phonePill.className = 'shop-driver-phone-pill';
-      phonePill.style.cssText = 'margin-top:6px; text-align:right;';
+      phonePill.dataset.exactPlaced = '1';
+      phonePill.style.cssText = 'margin-top:6px; text-align:right; display:block;';
       phonePill.innerHTML = `
         <a href="tel:${phone}" style="background:#16a34a; color:#ffffff; padding:5px 12px; border-radius:20px; font-size:12.5px; font-weight:bold; text-decoration:none; display:inline-flex; align-items:center; gap:5px; box-shadow:0 2px 5px rgba(22,163,74,0.25);">
           📞 ${phone} (কল করুন)
         </a>
       `;
-      badge.insertAdjacentElement('afterend', phonePill);
+      el.insertAdjacentElement('afterend', phonePill);
     });
   }
 
-  setInterval(updateShopOrderBadges, 1000);
+  setInterval(updateShopOrderBadges, 800);
 })();
 </script>
 
