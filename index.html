@@ -34322,6 +34322,81 @@ setTimeout(function initIceCreamModuleFinal() {
   setInterval(updateShopOrderBadges, 800);
 })();
 </script>
+<!-- ==================== নিরাপত্তা ফিক্স: পিন ছাড়া মালিক মোড প্রবেশ সম্পূর্ণ বন্ধ ==================== -->
+<style>
+  /* পিন লগইন পপ-আপ খোলা থাকা অবস্থায় ব্যাকগ্রাউন্ডের সব কিছু লক থাকবে */
+  body.ice-pin-locked-guard #icecream-tab,
+  body.ice-pin-locked-guard .container,
+  body.ice-pin-locked-guard .navbar {
+    display: none !important;
+    visibility: hidden !important;
+    pointer-events: none !important;
+  }
+</style>
+
+<script>
+(function enforceStrictPinLockBeforeOwnerMode() {
+  // ১. পিন লগইন মডালের "বন্ধ" বাটনটি নিষ্ক্রিয় করা যাতে পিন না দিয়ে কেউ ব্যাকগ্রাউন্ডে ঢুকতে না পারে
+  function lockPinModalCloseButton() {
+    const modal = document.getElementById('ice-staff-login-modal');
+    if (!modal) return;
+
+    const closeBtn = modal.querySelector('button.btn-danger');
+    if (closeBtn) {
+      closeBtn.style.display = 'none';
+    }
+  }
+
+  // ২. পিন বক্স ওপেন হলেই ব্যাকগ্রাউন্ডের মালিক মোড সম্পূর্ণ লক করে দেওয়া
+  const prevOpenModal = window.iceOpenStaffLoginModal;
+  window.iceOpenStaffLoginModal = function() {
+    document.body.classList.add('ice-pin-locked-guard');
+    lockPinModalCloseButton();
+    if (typeof prevOpenModal === 'function') {
+      prevOpenModal();
+    }
+  };
+
+  // ৩. সঠিক পিন (মালিক বা ডেলিভারিম্যান) দিলে তবেই লক খুলবে
+  const prevUnlockRole = window.iceUnlockRole;
+  window.iceUnlockRole = function() {
+    const pinInput = document.getElementById('ice-login-pin-input');
+    const pin = pinInput ? pinInput.value.trim() : '';
+    const isOwner = (typeof iceDB !== 'undefined' && pin === iceDB.settings.ownerPin);
+    const isStaff = (typeof iceDB !== 'undefined' && (
+      (iceDB.staffUsers || []).some(s => s.pin === pin) || pin === iceDB.settings.staffPin
+    ));
+
+    if (isOwner || isStaff) {
+      document.body.classList.remove('ice-pin-locked-guard');
+      document.documentElement.classList.remove('instant-ice-mode');
+      const blockerCss = document.getElementById('zero-delay-blocker-css');
+      if (blockerCss) blockerCss.remove();
+    }
+
+    if (typeof prevUnlockRole === 'function') {
+      prevUnlockRole();
+    }
+  };
+
+  // ৪. কেউ পপ-আপ কেটে দিলেও পিন ছাড়া মালিক মোড খুলবে না
+  setInterval(function() {
+    const modal = document.getElementById('ice-staff-login-modal');
+    const isStaffSession = sessionStorage.getItem('ice_session_role') === 'staff';
+    const isIceUrl = window.location.search.toLowerCase().includes('ice');
+
+    if ((isIceUrl || isStaffSession) && typeof iceUserRole !== 'undefined' && iceUserRole !== 'owner') {
+      lockPinModalCloseButton();
+      if (modal && modal.style.display === 'none' && !isStaffSession) {
+        document.body.classList.add('ice-pin-locked-guard');
+        modal.style.display = 'flex';
+      }
+    }
+  }, 400);
+
+  setTimeout(lockPinModalCloseButton, 1000);
+})();
+</script>
 
 </body>
 </html>
