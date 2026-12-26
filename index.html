@@ -34484,6 +34484,440 @@ setTimeout(function initIceCreamModuleFinal() {
   }, 100);
 })();
 </script>
+<!-- ==================== ডেলিভারিম্যান মোবাইল লগইন অনুমোদন ও স্থায়ী সেশন সিকিউরিটি ==================== -->
+<script>
+(function initDeliverymanLoginApprovalSecurity() {
+  if (typeof window.iceDB === 'undefined') return;
+
+  // ১. সিকিউরিটি ডাটা স্ট্রাকচার নিশ্চিত করা
+  if (!Array.isArray(iceDB.loginRequests)) iceDB.loginRequests = [];
+  if (!Array.isArray(iceDB.approvedDevices)) iceDB.approvedDevices = [];
+
+  const DEVICE_TOKEN_KEY = 'ice_perm_device_token_v1';
+  const STAFF_DATA_KEY = 'ice_perm_staff_data_v1';
+
+  // প্রতিটি মোবাইলের জন্য একটি ইউনিক ডিভাইস আইডি ও নাম তৈরি
+  function getOrCreateDeviceId() {
+    let devId = localStorage.getItem('ice_unique_hw_id');
+    if (!devId) {
+      devId = 'DEV-' + Date.now().toString(36).toUpperCase() + '-' + Math.random().toString(36).slice(2, 6).toUpperCase();
+      localStorage.setItem('ice_unique_hw_id', devId);
+    }
+    return devId;
+  }
+
+  function getDeviceInfoLabel() {
+    const ua = navigator.userAgent || '';
+    if (/Android/i.test(ua)) return '📱 Android মোবাইল';
+    if (/iPhone|iPad/i.test(ua)) return '📱 iPhone / iOS';
+    if (/Windows/i.test(ua)) return '💻 Windows পিসি';
+    return '📲 মোবাইল/ব্রাউজার';
+  }
+
+  // ২. লগইন মডালে অনুমোদনের অপেক্ষমাণ স্ক্রিন ও স্ট্যাটাস বক্স যুক্ত করা
+  function upgradeLoginModalUI() {
+    const modal = document.getElementById('ice-staff-login-modal');
+    if (!modal || document.getElementById('ice-waiting-approval-box')) return;
+
+    const innerCard = modal.querySelector('div');
+    if (!innerCard) return;
+
+    const waitBox = document.createElement('div');
+    waitBox.id = 'ice-waiting-approval-box';
+    waitBox.style.cssText = 'display:none; background:#0f172a; border:2px solid #f59e0b; border-radius:10px; padding:14px; margin-top:12px; text-align:center;';
+    waitBox.innerHTML = `
+      <div style="font-size:28px; margin-bottom:6px;">⏳🔐</div>
+      <div style="font-weight:bold; color:#fbbf24; font-size:15px; margin-bottom:6px;">মালিকের অনুমোদনের অপেক্ষায়...</div>
+      <div id="ice-wait-staff-label" style="font-size:12.5px; color:#e2e8f0; line-height:1.5; margin-bottom:10px;"></div>
+      <div style="font-size:11.5px; color:#94a3b8; margin-bottom:10px;">মালিক তার স্ক্রিন থেকে "অনুমোদন দিন" বাটনে চাপ দিলেই আপনার মোবাইলে অটোমেটিক চালু হয়ে যাবে।</div>
+      <button type="button" class="btn btn-danger btn-sm" style="width:100%; justify-content:center;" onclick="iceCancelLoginRequest()">❌ অনুরোধ বাতিল করুন</button>
+    `;
+    innerCard.appendChild(waitBox);
+  }
+
+  let activePendingReqId = null;
+  let approvalCheckInterval = null;
+
+  window.iceCancelLoginRequest = function() {
+    clearInterval(approvalCheckInterval);
+    if (activePendingReqId) {
+      iceDB.loginRequests = (iceDB.loginRequests || []).filter(r => r.reqId !== activePendingReqId);
+      if (typeof iceSaveDB === 'function') iceSaveDB();
+      activePendingReqId = null;
+    }
+    const waitBox = document.getElementById('ice-waiting-approval-box');
+    if (waitBox) waitBox.style.display = 'none';
+    document.getElementById('ice-login-pin-input').value = '';
+    document.getElementById('ice-login-error').innerText = '';
+  };
+
+  // ৩. ডেলিভারিম্যান পিন দিয়ে লগইন করলে মালিকের অনুমোদনের জন্য রিকোয়েস্ট পাঠানো
+  window.iceUnlockRole = function() {
+    upgradeLoginModalUI();
+    const pinInput = document.getElementById('ice-login-pin-input');
+    const errEl = document.getElementById('ice-login-error');
+    const pin = (pinInput ? pinInput.value : '').trim();
+
+    // মালিক (Owner) পিন দিলে সরাসরি প্রবেশ করবে
+    if (pin === iceDB.settings.ownerPin) {
+      clearInterval(approvalCheckInterval);
+      iceActiveStaff = null;
+      sessionStorage.setItem('ice_session_role', 'owner');
+      sessionStorage.removeItem('ice_session_staff');
+      localStorage.removeItem(DEVICE_TOKEN_KEY);
+      localStorage.removeItem(STAFF_DATA_KEY);
+      document.getElementById('ice-staff-login-modal').style.display = 'none';
+      if (typeof iceApplyRolePermissions === 'function') iceApplyRolePermissions('owner');
+      return;
+    }
+
+    const matchedStaff = (iceDB.staffUsers || []).find(s => s.pin === pin);
+    if (!matchedStaff) {
+      errEl.innerText = '❌ ভুল পিন! সঠিক ডেলিভারিম্যান বা Owner পিন দিন।';
+      if (typeof playPosTone === 'function') playPosTone('error');
+      return;
+    }
+
+    errEl.innerText = '';
+    const deviceId = getOrCreateDeviceId();
+
+    // যদি এই ডিভাইসটি আগে থেকেই অনুমোদিত থাকে এবং লগআউট না করা হয়ে থাকে
+    const existingApproved = (iceDB.approvedDevices || []).find(
+      d => d.deviceId === deviceId && d.staffName === matchedStaff.name && d.active === true
+    );
+    if (existingApproved) {
+      completeApprovedStaffLogin(matchedStaff, existingApproved.token);
+      return;
+    }
+
+    // মালিকের কাছে নতুন অনুমোদনের রিকোয়েস্ট পাঠানো
+    const reqId = 'LREQ-' + Date.now().toString().slice(-6);
+    activePendingReqId = reqId;
+
+    // একই ডিভাইসের পুরোনো পেন্ডিং রিকোয়েস্ট পরিষ্কার করে নতুনটি বসানো
+    iceDB.loginRequests = (iceDB.loginRequests || []).filter(r => r.deviceId !== deviceId);
+    iceDB.loginRequests.unshift({
+      reqId: reqId,
+      staffId: matchedStaff.id,
+      staffName: matchedStaff.name,
+      staffRoute: matchedStaff.route || 'সাধারণ রুট',
+      deviceId: deviceId,
+      deviceType: getDeviceInfoLabel(),
+      time: new Date().toLocaleTimeString('bn-BD', { hour: '2-digit', minute: '2-digit' }),
+      date: typeof iceTodayStr === 'function' ? iceTodayStr() : new Date().toISOString().split('T')[0],
+      status: 'pending' // 'pending' | 'approved' | 'rejected'
+    });
+
+    if (typeof iceSaveDB === 'function') iceSaveDB();
+
+    // অপেক্ষমাণ স্ক্রিন চালু করা
+    const waitBox = document.getElementById('ice-waiting-approval-box');
+    const waitLabel = document.getElementById('ice-wait-staff-label');
+    if (waitBox && waitLabel) {
+      waitLabel.innerHTML = `ডেলিভারিম্যান: <strong style="color:#fff;">${matchedStaff.name}</strong><br>ডিভাইস: ${getDeviceInfoLabel()} (${deviceId})`;
+      waitBox.style.display = 'block';
+    }
+
+    // প্রতি ২.৫ সেকেন্ড পরপর চেক করা মালিক অনুমোদন দিয়েছেন কি না
+    clearInterval(approvalCheckInterval);
+    approvalCheckInterval = setInterval(() => {
+      const req = (iceDB.loginRequests || []).find(r => r.reqId === reqId);
+      if (!req) return;
+
+      if (req.status === 'approved' && req.token) {
+        clearInterval(approvalCheckInterval);
+        if (waitBox) waitBox.style.display = 'none';
+        completeApprovedStaffLogin(matchedStaff, req.token);
+      } else if (req.status === 'rejected') {
+        clearInterval(approvalCheckInterval);
+        if (waitBox) waitBox.style.display = 'none';
+        errEl.innerText = '🚫 মালিক আপনার লগইন অনুরোধটি বাতিল করেছেন!';
+        if (typeof playPosTone === 'function') playPosTone('error');
+      }
+    }, 2500);
+  };
+
+  // ৪. অনুমোদনের পর স্থায়ী লগইন সেশন চালু করা (লগআউট না করা পর্যন্ত চলবে)
+  function completeApprovedStaffLogin(staffObj, token) {
+    localStorage.setItem(DEVICE_TOKEN_KEY, token);
+    localStorage.setItem(STAFF_DATA_KEY, JSON.stringify(staffObj));
+    sessionStorage.setItem('ice_session_role', 'staff');
+    sessionStorage.setItem('ice_session_staff', JSON.stringify(staffObj));
+
+    iceActiveStaff = staffObj;
+    const modal = document.getElementById('ice-staff-login-modal');
+    if (modal) modal.style.display = 'none';
+
+    if (typeof iceApplyRolePermissions === 'function') {
+      iceApplyRolePermissions('staff');
+    }
+    if (typeof playPosTone === 'function') playPosTone('success');
+  }
+
+  // ৫. ডেলিভারিম্যানের নিজস্ব লগআউট ফাংশন
+  window.iceDeliverymanLogout = function() {
+    if (!confirm('আপনি কি নিশ্চিত লগআউট করতে চান?\n(লগআউট করলে পুনরায় প্রবেশের জন্য মালিকের অনুমোদন লাগবে)')) {
+      return;
+    }
+
+    const token = localStorage.getItem(DEVICE_TOKEN_KEY);
+    if (token && Array.isArray(iceDB.approvedDevices)) {
+      iceDB.approvedDevices = iceDB.approvedDevices.filter(d => d.token !== token);
+      if (typeof iceSaveDB === 'function') iceSaveDB();
+    }
+
+    localStorage.removeItem(DEVICE_TOKEN_KEY);
+    localStorage.removeItem(STAFF_DATA_KEY);
+    sessionStorage.removeItem('ice_session_role');
+    sessionStorage.removeItem('ice_session_staff');
+
+    iceActiveStaff = null;
+    iceUserRole = 'owner';
+    location.reload();
+  };
+
+  // ডেলিভারিম্যানের হেডারে স্পষ্ট "🚪 লগআউট" বাটন যুক্ত করা
+  function ensureStaffLogoutButton() {
+    const headerRight = document.querySelector('#icecream-tab .ice-header > div');
+    if (!headerRight) return;
+
+    let logoutBtn = document.getElementById('btn-ice-staff-logout');
+    if (!logoutBtn) {
+      logoutBtn = document.createElement('button');
+      logoutBtn.id = 'btn-ice-staff-logout';
+      logoutBtn.type = 'button';
+      logoutBtn.className = 'btn btn-danger btn-sm';
+      logoutBtn.style.cssText = 'display:none; font-weight:bold;';
+      logoutBtn.innerText = '🚪 লগআউট';
+      logoutBtn.onclick = window.iceDeliverymanLogout;
+      headerRight.appendChild(logoutBtn);
+    }
+
+    const isStaff = (typeof iceUserRole !== 'undefined' && iceUserRole === 'staff');
+    logoutBtn.style.display = isStaff ? 'inline-flex' : 'none';
+
+    // ডেলিভারিম্যান লগইন অবস্থায় থাকলে পিন বাটন লুকিয়ে রাখা
+    const pinModalBtn = headerRight.querySelector('button[onclick*="iceOpenStaffLoginModal"]');
+    if (pinModalBtn) {
+      pinModalBtn.style.display = isStaff ? 'none' : 'inline-flex';
+    }
+  }
+
+  // ৬. মালিকের স্ক্রিনে "লগইন অনুমোদনের ঘর" এবং "সক্রিয় মোবাইল ডিভাইস কন্ট্রোল" প্যানেল
+  window.iceRenderOwnerLoginApprovalPanel = function() {
+    const iceTab = document.getElementById('icecream-tab');
+    if (!iceTab) return;
+
+    let panel = document.getElementById('ice-owner-login-approval-panel');
+    if (!panel) {
+      panel = document.createElement('div');
+      panel.id = 'ice-owner-login-approval-panel';
+      panel.style.cssText = 'display:none; background:#fefce8; border:2px solid #eab308; border-radius:10px; padding:12px 15px; margin-bottom:14px;';
+      const mount = document.getElementById('ice-subtabs-mount');
+      if (mount) iceTab.insertBefore(panel, mount);
+    }
+
+    if (iceUserRole !== 'owner') {
+      panel.style.display = 'none';
+      return;
+    }
+
+    const pendingReqs = (iceDB.loginRequests || []).filter(r => r.status === 'pending');
+    const activeDevs = (iceDB.approvedDevices || []).filter(d => d.active === true);
+
+    if (pendingReqs.length === 0 && activeDevs.length === 0) {
+      panel.style.display = 'none';
+      return;
+    }
+
+    panel.style.display = 'block';
+    let html = '';
+
+    // ক. নতুন লগইন অনুমোদনের অনুরোধসমূহ
+    if (pendingReqs.length > 0) {
+      html += `
+        <div style="margin-bottom:${activeDevs.length > 0 ? '12px' : '0'};">
+          <div style="font-weight:800; color:#854d0e; font-size:15px; margin-bottom:8px;">
+            🔐 ডেলিভারিম্যান মোবাইল লগইন অনুমোদনের অনুরোধ (${pendingReqs.length} টি)
+          </div>
+          ${pendingReqs.map(r => `
+            <div style="background:#ffffff; border:1.5px solid #f59e0b; border-left:6px solid #dc2626; padding:10px 12px; border-radius:8px; margin-bottom:6px; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
+              <div>
+                <strong style="font-size:15px; color:#0f172a;">🚐 ${r.staffName}</strong>
+                <span class="ice-badge ib-blue" style="margin-left:5px;">রুট: ${r.staffRoute}</span><br>
+                <small style="color:#475569;">${r.deviceType} (${r.deviceId}) | সময়: <b>${r.time}</b></small>
+              </div>
+              <div style="display:flex; gap:8px;">
+                <button type="button" class="btn btn-success btn-sm" style="padding:8px 14px; font-weight:bold;" onclick="iceApproveStaffLoginRequest('${r.reqId}')">✅ অনুমোদন দিন (Approve)</button>
+                <button type="button" class="btn btn-danger btn-sm" onclick="iceRejectStaffLoginRequest('${r.reqId}')">❌ বাতিল</button>
+              </div>
+            </div>
+          `).join('')}
+        </div>
+      `;
+    }
+
+    // খ. বর্তমানে লগইন থাকা মোবাইল ডিভাইসসমূহ (রিমোট লগআউট সুবিধা)
+    if (activeDevs.length > 0) {
+      html += `
+        <div style="border-top:${pendingReqs.length > 0 ? '1px dashed #ca8a04; padding-top:10px;' : 'none'}">
+          <div style="font-weight:700; color:#166534; font-size:13.5px; margin-bottom:6px;">
+            🟢 বর্তমানে লগইন চালু থাকা ডেলিভারিম্যান মোবাইল (${activeDevs.length} টি)
+          </div>
+          <div style="display:flex; flex-wrap:wrap; gap:8px;">
+            ${activeDevs.map(d => `
+              <div style="background:#f0fdf4; border:1px solid #86efac; padding:6px 10px; border-radius:6px; font-size:12.5px; display:inline-flex; align-items:center; gap:8px;">
+                <span>🚐 <b>${d.staffName}</b> (${d.deviceType})</span>
+                <button type="button" class="btn btn-danger btn-sm" style="padding:3px 8px; font-size:11px;" onclick="iceForceLogoutDevice('${d.token}')" title="এই মোবাইল থেকে এখনই লগআউট করে দিন">🚫 রিমোট লগআউট</button>
+              </div>
+            `).join('')}
+          </div>
+        </div>
+      `;
+    }
+
+    panel.innerHTML = html;
+  };
+
+  // মালিক অনুমোদন দিলে টোকেন জেনারেট ও ক্লাউডে সেভ করা
+  window.iceApproveStaffLoginRequest = function(reqId) {
+    const req = (iceDB.loginRequests || []).find(r => r.reqId === reqId);
+    if (!req) return;
+
+    const newToken = 'TOK-' + Date.now() + '-' + Math.random().toString(36).slice(2, 8);
+    req.status = 'approved';
+    req.token = newToken;
+
+    if (!Array.isArray(iceDB.approvedDevices)) iceDB.approvedDevices = [];
+    // একই স্টাফের পুরোনো সেশন সরিয়ে নতুন ডিভাইস সক্রিয় করা
+    iceDB.approvedDevices = iceDB.approvedDevices.filter(d => d.deviceId !== req.deviceId);
+    iceDB.approvedDevices.unshift({
+      token: newToken,
+      staffId: req.staffId,
+      staffName: req.staffName,
+      deviceId: req.deviceId,
+      deviceType: req.deviceType,
+      approvedAt: new Date().toLocaleString('bn-BD'),
+      active: true
+    });
+
+    if (typeof iceSaveDB === 'function') iceSaveDB();
+    alert(`✅ "${req.staffName}"-এর মোবাইল লগইন অনুমোদন দেওয়া হয়েছে! এখন তার মোবাইলে সফটওয়্যার চালু হয়ে যাবে।`);
+  };
+
+  window.iceRejectStaffLoginRequest = function(reqId) {
+    const req = (iceDB.loginRequests || []).find(r => r.reqId === reqId);
+    if (req) req.status = 'rejected';
+    if (typeof iceSaveDB === 'function') iceSaveDB();
+  };
+
+  // মালিক চাইলে যেকোনো সময় ডেলিভারিম্যানের মোবাইল রিমোট লগআউট করতে পারবেন
+  window.iceForceLogoutDevice = function(token) {
+    if (!confirm('আপনি কি নিশ্চিত এই ডেলিভারিম্যানের মোবাইল থেকে সফটওয়্যারটি লগআউট (বন্ধ) করে দিতে চান?')) return;
+    iceDB.approvedDevices = (iceDB.approvedDevices || []).filter(d => d.token !== token);
+    if (typeof iceSaveDB === 'function') iceSaveDB();
+    alert('🚫 ডেলিভারিম্যানের মোবাইল সেশন বন্ধ করে দেওয়া হয়েছে!');
+  };
+
+  // ৭. ক্লাউড মার্জ ফাংশনে লগইন রিকোয়েস্ট ও অনুমোদিত ডিভাইস সিঙ্ক যুক্ত করা
+  const prevMergeForLogin = window.iceMergeCloudDataSafely;
+  window.iceMergeCloudDataSafely = function(cloudDB) {
+    let changed = (typeof prevMergeForLogin === 'function') ? prevMergeForLogin(cloudDB) : false;
+    if (!cloudDB || typeof window.iceDB === 'undefined') return changed;
+
+    if (Array.isArray(cloudDB.loginRequests)) {
+      const map = new Map();
+      (iceDB.loginRequests || []).forEach(r => map.set(r.reqId, r));
+      cloudDB.loginRequests.forEach(cr => {
+        const lr = map.get(cr.reqId);
+        if (!lr) {
+          map.set(cr.reqId, cr);
+          changed = true;
+        } else if (lr.status === 'pending' && cr.status !== 'pending') {
+          map.set(cr.reqId, cr);
+          changed = true;
+        }
+      });
+      iceDB.loginRequests = Array.from(map.values()).slice(0, 20);
+    }
+
+    if (Array.isArray(cloudDB.approvedDevices)) {
+      if (JSON.stringify(iceDB.approvedDevices) !== JSON.stringify(cloudDB.approvedDevices)) {
+        iceDB.approvedDevices = cloudDB.approvedDevices;
+        changed = true;
+      }
+    }
+
+    // ডেলিভারিম্যান মোবাইলে থাকলে তার টোকেন এখনো বৈধ আছে কি না তা যাচাই (মালিক রিমোট লগআউট করলে সাথে সাথে বের হয়ে যাবে)
+    const mySavedToken = localStorage.getItem(DEVICE_TOKEN_KEY);
+    if (mySavedToken && iceUserRole === 'staff') {
+      const stillValid = (iceDB.approvedDevices || []).some(d => d.token === mySavedToken && d.active === true);
+      if (!stillValid) {
+        localStorage.removeItem(DEVICE_TOKEN_KEY);
+        localStorage.removeItem(STAFF_DATA_KEY);
+        sessionStorage.removeItem('ice_session_role');
+        sessionStorage.removeItem('ice_session_staff');
+        alert('🚫 মালিক আপনার লগইন সেশনটি বন্ধ করে দিয়েছেন! পুনরায় প্রবেশের জন্য অনুমতি নিন।');
+        location.reload();
+      }
+    }
+
+    return changed;
+  };
+
+  // ৮. পেজ লোড হলেই স্থায়ী অনুমোদিত সেশন চেক করে অটো-লগইন চালু রাখা
+  function checkPersistentStaffLoginOnStartup() {
+    upgradeLoginModalUI();
+    const savedToken = localStorage.getItem(DEVICE_TOKEN_KEY);
+    const savedStaffRaw = localStorage.getItem(STAFF_DATA_KEY);
+
+    if (savedToken && savedStaffRaw) {
+      try {
+        const staffObj = JSON.parse(savedStaffRaw);
+        const isApproved = (iceDB.approvedDevices || []).some(d => d.token === savedToken && d.active === true);
+        if (isApproved && staffObj) {
+          completeApprovedStaffLogin(staffObj, savedToken);
+        } else {
+          localStorage.removeItem(DEVICE_TOKEN_KEY);
+          localStorage.removeItem(STAFF_DATA_KEY);
+        }
+      } catch (e) {}
+    }
+    ensureStaffLogoutButton();
+    window.iceRenderOwnerLoginApprovalPanel();
+  }
+
+  // মাস্টার UI রিফ্রেশ ও রোল পরিবর্তনের সাথে যুক্ত করা
+  const prevRefreshAll = window.iceRefreshAllUI;
+  window.iceRefreshAllUI = function() {
+    if (typeof prevRefreshAll === 'function') prevRefreshAll();
+    ensureStaffLogoutButton();
+    window.iceRenderOwnerLoginApprovalPanel();
+
+    // মূল মেনুবারের লাল অ্যালার্ট ব্যাজে পেন্ডিং লগইন অনুরোধ সংখ্যাও যুক্ত করা
+    const badge = document.getElementById('ice-live-alert-badge');
+    if (badge && iceUserRole === 'owner') {
+      const pendReqs = (iceDB.loginRequests || []).filter(r => r.status === 'pending').length;
+      const pendShops = (iceDB.pendingCustomers || []).length;
+      const unreadAudits = (iceDB.staffAuditLogs || []).filter(l => !l.seenByOwner).length;
+      const total = pendReqs + pendShops + unreadAudits;
+      if (total > 0) {
+        badge.style.display = 'inline-block';
+        badge.innerText = '🔔 ' + total;
+      }
+    }
+  };
+
+  const prevApplyRole = window.iceApplyRolePermissions;
+  window.iceApplyRolePermissions = function(role) {
+    if (typeof prevApplyRole === 'function') prevApplyRole(role);
+    ensureStaffLogoutButton();
+    window.iceRenderOwnerLoginApprovalPanel();
+  };
+
+  setTimeout(checkPersistentStaffLoginOnStartup, 1400);
+})();
+</script>
 
 </body>
 </html>
