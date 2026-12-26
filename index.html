@@ -35141,54 +35141,91 @@ setTimeout(function initIceCreamModuleFinal() {
   }, 2500);
 })();
 </script>
-<!-- ==================== স্থায়ী সমাধান: আইসক্রিম দোকানের ও প্রতিষ্ঠানের নাম আর পুরাতন হবে না ==================== -->
+<!-- ==================== চূড়ান্ত সমাধান: রিফ্রেশ করলেও প্রতিষ্ঠানের নাম আর পুরাতন হবে না ==================== -->
 <script>
-(function fixIceCreamNameOverwritePermanent() {
-  if (typeof window.iceDB === 'undefined') return;
+(function lockIceCreamCompanySettingsForever() {
+  const LOCK_KEY = 'ice_permanent_company_lock_v1';
+  const DB_SUB = "mysupershoppos-default-rtdb";
+  const DB_DOM = "firebaseio.com";
+  const ICE_URL = "https://" + DB_SUB + "." + DB_DOM + "/icecream_backup_live.json";
 
-  // ১. মালিক যখন সেটিংস বা দোকানদার এডিট করে সেভ করবেন, তখন ক্লাউডের পুরাতন নাম দিয়ে যেন ওভাররাইট না হয়
-  const prevSafePush = window.iceSafePushToCloud;
-  window.iceSafePushToCloud = function() {
-    if (!navigator.onLine || !window.iceLiveCloudUrl || typeof window.iceDB === 'undefined') return;
+  // ১. সেভ করা স্থায়ী নাম ও ঠিকানা সবসময় প্রয়োগ করার ফাংশন
+  function applyLockedCompanyDetails() {
+    if (typeof window.iceDB === 'undefined') return;
+    const locked = JSON.parse(localStorage.getItem(LOCK_KEY) || 'null');
+    if (locked && locked.companyName) {
+      iceDB.settings.companyName = locked.companyName;
+      if (locked.companyInfo !== undefined) iceDB.settings.companyInfo = locked.companyInfo;
+      if (locked.paymentQrText !== undefined) iceDB.settings.paymentQrText = locked.paymentQrText;
+      if (locked.receiptFooter !== undefined) iceDB.settings.receiptFooter = locked.receiptFooter;
 
-    // মালিক মোডে সেভ করলে সরাসরি বর্তমান নতুন নাম ও সেটিংস ক্লাউডে পাঠাবে (পুরাতন নাম টানবে না)
-    if (typeof iceUserRole !== 'undefined' && iceUserRole === 'owner') {
-      const payload = { data: JSON.stringify(iceDB), _updatedAt: Date.now() };
-      fetch(window.iceLiveCloudUrl, {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload)
-      }).then(() => {
-        localStorage.setItem(ICE_DB_KEY, JSON.stringify(iceDB));
-        localStorage.setItem('ice_cloud_last_sync', String(payload._updatedAt));
-      }).catch(() => {});
-      return;
+      const headerEl = document.getElementById('ice-header-company-name');
+      if (headerEl) headerEl.innerText = locked.companyName;
     }
+  }
 
-    if (typeof prevSafePush === 'function') prevSafePush();
-  };
+  // ২. প্রতিষ্ঠান সেটিংস সেভ করার বাটনকে সরাসরি লক ও ক্লাউডে ফোর্স আপলোডের সাথে যুক্ত করা
+  function hookSaveCompanySettings() {
+    window.iceSaveCompanySettings = function() {
+      if (typeof window.iceDB === 'undefined') return;
+      const newName = document.getElementById('ice-set-company-name')?.value.trim() || 'আইসক্রিম ডিস্ট্রিবিউশন';
+      const newInfo = document.getElementById('ice-set-company-info')?.value.trim() || '';
+      const newPrinter = document.getElementById('ice-set-printer-size')?.value || '58mm';
+      const newQr = document.getElementById('ice-set-payment-qr')?.value.trim() || '';
+      const newFooter = document.getElementById('ice-set-receipt-footer')?.value.trim() || '';
 
-  // ২. ক্লাউড থেকে ডাটা আসার সময়ও যেন মালিকের সেভ করা দোকানের নাম ও প্রতিষ্ঠানের নাম নষ্ট না হয়
-  const prevMerge = window.iceMergeCloudDataSafely;
-  window.iceMergeCloudDataSafely = function(cloudDB) {
-    const localCompanyName = iceDB.settings?.companyName;
-    const localCompanyInfo = iceDB.settings?.companyInfo;
-    const localCustomersSnapshot = JSON.parse(JSON.stringify(iceDB.customers || []));
+      iceDB.settings.companyName = newName;
+      iceDB.settings.companyInfo = newInfo;
+      iceDB.settings.printerSize = newPrinter;
+      iceDB.settings.paymentQrText = newQr;
+      iceDB.settings.receiptFooter = newFooter;
 
-    const changed = (typeof prevMerge === 'function') ? prevMerge(cloudDB) : false;
+      // স্থায়ী লক হিসেবে সংরক্ষণ করা যাতে কোনো ক্লাউড বা রিলোড এটি বদলাতে না পারে
+      const lockPayload = {
+        companyName: newName,
+        companyInfo: newInfo,
+        paymentQrText: newQr,
+        receiptFooter: newFooter,
+        lockedAt: Date.now()
+      };
+      Storage.prototype.setItem.call(localStorage, LOCK_KEY, JSON.stringify(lockPayload));
+      Storage.prototype.setItem.call(localStorage, 'icecream_enterprise_pos_v3', JSON.stringify(iceDB));
+      Storage.prototype.setItem.call(localStorage, 'ice_cloud_last_sync', String(Date.now() + 60000));
 
-    // মালিক মোডে থাকলে লোকাল প্রতিষ্ঠানের নাম ও দোকানদারের এডিট করা নাম সবসময় অক্ষত থাকবে
-    if (typeof iceUserRole !== 'undefined' && iceUserRole === 'owner') {
-      if (localCompanyName && localCompanyName !== 'রয়েল আইসক্রিম ডিস্ট্রিবিউশন') {
-        iceDB.settings.companyName = localCompanyName;
-        iceDB.settings.companyInfo = localCompanyInfo;
+      if (typeof window.iceRefreshAllUI === 'function') window.iceRefreshAllUI();
+
+      // সরাসরি ক্লাউডে নতুন নামটি জোরপূর্বক আপলোড (Overwrite) করা
+      if (navigator.onLine) {
+        fetch(ICE_URL, {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ data: JSON.stringify(iceDB), _updatedAt: Date.now() + 60000 })
+        }).catch(() => {});
       }
-      if (localCustomersSnapshot.length > 0) {
-        iceDB.customers = localCustomersSnapshot;
-      }
+
+      alert('✅ প্রতিষ্ঠানের নতুন নাম "' + newName + '" স্থায়ীভাবে সেভ ও লক হয়েছে! এখন রিফ্রেশ করলেও আর পুরাতন নাম আসবে না।');
+    };
+  }
+
+  // ৩. পেজ লোড হওয়ার পর ক্লাউড বা ব্যাকআপ যাই আসুক না কেন, প্রতি ১ সেকেন্ডে লক করা নাম অক্ষত রাখা
+  setInterval(function() {
+    hookSaveCompanySettings();
+    applyLockedCompanyDetails();
+  }, 1000);
+
+  // ৪. ক্লাউড মার্জ ফাংশন চললেও লক করা নাম যেন কখনো না বদলায়
+  setTimeout(function() {
+    if (typeof window.iceMergeCloudDataSafely === 'function') {
+      const origMerge = window.iceMergeCloudDataSafely;
+      window.iceMergeCloudDataSafely = function(cloudDB) {
+        const res = origMerge(cloudDB);
+        applyLockedCompanyDetails();
+        return res;
+      };
     }
-    return changed;
-  };
+    hookSaveCompanySettings();
+    applyLockedCompanyDetails();
+  }, 1300);
 })();
 </script>
 
