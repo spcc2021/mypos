@@ -34484,21 +34484,20 @@ setTimeout(function initIceCreamModuleFinal() {
   }, 100);
 })();
 </script>
-<!-- ==================== ডেলিভারিম্যান মোবাইল লগইন অনুমোদন ও স্থায়ী সেশন সিকিউরিটি (Fixed) ==================== -->
+<!-- ==================== ডেলিভারিম্যান মোবাইল লগইন অনুমোদন + সিঙ্গেল ডিভাইস লক (1 Pin = 1 Mobile) ==================== -->
 <script>
-(function initDeliverymanLoginApprovalSecurityFixed() {
+(function initSingleDeviceDeliverymanSecurity() {
   if (typeof window.iceDB === 'undefined') return;
 
   if (!Array.isArray(iceDB.loginRequests)) iceDB.loginRequests = [];
   if (!Array.isArray(iceDB.approvedDevices)) iceDB.approvedDevices = [];
   if (!Array.isArray(iceDB.revokedTokens)) iceDB.revokedTokens = [];
 
-  const DEVICE_TOKEN_KEY = 'ice_perm_device_token_v2';
-  const STAFF_DATA_KEY = 'ice_perm_staff_data_v2';
+  const DEVICE_TOKEN_KEY = 'ice_perm_device_token_v3';
+  const STAFF_DATA_KEY = 'ice_perm_staff_data_v3';
 
-  // পুরোনো ভার্সনের ডাটা থাকলে পরিষ্কার করা
-  localStorage.removeItem('ice_perm_device_token_v1');
-  localStorage.removeItem('ice_perm_staff_data_v1');
+  // পুরোনো ভার্সনের লোকাল সেশন পরিষ্কার করা
+  ['ice_perm_device_token_v1', 'ice_perm_staff_data_v1', 'ice_perm_device_token_v2', 'ice_perm_staff_data_v2'].forEach(k => localStorage.removeItem(k));
 
   function getOrCreateDeviceId() {
     let devId = localStorage.getItem('ice_unique_hw_id');
@@ -34531,7 +34530,7 @@ setTimeout(function initIceCreamModuleFinal() {
       <div style="font-size:28px; margin-bottom:6px;">⏳🔐</div>
       <div style="font-weight:bold; color:#fbbf24; font-size:15px; margin-bottom:6px;">মালিকের অনুমোদনের অপেক্ষায়...</div>
       <div id="ice-wait-staff-label" style="font-size:12.5px; color:#e2e8f0; line-height:1.5; margin-bottom:10px;"></div>
-      <div style="font-size:11.5px; color:#94a3b8; margin-bottom:10px;">মালিক তার স্ক্রিন থেকে "অনুমোদন দিন" বাটনে চাপ দিলেই আপনার মোবাইলে অটোমেটিক চালু হয়ে যাবে।</div>
+      <div style="font-size:11.5px; color:#94a3b8; margin-bottom:10px;">মালিক তার স্ক্রিন থেকে "অনুমোদন দিন" বাটনে চাপ দিলেই আপনার মোবাইলে চালু হবে।</div>
       <button type="button" class="btn btn-danger btn-sm" style="width:100%; justify-content:center;" onclick="iceCancelLoginRequest()">❌ অনুরোধ বাতিল করুন</button>
     `;
     innerCard.appendChild(waitBox);
@@ -34554,6 +34553,7 @@ setTimeout(function initIceCreamModuleFinal() {
     document.getElementById('ice-login-error').innerText = '';
   };
 
+  // ১. পিন দিয়ে লগইন চেক: একই পিন দিয়ে অন্য মোবাইলে সক্রিয় থাকলে সাথে সাথে ব্লক করবে
   window.iceUnlockRole = function() {
     upgradeLoginModalUI();
     const pinInput = document.getElementById('ice-login-pin-input');
@@ -34580,26 +34580,41 @@ setTimeout(function initIceCreamModuleFinal() {
     }
 
     errEl.innerText = '';
-    const deviceId = getOrCreateDeviceId();
+    const myDeviceId = getOrCreateDeviceId();
+    const revokedSet = new Set(iceDB.revokedTokens || []);
 
-    const existingApproved = (iceDB.approvedDevices || []).find(
-      d => d.deviceId === deviceId && d.staffName === matchedStaff.name && d.active === true && !(iceDB.revokedTokens || []).includes(d.token)
+    // এই পিন বা ডেলিভারিম্যানের নামে সক্রিয় কোনো ডিভাইস আছে কি না তা খোঁজা
+    const activeSessionForStaff = (iceDB.approvedDevices || []).find(
+      d => d.staffName === matchedStaff.name && d.active === true && !revokedSet.has(d.token)
     );
-    if (existingApproved) {
-      completeApprovedStaffLogin(matchedStaff, existingApproved);
+
+    if (activeSessionForStaff) {
+      // ক. যদি নিজের এই মোবাইলেই আগে থেকে অনুমোদিত থাকে -> সরাসরি লগইন হবে
+      if (activeSessionForStaff.deviceId === myDeviceId) {
+        completeApprovedStaffLogin(matchedStaff, activeSessionForStaff);
+        return;
+      }
+
+      // খ. যদি অন্য কোনো মোবাইলে ইতিমধ্যে লগইন চালু থাকে -> দ্বিতীয় মোবাইলে প্রবেশ সম্পূর্ণ ব্লক!
+      errEl.innerHTML =
+        `🚫 <b>একই পিনে ২টি মোবাইলে প্রবেশ নিষিদ্ধ!</b><br>` +
+        `"${matchedStaff.name}"-এর আইডি ইতিমধ্যে অন্য একটি মোবাইলে (${activeSessionForStaff.deviceType} - ${activeSessionForStaff.deviceId}) চালু আছে।<br>` +
+        `আগের মোবাইল থেকে লগআউট না করলে বা মালিক রিমোট লগআউট না দিলে এই মোবাইলে ঢোকা যাবে না।`;
+      if (typeof playPosTone === 'function') playPosTone('error');
       return;
     }
 
+    // কোনো মোবাইলে চালু না থাকলে মালিকের অনুমোদনের জন্য রিকোয়েস্ট পাঠানো
     const reqId = 'LREQ-' + Date.now().toString().slice(-6);
     activePendingReqId = reqId;
 
-    iceDB.loginRequests = (iceDB.loginRequests || []).filter(r => r.deviceId !== deviceId);
+    iceDB.loginRequests = (iceDB.loginRequests || []).filter(r => r.deviceId !== myDeviceId && r.staffName !== matchedStaff.name);
     iceDB.loginRequests.unshift({
       reqId: reqId,
       staffId: matchedStaff.id,
       staffName: matchedStaff.name,
       staffRoute: matchedStaff.route || 'সাধারণ রুট',
-      deviceId: deviceId,
+      deviceId: myDeviceId,
       deviceType: getDeviceInfoLabel(),
       time: new Date().toLocaleTimeString('bn-BD', { hour: '2-digit', minute: '2-digit' }),
       date: typeof iceTodayStr === 'function' ? iceTodayStr() : new Date().toISOString().split('T')[0],
@@ -34611,7 +34626,7 @@ setTimeout(function initIceCreamModuleFinal() {
     const waitBox = document.getElementById('ice-waiting-approval-box');
     const waitLabel = document.getElementById('ice-wait-staff-label');
     if (waitBox && waitLabel) {
-      waitLabel.innerHTML = `ডেলিভারিম্যান: <strong style="color:#fff;">${matchedStaff.name}</strong><br>ডিভাইস: ${getDeviceInfoLabel()} (${deviceId})`;
+      waitLabel.innerHTML = `ডেলিভারিম্যান: <strong style="color:#fff;">${matchedStaff.name}</strong><br>ডিভাইস: ${getDeviceInfoLabel()} (${myDeviceId})`;
       waitBox.style.display = 'block';
     }
 
@@ -34628,7 +34643,7 @@ setTimeout(function initIceCreamModuleFinal() {
           token: req.token,
           staffId: matchedStaff.id,
           staffName: matchedStaff.name,
-          deviceId: deviceId,
+          deviceId: myDeviceId,
           deviceType: getDeviceInfoLabel(),
           approvedAt: new Date().toLocaleString('bn-BD'),
           active: true
@@ -34644,13 +34659,11 @@ setTimeout(function initIceCreamModuleFinal() {
   };
 
   function completeApprovedStaffLogin(staffObj, devRecord) {
-    // নিজের লোকাল ডাটাবেসে অনুমোদিত ডিভাইসটি স্থায়ীভাবে সংরক্ষণ রাখা
     if (!Array.isArray(iceDB.approvedDevices)) iceDB.approvedDevices = [];
-    if (!iceDB.approvedDevices.some(d => d.token === devRecord.token)) {
-      iceDB.approvedDevices = iceDB.approvedDevices.filter(d => d.deviceId !== devRecord.deviceId);
-      iceDB.approvedDevices.unshift(devRecord);
-      localStorage.setItem(ICE_DB_KEY, JSON.stringify(iceDB));
-    }
+    // সিঙ্গেল ডিভাইস নিশ্চিত করা: এই স্টাফের নামে অন্য কোনো ডিভাইস থাকলে তা সরিয়ে শুধু বর্তমান ডিভাইস রাখা
+    iceDB.approvedDevices = iceDB.approvedDevices.filter(d => d.staffName !== staffObj.name && d.deviceId !== devRecord.deviceId);
+    iceDB.approvedDevices.unshift(devRecord);
+    localStorage.setItem(ICE_DB_KEY, JSON.stringify(iceDB));
 
     localStorage.setItem(DEVICE_TOKEN_KEY, devRecord.token);
     localStorage.setItem(STAFF_DATA_KEY, JSON.stringify(staffObj));
@@ -34667,9 +34680,8 @@ setTimeout(function initIceCreamModuleFinal() {
     if (typeof playPosTone === 'function') playPosTone('success');
   }
 
-  // ডেলিভারিম্যান নিজে লগআউট করলে
   window.iceDeliverymanLogout = function() {
-    if (!confirm('আপনি কি নিশ্চিত লগআউট করতে চান?\n(লগআউট করলে পুনরায় প্রবেশের জন্য মালিকের অনুমোদন লাগবে)')) {
+    if (!confirm('আপনি কি নিশ্চিত লগআউট করতে চান?\n(লগআউট করলে এই ডিভাইসটি আনলক হবে এবং পুনরায় ঢুকতে মালিকের অনুমোদন লাগবে)')) {
       return;
     }
 
@@ -34774,12 +34786,12 @@ setTimeout(function initIceCreamModuleFinal() {
       html += `
         <div style="border-top:${pendingReqs.length > 0 ? '1px dashed #ca8a04; padding-top:10px;' : 'none'}">
           <div style="font-weight:700; color:#166534; font-size:13.5px; margin-bottom:6px;">
-            🟢 বর্তমানে লগইন চালু থাকা ডেলিভারিম্যান মোবাইল (${activeDevs.length} টি)
+            🟢 বর্তমানে লক করা সক্রিয় মোবাইল (১ পিন = ১ মোবাইল):
           </div>
           <div style="display:flex; flex-wrap:wrap; gap:8px;">
             ${activeDevs.map(d => `
               <div style="background:#f0fdf4; border:1px solid #86efac; padding:6px 10px; border-radius:6px; font-size:12.5px; display:inline-flex; align-items:center; gap:8px;">
-                <span>🚐 <b>${d.staffName}</b> (${d.deviceType})</span>
+                <span>🚐 <b>${d.staffName}</b> (${d.deviceType} - ${d.deviceId})</span>
                 <button type="button" class="btn btn-danger btn-sm" style="padding:3px 8px; font-size:11px;" onclick="iceForceLogoutDevice('${d.token}')" title="এই মোবাইল থেকে এখনই লগআউট করে দিন">🚫 রিমোট লগআউট</button>
               </div>
             `).join('')}
@@ -34791,16 +34803,27 @@ setTimeout(function initIceCreamModuleFinal() {
     panel.innerHTML = html;
   };
 
+  // ২. মালিক অনুমোদন দেওয়ার সময়ও নিশ্চিত করা যে এই স্টাফের নামে অন্য কোনো মোবাইল সক্রিয় নেই
   window.iceApproveStaffLoginRequest = function(reqId) {
     const req = (iceDB.loginRequests || []).find(r => r.reqId === reqId);
     if (!req) return;
+
+    const revokedSet = new Set(iceDB.revokedTokens || []);
+    const alreadyActive = (iceDB.approvedDevices || []).find(
+      d => d.staffName === req.staffName && d.active === true && !revokedSet.has(d.token) && d.deviceId !== req.deviceId
+    );
+
+    if (alreadyActive) {
+      alert(`⚠️ "${req.staffName}" ইতিমধ্যে অন্য একটি মোবাইলে (${alreadyActive.deviceId}) লগইন অবস্থায় আছেন!\nনতুন মোবাইলে অনুমোদন দিতে চাইলে আগে নিচের তালিকা থেকে তার আগের মোবাইলটি "🚫 রিমোট লগআউট" করুন।`);
+      return;
+    }
 
     const newToken = 'TOK-' + Date.now() + '-' + Math.random().toString(36).slice(2, 8);
     req.status = 'approved';
     req.token = newToken;
 
     if (!Array.isArray(iceDB.approvedDevices)) iceDB.approvedDevices = [];
-    iceDB.approvedDevices = iceDB.approvedDevices.filter(d => d.deviceId !== req.deviceId);
+    iceDB.approvedDevices = iceDB.approvedDevices.filter(d => d.staffName !== req.staffName && d.deviceId !== req.deviceId);
     iceDB.approvedDevices.unshift({
       token: newToken,
       staffId: req.staffId,
@@ -34812,7 +34835,7 @@ setTimeout(function initIceCreamModuleFinal() {
     });
 
     if (typeof iceSaveDB === 'function') iceSaveDB();
-    alert(`✅ "${req.staffName}"-এর মোবাইল লগইন অনুমোদন দেওয়া হয়েছে!`);
+    alert(`✅ "${req.staffName}"-এর মোবাইল লগইন অনুমোদন দেওয়া হয়েছে! এখন এই পিন দিয়ে অন্য কোনো মোবাইলে ঢোকা যাবে না।`);
   };
 
   window.iceRejectStaffLoginRequest = function(reqId) {
@@ -34821,7 +34844,6 @@ setTimeout(function initIceCreamModuleFinal() {
     if (typeof iceSaveDB === 'function') iceSaveDB();
   };
 
-  // শুধুমাত্র মালিক এই বাটনে চাপ দিলেই টোকেনটি revokedTokens-এ যাবে এবং রিমোট লগআউট হবে
   window.iceForceLogoutDevice = function(token) {
     if (!confirm('আপনি কি নিশ্চিত এই ডেলিভারিম্যানের মোবাইল থেকে সফটওয়্যারটি লগআউট (বন্ধ) করে দিতে চান?')) return;
     if (!Array.isArray(iceDB.revokedTokens)) iceDB.revokedTokens = [];
@@ -34829,18 +34851,17 @@ setTimeout(function initIceCreamModuleFinal() {
 
     iceDB.approvedDevices = (iceDB.approvedDevices || []).filter(d => d.token !== token);
     if (typeof iceSaveDB === 'function') iceSaveDB();
-    alert('🚫 ডেলিভারিম্যানের মোবাইল সেশন বন্ধ করে দেওয়া হয়েছে!');
+    alert('🚫 ডেলিভারিম্যানের মোবাইল সেশন বন্ধ করে দেওয়া হয়েছে! এখন সে চাইলে নতুন মোবাইলে প্রবেশের অনুরোধ পাঠাতে পারবে।');
   };
 
-  // নিরাপদ ক্লাউড মার্জ: কখনোই অনুমোদিত ডিভাইস মুছে ফেলবে না, শুধুমাত্র revokedTokens-এ থাকলে লগআউট করবে
+  // ৩. ক্লাউড মার্জ: প্রতি স্টাফের বিপরীতে সর্বশেষ ১টি মাত্র বৈধ ডিভাইস সংরক্ষণ করা
   const prevMergeForLogin = window.iceMergeCloudDataSafely;
   window.iceMergeCloudDataSafely = function(cloudDB) {
     let changed = (typeof prevMergeForLogin === 'function') ? prevMergeForLogin(cloudDB) : false;
     if (!cloudDB || typeof window.iceDB === 'undefined') return changed;
 
-    // ১. বাতিলকৃত টোকেন তালিকা (revokedTokens) একত্র করা
     if (Array.isArray(cloudDB.revokedTokens)) {
-      const mergedRevoked = [...new Set([...(iceDB.revokedTokens || []), ...cloudDB.revokedTokens])].slice(-50);
+      const mergedRevoked = [...new Set([...(iceDB.revokedTokens || []), ...cloudDB.revokedTokens])].slice(-60);
       if (mergedRevoked.length !== (iceDB.revokedTokens || []).length) {
         iceDB.revokedTokens = mergedRevoked;
         changed = true;
@@ -34848,7 +34869,6 @@ setTimeout(function initIceCreamModuleFinal() {
     }
     const revokedSet = new Set(iceDB.revokedTokens || []);
 
-    // ২. লগইন অনুরোধগুলো নিরাপদে মার্জ করা
     if (Array.isArray(cloudDB.loginRequests)) {
       const map = new Map();
       (iceDB.loginRequests || []).forEach(r => map.set(r.reqId, r));
@@ -34865,34 +34885,41 @@ setTimeout(function initIceCreamModuleFinal() {
       iceDB.loginRequests = Array.from(map.values()).slice(0, 20);
     }
 
-    // ৩. অনুমোদিত ডিভাইসগুলো নিরাপদে মার্জ করা (কোনো ডিভাইস হারাবে না)
     if (Array.isArray(cloudDB.approvedDevices)) {
-      const devMap = new Map();
-      (iceDB.approvedDevices || []).forEach(d => {
-        if (!revokedSet.has(d.token)) devMap.set(d.token, d);
-      });
-      cloudDB.approvedDevices.forEach(cd => {
-        if (!revokedSet.has(cd.token) && !devMap.has(cd.token)) {
-          devMap.set(cd.token, cd);
-          changed = true;
+      // প্রতি ডেলিভারিম্যানের নামে শুধু ১টি (সর্বশেষ অনুমোদিত) ডিভাইস রাখা
+      const staffDeviceMap = new Map();
+      [...(iceDB.approvedDevices || []), ...cloudDB.approvedDevices].forEach(d => {
+        if (!d || revokedSet.has(d.token) || !d.active) return;
+        const existing = staffDeviceMap.get(d.staffName);
+        if (!existing || String(d.token) > String(existing.token)) {
+          staffDeviceMap.set(d.staffName, d);
         }
       });
-      // revoked হওয়া টোকেন পরিষ্কার করা
-      const beforeLen = (iceDB.approvedDevices || []).length;
-      iceDB.approvedDevices = Array.from(devMap.values());
-      if (iceDB.approvedDevices.length !== beforeLen) changed = true;
+
+      const newList = Array.from(staffDeviceMap.values());
+      if (JSON.stringify(iceDB.approvedDevices) !== JSON.stringify(newList)) {
+        iceDB.approvedDevices = newList;
+        changed = true;
+      }
     }
 
-    // ৪. শুধুমাত্র যদি মালিক রিমোট লগআউট করে থাকেন (revokedSet-এ টোকেন থাকে) তবেই ডেলিভারিম্যানের ফোনে লগআউট হবে
+    // যদি মালিক রিমোট লগআউট করেন অথবা অন্য কোনো ডিভাইসে এই অ্যাকাউন্ট অনুমোদিত হয়, তবে পুরোনো ডিভাইস অটো লগআউট হবে
     const mySavedToken = localStorage.getItem(DEVICE_TOKEN_KEY);
-    if (!isLoggingOutNow && mySavedToken && revokedSet.has(mySavedToken)) {
-      isLoggingOutNow = true;
-      localStorage.removeItem(DEVICE_TOKEN_KEY);
-      localStorage.removeItem(STAFF_DATA_KEY);
-      sessionStorage.removeItem('ice_session_role');
-      sessionStorage.removeItem('ice_session_staff');
-      alert('🚫 মালিক আপনার লগইন সেশনটি রিমোট লগআউট করে দিয়েছেন! পুনরায় প্রবেশের জন্য অনুমতি নিন।');
-      location.reload();
+    if (!isLoggingOutNow && mySavedToken) {
+      const isRevoked = revokedSet.has(mySavedToken);
+      const replacedByAnotherDevice = (iceDB.approvedDevices || []).some(
+        d => iceActiveStaff && d.staffName === iceActiveStaff.name && d.token !== mySavedToken
+      );
+
+      if (isRevoked || replacedByAnotherDevice) {
+        isLoggingOutNow = true;
+        localStorage.removeItem(DEVICE_TOKEN_KEY);
+        localStorage.removeItem(STAFF_DATA_KEY);
+        sessionStorage.removeItem('ice_session_role');
+        sessionStorage.removeItem('ice_session_staff');
+        alert('🚫 আপনার লগইন সেশনটি বন্ধ করা হয়েছে! পুনরায় প্রবেশের জন্য মালিকের অনুমতি নিন।');
+        location.reload();
+      }
     }
 
     return changed;
