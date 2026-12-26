@@ -35141,6 +35141,56 @@ setTimeout(function initIceCreamModuleFinal() {
   }, 2500);
 })();
 </script>
+<!-- ==================== স্থায়ী সমাধান: আইসক্রিম দোকানের ও প্রতিষ্ঠানের নাম আর পুরাতন হবে না ==================== -->
+<script>
+(function fixIceCreamNameOverwritePermanent() {
+  if (typeof window.iceDB === 'undefined') return;
+
+  // ১. মালিক যখন সেটিংস বা দোকানদার এডিট করে সেভ করবেন, তখন ক্লাউডের পুরাতন নাম দিয়ে যেন ওভাররাইট না হয়
+  const prevSafePush = window.iceSafePushToCloud;
+  window.iceSafePushToCloud = function() {
+    if (!navigator.onLine || !window.iceLiveCloudUrl || typeof window.iceDB === 'undefined') return;
+
+    // মালিক মোডে সেভ করলে সরাসরি বর্তমান নতুন নাম ও সেটিংস ক্লাউডে পাঠাবে (পুরাতন নাম টানবে না)
+    if (typeof iceUserRole !== 'undefined' && iceUserRole === 'owner') {
+      const payload = { data: JSON.stringify(iceDB), _updatedAt: Date.now() };
+      fetch(window.iceLiveCloudUrl, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload)
+      }).then(() => {
+        localStorage.setItem(ICE_DB_KEY, JSON.stringify(iceDB));
+        localStorage.setItem('ice_cloud_last_sync', String(payload._updatedAt));
+      }).catch(() => {});
+      return;
+    }
+
+    if (typeof prevSafePush === 'function') prevSafePush();
+  };
+
+  // ২. ক্লাউড থেকে ডাটা আসার সময়ও যেন মালিকের সেভ করা দোকানের নাম ও প্রতিষ্ঠানের নাম নষ্ট না হয়
+  const prevMerge = window.iceMergeCloudDataSafely;
+  window.iceMergeCloudDataSafely = function(cloudDB) {
+    const localCompanyName = iceDB.settings?.companyName;
+    const localCompanyInfo = iceDB.settings?.companyInfo;
+    const localCustomersSnapshot = JSON.parse(JSON.stringify(iceDB.customers || []));
+
+    const changed = (typeof prevMerge === 'function') ? prevMerge(cloudDB) : false;
+
+    // মালিক মোডে থাকলে লোকাল প্রতিষ্ঠানের নাম ও দোকানদারের এডিট করা নাম সবসময় অক্ষত থাকবে
+    if (typeof iceUserRole !== 'undefined' && iceUserRole === 'owner') {
+      if (localCompanyName && localCompanyName !== 'রয়েল আইসক্রিম ডিস্ট্রিবিউশন') {
+        iceDB.settings.companyName = localCompanyName;
+        iceDB.settings.companyInfo = localCompanyInfo;
+      }
+      if (localCustomersSnapshot.length > 0) {
+        iceDB.customers = localCustomersSnapshot;
+      }
+    }
+    return changed;
+  };
+})();
+</script>
 
 </body>
 </html>
