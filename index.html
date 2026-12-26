@@ -34507,6 +34507,28 @@ setTimeout(function initIceCreamModuleFinal() {
 
 <script>
 (function enforceZeroSecondPinLockAndDirectIceTab() {
+  let forceIceTabForOwner = false;
+
+  // আইসক্রিম ট্যাব জোরপূর্বক সামনে আনার ফাংশন
+  function openIceCreamTabDirectly() {
+    document.querySelectorAll('.tab-content').forEach(t => {
+      t.classList.remove('active');
+      t.style.display = '';
+    });
+    const iceTab = document.getElementById('icecream-tab');
+    if (iceTab) {
+      iceTab.classList.add('active');
+      iceTab.style.display = 'block';
+    }
+    document.querySelectorAll('.nav-btn').forEach(b => b.classList.remove('active'));
+    const iceBtn = document.getElementById('nav-btn-icecream-main');
+    if (iceBtn) iceBtn.classList.add('active');
+
+    if (typeof window.iceRefreshAllUI === 'function') {
+      try { window.iceRefreshAllUI(); } catch (e) {}
+    }
+  }
+
   // ১. পিন বক্সের "বন্ধ" বাটনটি DOM থেকে স্থায়ীভাবে মুছে ফেলা
   function destroyCloseButton() {
     const modal = document.getElementById('ice-staff-login-modal');
@@ -34534,9 +34556,9 @@ setTimeout(function initIceCreamModuleFinal() {
       window.iceUnlockRole = function() {
         const pinInput = document.getElementById('ice-login-pin-input');
         const pin = pinInput ? pinInput.value.trim() : '';
-        const isOwner = (typeof iceDB !== 'undefined' && pin === iceDB.settings.ownerPin);
+        const isOwner = (typeof iceDB !== 'undefined' && pin === String(iceDB.settings.ownerPin).trim());
         const isStaff = (typeof iceDB !== 'undefined' && (
-          (iceDB.staffUsers || []).some(s => s.pin === pin) || pin === iceDB.settings.staffPin
+          (iceDB.staffUsers || []).some(s => String(s.pin).trim() === pin) || pin === String(iceDB.settings.staffPin).trim()
         ));
 
         if (isOwner || isStaff) {
@@ -34550,27 +34572,26 @@ setTimeout(function initIceCreamModuleFinal() {
 
         // মালিকের পিন দিলে সরাসরি আইসক্রিম ডিস্ট্রিবিউশন ট্যাব ওপেন করা
         if (isOwner) {
-          const iceMainBtn = document.getElementById('nav-btn-icecream-main');
-          if (typeof switchTab === 'function') {
-            switchTab('icecream-tab', iceMainBtn || null);
-          } else {
-            document.querySelectorAll('.tab-content').forEach(t => t.classList.remove('active'));
-            const iceTab = document.getElementById('icecream-tab');
-            if (iceTab) iceTab.classList.add('active');
-          }
-          if (typeof window.iceRefreshAllUI === 'function') {
-            window.iceRefreshAllUI();
-          }
+          forceIceTabForOwner = true;
+          openIceCreamTabDirectly();
+          setTimeout(openIceCreamTabDirectly, 50);
+          setTimeout(openIceCreamTabDirectly, 200);
+          setTimeout(openIceCreamTabDirectly, 500);
+          setTimeout(() => { forceIceTabForOwner = false; }, 1500);
         }
       };
       window.iceUnlockRole._guarded = true;
     }
   }
 
-  // প্রতি ১০০ মিলিসেকেন্ডে সুরক্ষা নিশ্চিত করা
+  // প্রতি ১০০ মিলিসেকেন্ডে সুরক্ষা ও ট্যাব চেক
   setInterval(function() {
     destroyCloseButton();
     hookModalFunctions();
+
+    if (forceIceTabForOwner) {
+      openIceCreamTabDirectly();
+    }
 
     const modal = document.getElementById('ice-staff-login-modal');
     const isStaffSession = sessionStorage.getItem('ice_session_role') === 'staff';
