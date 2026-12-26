@@ -35392,6 +35392,319 @@ setTimeout(function initIceCreamModuleFinal() {
   }, 2000);
 })();
 </script>
+<!-- ==================== মালিকের সকল অর্ডার দেখা, বাতিল করা ও দোকানদার পোর্টালে লাইভ বাতিল স্ট্যাটাস দেখানো ==================== -->
+<script>
+(function initOwnerAllShopOrdersAndPortalSync() {
+  const DB_URL = "https://firebaseio.com";
+
+  // ১. মালিকের স্ক্রিনে "📦 সব অর্ডার তালিকা" বাটন ও কার্ড যুক্ত করা
+  function mountAllOrdersButtonAndBox() {
+    if (typeof window.iceDB === 'undefined') return;
+    const iceTab = document.getElementById('icecream-tab');
+    const headerBtns = document.querySelector('#icecream-tab .ice-header > div');
+    if (!iceTab || !headerBtns) return;
+
+    if (!document.getElementById('btn-owner-all-shop-orders')) {
+      const btn = document.createElement('button');
+      btn.id = 'btn-owner-all-shop-orders';
+      btn.type = 'button';
+      btn.className = 'btn btn-primary btn-sm ice-owner-only';
+      btn.style.cssText = 'background:#0369a1; color:#fff; font-weight:bold;';
+      btn.innerHTML = '📦 সব অর্ডার তালিকা (<span id="owner-all-ord-cnt">0</span>)';
+      btn.onclick = function() {
+        const box = document.getElementById('owner-all-shop-orders-card');
+        if (box) {
+          box.style.display = (box.style.display === 'none') ? 'block' : 'none';
+          window.renderOwnerAllShopOrdersTable();
+        }
+      };
+      headerBtns.insertBefore(btn, headerBtns.firstChild);
+    }
+
+    if (!document.getElementById('owner-all-shop-orders-card')) {
+      const card = document.createElement('div');
+      card.id = 'owner-all-shop-orders-card';
+      card.className = 'card ice-owner-only';
+      card.style.cssText = 'display:none; border:2px solid #0369a1; background:#f0f9ff; margin-bottom:14px;';
+      card.innerHTML = `
+        <div class="card-header" style="border-bottom-color:#bae6fd;">
+          <h2 style="color:#0369a1;">📦 দোকানদারদের সকল অর্ডারের তালিকা (পুনরায় দেখা ও বাতিল সুবিধা)</h2>
+          <div style="display:flex; gap:6px; flex-wrap:wrap; align-items:center;">
+            <select id="owner-ord-status-filter" style="padding:5px 8px; max-width:155px;" onchange="renderOwnerAllShopOrdersTable()">
+              <option value="all">সব স্ট্যাটাস</option>
+              <option value="pending_owner">অপেক্ষমাণ (Pending)</option>
+              <option value="approved">অনুমোদিত / ডেলিভারি</option>
+              <option value="cancelled">বাতিলকৃত (Cancelled)</option>
+            </select>
+            <input type="date" id="owner-ord-date-filter" style="padding:4px 8px; max-width:140px;" onchange="renderOwnerAllShopOrdersTable()">
+            <input type="text" id="owner-ord-search-inp" placeholder="দোকান বা অর্ডার নং..." style="padding:4px 8px; max-width:170px;" oninput="renderOwnerAllShopOrdersTable()">
+            <button type="button" class="btn btn-warning btn-sm" onclick="document.getElementById('owner-ord-status-filter').value='all'; document.getElementById('owner-ord-date-filter').value=''; document.getElementById('owner-ord-search-inp').value=''; renderOwnerAllShopOrdersTable();">সব দেখুন</button>
+            <button type="button" class="btn btn-danger btn-sm" onclick="document.getElementById('owner-all-shop-orders-card').style.display='none'">✕ বন্ধ</button>
+          </div>
+        </div>
+        <div style="overflow-x:auto; max-height:430px; overflow-y:auto;">
+          <table style="background:#fff; margin:0;">
+            <thead>
+              <tr>
+                <th>তারিখ ও অর্ডার নং</th>
+                <th>দোকান, রুট ও মোবাইল</th>
+                <th>অর্ডারকৃত আইসক্রিম</th>
+                <th>মোট টাকা</th>
+                <th>বর্তমান অবস্থা</th>
+                <th>অ্যাকশন</th>
+              </tr>
+            </thead>
+            <tbody id="owner-all-shop-orders-tbody"></tbody>
+          </table>
+        </div>
+      `;
+      const mount = document.getElementById('ice-subtabs-mount');
+      if (mount) iceTab.insertBefore(card, mount);
+    }
+
+    const cntEl = document.getElementById('owner-all-ord-cnt');
+    if (cntEl) cntEl.innerText = (iceDB.shopOrders || []).length;
+  }
+
+  window.renderOwnerAllShopOrdersTable = function() {
+    if (typeof window.iceDB === 'undefined') return;
+    const cntEl = document.getElementById('owner-all-ord-cnt');
+    if (cntEl) cntEl.innerText = (iceDB.shopOrders || []).length;
+
+    const tbody = document.getElementById('owner-all-shop-orders-tbody');
+    if (!tbody) return;
+
+    const stFilter = document.getElementById('owner-ord-status-filter')?.value || 'all';
+    const dtFilter = document.getElementById('owner-ord-date-filter')?.value || '';
+    const q = (document.getElementById('owner-ord-search-inp')?.value || '').toLowerCase().trim();
+
+    const orders = (iceDB.shopOrders || []).filter(o => {
+      if (stFilter === 'pending_owner' && o.status !== 'pending_owner') return false;
+      if (stFilter === 'approved' && (o.status === 'pending_owner' || o.status === 'cancelled')) return false;
+      if (stFilter === 'cancelled' && o.status !== 'cancelled') return false;
+      if (dtFilter && o.date !== dtFilter) return false;
+      if (q) {
+        const text = `${o.orderId || ''} ${o.customerName || ''} ${o.customerRoute || ''} ${o.customerPhone || ''}`.toLowerCase();
+        if (!text.includes(q)) return false;
+      }
+      return true;
+    });
+
+    if (orders.length === 0) {
+      tbody.innerHTML = '<tr><td colspan="6" style="text-align:center; color:#64748b; padding:14px;">কোনো অর্ডার পাওয়া যায়নি।</td></tr>';
+      return;
+    }
+
+    tbody.innerHTML = orders.map(o => {
+      const itemsHtml = (o.items || []).map(it =>
+        `${it.productName} (${it.cartons}কা ${it.pieces}পি${it.bonus > 0 ? ' +' + it.bonus + 'ফ্রি' : ''})`
+      ).join('<br>');
+
+      let statusBadge = '<span class="ice-badge ib-green">✅ অনুমোদিত</span>';
+      if (o.status === 'pending_owner') statusBadge = '<span class="ice-badge ib-yellow">⏳ অপেক্ষমাণ</span>';
+      else if (o.status === 'delivered') statusBadge = '<span class="ice-badge ib-blue">🚚 ডেলিভারি সম্পন্ন</span>';
+      else if (o.status === 'cancelled') statusBadge = '<span class="ice-badge ib-red">❌ বাতিল (Owner)</span>';
+
+      return `
+        <tr style="${o.status === 'cancelled' ? 'background:#fef2f2; opacity:0.88;' : ''}">
+          <td><strong>#${o.orderId}</strong><br><small>${o.date || ''} ${o.time || ''}</small></td>
+          <td>
+            <strong>🏪 ${o.customerName}</strong><br>
+            <small>${o.customerRoute ? o.customerRoute + ' | ' : ''}${o.customerPhone || ''}</small>
+            ${o.assignedVanMan ? `<br><small style="color:#0369a1;">🚐 ডেলিভারিম্যান: <b>${o.assignedVanMan}</b></small>` : ''}
+            ${o.note ? `<br><small style="color:#b45309;">📝 ${o.note}</small>` : ''}
+            ${o.cancelReason ? `<br><small style="color:#dc2626;">🚫 কারণ: ${o.cancelReason}</small>` : ''}
+          </td>
+          <td style="font-size:12.5px;">${itemsHtml}</td>
+          <td><strong style="color:#0369a1; font-size:14px;">৳ ${o.totalAmount || 0}</strong></td>
+          <td>${statusBadge}</td>
+          <td style="white-space:nowrap;">
+            <button type="button" class="btn btn-primary btn-sm" onclick="ownerPrintShopOrder('${o.orderId}')">🖨️ প্রিন্ট</button>
+            ${o.status !== 'cancelled' ? `<button type="button" class="btn btn-success btn-sm" onclick="ownerReopenOrderToPos('${o.orderId}')">🛒 বিলে নিন</button>` : ''}
+            ${o.status !== 'cancelled' ? `<button type="button" class="btn btn-danger btn-sm" onclick="ownerCancelApprovedShopOrder('${o.orderId}')">❌ বাতিল</button>` : ''}
+          </td>
+        </tr>
+      `;
+    }).join('');
+  };
+
+  // ২. মালিকের হাতে অর্ডার বাতিল করার ফাংশন (সরাসরি ক্লাউডে পুশ সহ)
+  window.ownerCancelApprovedShopOrder = async function(orderId) {
+    const o = (iceDB.shopOrders || []).find(x => x.orderId === orderId);
+    if (!o) return;
+
+    const wasApproved = (o.status !== 'pending_owner');
+    const warnMsg = wasApproved
+      ? `⚠️ সতর্কতা: এই অর্ডারটি (#${o.orderId} - ${o.customerName}) ইতিমধ্যে অনুমোদিত অবস্থায় আছে!\nআপনি কি নিশ্চিতভাবে অর্ডারটি বাতিল করতে চান?`
+      : `আপনি কি অর্ডার #${o.orderId} (${o.customerName}) বাতিল করতে চান?`;
+
+    if (!confirm(warnMsg)) return;
+
+    const reason = prompt('বাতিল করার কারণ লিখুন (দোকানদার এটি দেখতে পাবেন):', 'মালিক কর্তৃক বাতিল') || 'মালিক কর্তৃক বাতিল';
+
+    o.status = 'cancelled';
+    o.cancelledBy = 'owner';
+    o.cancelReason = reason;
+    o.cancelledAt = new Date().toLocaleString('bn-BD');
+
+    if (typeof window.iceSaveDB === 'function') {
+      window.iceSaveDB();
+    } else if (typeof ICE_DB_KEY !== 'undefined') {
+      localStorage.setItem(ICE_DB_KEY, JSON.stringify(iceDB));
+    }
+
+    // দোকানদার পোর্টালের জন্য তাৎক্ষণিক ক্লাউডে পুশ নিশ্চিত করা
+    if (navigator.onLine) {
+      try {
+        await fetch(DB_URL + "/icecream_backup_live.json", {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ updatedAt: Date.now(), data: JSON.stringify(iceDB) })
+        });
+      } catch (e) {}
+    }
+
+    if (typeof iceRenderAll === 'function') iceRenderAll();
+    window.renderOwnerAllShopOrdersTable();
+    alert(`❌ অর্ডার #${o.orderId} বাতিল করা হয়েছে এবং দোকানদারের পোর্টালে পাঠানো হয়েছে!`);
+  };
+
+  // ৩. দোকানদার পোর্টালে লাইভ অর্ডার স্ট্যাটাস রেন্ডার ও সিঙ্ক (বাতিল স্ট্যাটাস সহ)
+  function renderPortalOrdersWithCancelStatus() {
+    const listEl = document.getElementById('sp-my-orders-list');
+    const custId = sessionStorage.getItem('ice_shop_portal_cust_id');
+    if (!listEl || !custId || typeof window.iceDB === 'undefined') return;
+
+    const myOrders = (iceDB.shopOrders || []).filter(o => String(o.customerId) === String(custId));
+    if (myOrders.length === 0) {
+      listEl.innerHTML = '<div style="text-align:center; color:#64748b; padding:14px;">আপনার কোনো অর্ডার পাওয়া যায়নি।</div>';
+      return;
+    }
+
+    listEl.innerHTML = myOrders.map(o => {
+      const itemsTxt = (o.items || []).map(it =>
+        `${it.productName} (${it.cartons}কা ${it.pieces}পি${it.bonus > 0 ? ' +' + it.bonus + 'ফ্রি' : ''})`
+      ).join(', ');
+
+      let badgeHtml = '<span style="background:#fef3c7; color:#92400e; padding:3px 8px; border-radius:6px; font-weight:bold; font-size:12px;">⏳ মালিকের অনুমোদনের অপেক্ষায়</span>';
+      let borderCol = '#f59e0b';
+      let bgCol = '#ffffff';
+
+      if (o.status === 'approved_van' || o.status === 'approved') {
+        badgeHtml = `<span style="background:#dcfce7; color:#166534; padding:3px 8px; border-radius:6px; font-weight:bold; font-size:12px;">✅ অনুমোদিত ${o.assignedVanMan ? '(ভ্যান: ' + o.assignedVanMan + ')' : ''}</span>`;
+        borderCol = '#16a34a';
+      } else if (o.status === 'delivered') {
+        badgeHtml = '<span style="background:#dbeafe; color:#1e40af; padding:3px 8px; border-radius:6px; font-weight:bold; font-size:12px;">🚚 ডেলিভারি সম্পন্ন</span>';
+        borderCol = '#2563eb';
+      } else if (o.status === 'cancelled') {
+        badgeHtml = '<span style="background:#fee2e2; color:#b91c1c; padding:3px 8px; border-radius:6px; font-weight:bold; font-size:12px;">❌ মালিক কর্তৃক বাতিল</span>';
+        borderCol = '#dc2626';
+        bgCol = '#fef2f2';
+      }
+
+      return `
+        <div style="background:${bgCol}; border:1.5px solid ${borderCol}; border-left:5px solid ${borderCol}; border-radius:8px; padding:10px; margin-bottom:9px;">
+          <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:6px; margin-bottom:5px;">
+            <strong style="color:#0f172a;">#${o.orderId} <small style="color:#64748b; font-weight:normal;">(${o.date || ''} ${o.time || ''})</small></strong>
+            ${badgeHtml}
+          </div>
+          <div style="font-size:13px; color:#334155; margin-bottom:5px;">${itemsTxt}</div>
+          <div style="display:flex; justify-content:space-between; align-items:center; font-size:13.5px;">
+            <strong>মোট মূল্য: <span style="color:#0369a1;">৳ ${o.totalAmount || 0}</span></strong>
+            ${o.status === 'pending_owner' ? `<button type="button" class="btn btn-danger btn-sm" style="padding:3px 8px; font-size:11.5px;" onclick="iceShopCancelPendingOrder('${o.orderId}')">বাতিল করুন</button>` : ''}
+          </div>
+          ${o.status === 'cancelled' ? `<div style="margin-top:6px; padding:6px 8px; background:#fee2e2; color:#991b1b; border-radius:6px; font-size:12.5px; font-weight:bold;">🚫 বাতিলের কারণ: ${o.cancelReason || 'মালিক কর্তৃক বাতিল করা হয়েছে'}</div>` : ''}
+        </div>
+      `;
+    }).join('');
+  }
+
+  // দোকানদার পোর্টাল চালু থাকলে প্রতি ৪ সেকেন্ডে ক্লাউড থেকে নতুন স্ট্যাটাস টেনে আনা
+  async function syncShopkeeperPortalLiveStatus() {
+    const portalApp = document.getElementById('ice-shopkeeper-portal-app');
+    const custId = sessionStorage.getItem('ice_shop_portal_cust_id');
+    if (!portalApp || !custId || !navigator.onLine) return;
+
+    try {
+      const res = await fetch(DB_URL + "/icecream_backup_live.json?t=" + Date.now());
+      const d = await res.json();
+      if (d && d.data) {
+        const cloudDB = JSON.parse(d.data);
+        if (cloudDB && Array.isArray(cloudDB.shopOrders) && typeof window.iceDB !== 'undefined') {
+          window.iceDB.shopOrders = cloudDB.shopOrders;
+          if (typeof ICE_DB_KEY !== 'undefined') {
+            localStorage.setItem(ICE_DB_KEY, JSON.stringify(window.iceDB));
+          }
+          renderPortalOrdersWithCancelStatus();
+        }
+      }
+    } catch (e) {}
+  }
+
+  // মূল রেন্ডার ফাংশন হুক করা যাতে দোকানদার পোর্টালে সবসময় আপডেটেড স্ট্যাটাস দেখায়
+  function hookPortalRenderFunction() {
+    if (typeof window.renderShopkeeperOrderHistory === 'function' && !window.renderShopkeeperOrderHistory._cancelPatched) {
+      window.renderShopkeeperOrderHistory = function() {
+        renderPortalOrdersWithCancelStatus();
+      };
+      window.renderShopkeeperOrderHistory._cancelPatched = true;
+    }
+  }
+
+  window.ownerPrintShopOrder = function(orderId) {
+    const o = (iceDB.shopOrders || []).find(x => x.orderId === orderId);
+    if (!o) return;
+    const rows = (o.items || []).map(it =>
+      `<tr><td><b>${it.productName}</b></td><td style="text-align:center;">${it.cartons}কা ${it.pieces}পি</td><td class="rec-right">৳${it.lineTotal}</td></tr>`
+    ).join('');
+    const html = `
+      <div class="rec-center">
+        <div class="rec-shop-name">${iceDB.settings?.companyName || 'আইসক্রিম ডিস্ট্রিবিউশন'}</div>
+        <div class="rec-info" style="font-weight:bold; border:1px solid #000; padding:2px; margin-top:3px;">📦 দোকানদার অর্ডার স্লিপ ${o.status === 'cancelled' ? '(বাতিলকৃত)' : ''}</div>
+      </div>
+      <div class="rec-divider"></div>
+      <div class="rec-info">অর্ডার নং: <b>#${o.orderId}</b> | তাং: ${o.date} ${o.time || ''}</div>
+      <div class="rec-info">দোকান: <b>${o.customerName}</b> (${o.customerPhone || ''})</div>
+      <div class="rec-info">রুট: ${o.customerRoute || '-'} ${o.assignedVanMan ? '| ভ্যান: ' + o.assignedVanMan : ''}</div>
+      <div class="rec-divider"></div>
+      <table class="rec-table"><thead><tr><th>পণ্য</th><th style="text-align:center;">পরিমাণ</th><th class="rec-right">মূল্য</th></tr></thead><tbody>${rows}</tbody></table>
+      <div class="rec-divider"></div>
+      <table class="rec-totals"><tr><td class="rec-grand">সর্বমোট অর্ডার:</td><td class="rec-right rec-grand">৳${o.totalAmount}</td></tr></table>
+    `;
+    if (typeof iceTriggerThermalPrint === 'function') iceTriggerThermalPrint(html);
+  };
+
+  window.ownerReopenOrderToPos = function(orderId) {
+    const o = (iceDB.shopOrders || []).find(x => x.orderId === orderId);
+    if (!o) return;
+    if (document.getElementById('ice-pos-customer')) {
+      document.getElementById('ice-pos-route-filter').value = '';
+      if (typeof iceFilterPosCustomersByRoute === 'function') iceFilterPosCustomersByRoute();
+      document.getElementById('ice-pos-customer').value = o.customerId;
+      if (typeof iceUpdateCustomerCampaignStatus === 'function') iceUpdateCustomerCampaignStatus();
+    }
+    window.iceCart = JSON.parse(JSON.stringify(o.items || []));
+    document.getElementById('owner-all-shop-orders-card').style.display = 'none';
+    if (typeof iceRenderCart === 'function') iceRenderCart();
+    if (typeof iceSwitchSubTab === 'function') iceSwitchSubTab('ice-pos', document.getElementById('ice-subnav-pos'));
+    alert(`✅ অর্ডার #${o.orderId}-এর সব আইটেম পুনরায় POS বিলে লোড করা হয়েছে!`);
+  };
+
+  setInterval(function() {
+    mountAllOrdersButtonAndBox();
+    hookPortalRenderFunction();
+    const box = document.getElementById('owner-all-shop-orders-card');
+    if (box && box.style.display !== 'none') {
+      window.renderOwnerAllShopOrdersTable();
+    }
+    if (document.getElementById('ice-shopkeeper-portal-app')) {
+      renderPortalOrdersWithCancelStatus();
+    }
+  }, 2000);
+
+  setInterval(syncShopkeeperPortalLiveStatus, 4500);
+})();
+</script>
 
 </body>
 </html>
