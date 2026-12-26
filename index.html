@@ -34484,6 +34484,463 @@ setTimeout(function initIceCreamModuleFinal() {
   }, 100);
 })();
 </script>
+<!-- ==================== ডেলিভারিম্যান মোবাইল + মালিকের হোয়াটসঅ্যাপ OTP লগইন সিস্টেম (যাচাইকৃত) ==================== -->
+<style>
+  #ice-staff-login-modal button.btn-danger,
+  #ice-staff-login-modal button[onclick*="none"] {
+    display: none !important;
+  }
+  body.ice-pin-locked-guard #icecream-tab,
+  body.ice-pin-locked-guard .container,
+  body.ice-pin-locked-guard .navbar {
+    display: none !important;
+  }
+</style>
 
+<script>
+(function initDeliverymanWhatsAppOTPLoginVerified() {
+  const DEFAULT_OWNER_WA = '01633601008';
+  const PERSISTENT_STAFF_KEY = 'ice_persistent_logged_staff_v1';
+  const PENDING_OTP_KEY = 'ice_pending_wa_otp_v1';
+
+  const bnDigits = { '০':'0','১':'1','২':'2','৩':'3','৪':'4','৫':'5','৬':'6','৭':'7','৮':'8','৯':'9' };
+  function cleanPhone(ph) {
+    return String(ph || '').replace(/[০-৯]/g, d => bnDigits[d]).replace(/[^0-9]/g, '').trim();
+  }
+
+  function formatBDWhatsAppNumber(raw) {
+    let p = cleanPhone(raw);
+    if (p.startsWith('01') && p.length === 11) return '88' + p;
+    if (p.startsWith('1') && p.length === 10) return '880' + p;
+    return p;
+  }
+
+  // ১. স্টাফ ডাটায় মোবাইল নম্বর ও মালিকের হোয়াটসঅ্যাপ নম্বর সেটিংস নিশ্চিত করা
+  function ensureStaffPhoneAndOwnerWaConfig() {
+    if (typeof window.iceDB === 'undefined') return;
+    if (!iceDB.settings.ownerWhatsApp) {
+      iceDB.settings.ownerWhatsApp = DEFAULT_OWNER_WA;
+    }
+    const defaultPhones = ['01711111111', '01722222222', '01733333333'];
+    (iceDB.staffUsers || []).forEach((st, idx) => {
+      if (!st.phone) {
+        st.phone = defaultPhones[idx] || '';
+      }
+    });
+  }
+
+  // ২. লগইন মডাল তৈরি
+  function buildWhatsAppOTPLoginModal() {
+    const modal = document.getElementById('ice-staff-login-modal');
+    if (!modal || modal.dataset.waOtpBuilt === '1') return;
+    modal.dataset.waOtpBuilt = '1';
+
+    modal.innerHTML = `
+      <div style="background:#1e293b; color:#fff; border:1px solid #475569; padding:22px; border-radius:14px; width:100%; max-width:380px; text-align:center; box-shadow:0 15px 35px rgba(0,0,0,0.5);">
+        <div style="font-size:34px; margin-bottom:4px;">🚐🔐</div>
+        <h3 style="margin:0 0 6px 0; color:#fff; font-size:19px;">ডেলিভারিম্যান ও মালিক লগইন</h3>
+        <p style="font-size:12px; color:#94a3b8; margin:0 0 14px 0;">
+          ডেলিভারিম্যান তার মোবাইল নম্বর দিলে মালিকের হোয়াটসঅ্যাপে ৪ সংখ্যার ভেরিফিকেশন কোড যাবে।
+        </p>
+
+        <div id="ice-otp-step-1">
+          <input type="tel" id="ice-dm-phone-input" placeholder="ডেলিভারিম্যানের মোবাইল নম্বর (017...)" maxlength="14"
+            style="background:#0f172a; color:#fff; border:1.5px solid #38bdf8; text-align:center; font-size:17px; padding:11px; border-radius:8px; width:100%; margin-bottom:10px;"
+            onkeydown="if(event.key==='Enter') iceSendOtpToOwnerWhatsApp()">
+          <button type="button" class="btn btn-success" style="width:100%; justify-content:center; padding:11px; font-size:14px; font-weight:bold;" onclick="iceSendOtpToOwnerWhatsApp()">
+            📲 মালিকের হোয়াটসঅ্যাপে কোড পাঠান
+          </button>
+        </div>
+
+        <div id="ice-otp-step-2" style="display:none;">
+          <div id="ice-otp-staff-label" style="background:#0f172a; border:1px solid #22c55e; color:#86efac; padding:8px; border-radius:8px; font-size:12.5px; margin-bottom:10px;"></div>
+          <input type="number" id="ice-dm-otp-code-input" placeholder="৪ সংখ্যার কোড লিখুন" maxlength="4"
+            style="background:#0f172a; color:#fde047; border:1.5px solid #22c55e; text-align:center; font-size:22px; letter-spacing:8px; padding:10px; border-radius:8px; width:100%; margin-bottom:10px;"
+            onkeydown="if(event.key==='Enter') iceVerifyDeliverymanOtpCode()">
+          <div style="display:flex; gap:8px;">
+            <button type="button" class="btn btn-primary" style="flex:2; justify-content:center; padding:11px; font-size:14px;" onclick="iceVerifyDeliverymanOtpCode()">
+              ✅ কোড যাচাই ও চালু করুন
+            </button>
+            <button type="button" class="btn btn-warning" style="flex:1; justify-content:center; padding:11px; font-size:12px;" onclick="iceResetOtpLoginStep()">
+              ↩️ নম্বর বদলান
+            </button>
+          </div>
+          <div style="margin-top:8px;">
+            <a id="ice-resend-wa-link" href="#" target="_blank" rel="noopener noreferrer" style="color:#38bdf8; font-size:12px; text-decoration:underline;">
+              আবার মালিকের হোয়াটসঅ্যাপে কোড পাঠান
+            </a>
+          </div>
+        </div>
+
+        <div id="ice-login-error" style="color:#f87171; font-size:12.5px; font-weight:bold; margin-top:10px;"></div>
+
+        <div style="border-top:1px solid #334155; margin-top:14px; padding-top:10px;">
+          <button type="button" onclick="document.getElementById('ice-owner-pin-box').style.display='block'; this.style.display='none';"
+            style="background:none; border:none; color:#94a3b8; font-size:12px; cursor:pointer; text-decoration:underline;">
+            👑 মালিক (Owner) পিন দিয়ে প্রবেশ করুন
+          </button>
+          <div id="ice-owner-pin-box" style="display:none; margin-top:8px;">
+            <div style="display:flex; gap:6px;">
+              <input type="password" id="ice-owner-direct-pin" placeholder="মালিকের পিন" maxlength="6"
+                style="background:#0f172a; color:#fff; border:1px solid #475569; text-align:center; font-size:16px; letter-spacing:4px; padding:8px; border-radius:6px; flex:1;"
+                onkeydown="if(event.key==='Enter') iceVerifyOwnerDirectPin()">
+              <button type="button" class="btn btn-primary btn-sm" onclick="iceVerifyOwnerDirectPin()">প্রবেশ</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    `;
+  }
+
+  // ৩. মালিকের হোয়াটসঅ্যাপে ৪ সংখ্যার OTP কোড পাঠানো (সঠিক লিংক ফরম্যাটসহ)
+  window.iceSendOtpToOwnerWhatsApp = function() {
+    ensureStaffPhoneAndOwnerWaConfig();
+    const phoneInp = document.getElementById('ice-dm-phone-input');
+    const errEl = document.getElementById('ice-login-error');
+    const enteredPhone = cleanPhone(phoneInp ? phoneInp.value : '');
+
+    if (enteredPhone.length < 10) {
+      if (errEl) errEl.innerText = '⚠️ সঠিক ১১ ডিজিটের মোবাইল নম্বর লিখুন!';
+      return;
+    }
+
+    const matchedStaff = (iceDB.staffUsers || []).find(s => cleanPhone(s.phone) === enteredPhone);
+    if (!matchedStaff) {
+      if (errEl) errEl.innerText = '❌ এই মোবাইল নম্বরটি ডেলিভারিম্যান তালিকায় সেভ করা নেই!';
+      return;
+    }
+
+    const otpCode = String(Math.floor(1000 + Math.random() * 9000));
+    const pendingPayload = {
+      code: otpCode,
+      staffId: matchedStaff.id,
+      staffName: matchedStaff.name,
+      staffPhone: enteredPhone,
+      staffRoute: matchedStaff.route || '',
+      createdAt: Date.now()
+    };
+    localStorage.setItem(PENDING_OTP_KEY, JSON.stringify(pendingPayload));
+
+    const ownerWaRaw = (iceDB.settings && iceDB.settings.ownerWhatsApp) ? iceDB.settings.ownerWhatsApp : DEFAULT_OWNER_WA;
+    const ownerWaFull = formatBDWhatsAppNumber(ownerWaRaw);
+    const companyName = (iceDB.settings && iceDB.settings.companyName) ? iceDB.settings.companyName : 'আইসক্রিম ডিস্ট্রিবিউশন';
+
+    const waMsg = `*${companyName} - লগইন ভেরিফিকেশন*\n` +
+                  `🚐 ডেলিভারিম্যান: *${matchedStaff.name}*\n` +
+                  `📱 নম্বর: ${enteredPhone}\n` +
+                  `🔐 ভেরিফিকেশন কোড: *${otpCode}*\n` +
+                  `(এই কোডটি দিলে তার মোবাইলে আইডি চালু হবে)`;
+
+    // সঠিক WhatsApp URL তৈরি
+    const waHost = 'https://' + 'wa.me/';
+    const waUrl = waHost + ownerWaFull + '?text=' + encodeURIComponent(waMsg);
+
+    if (errEl) errEl.innerText = '';
+    document.getElementById('ice-otp-step-1').style.display = 'none';
+    document.getElementById('ice-otp-step-2').style.display = 'block';
+    document.getElementById('ice-otp-staff-label').innerHTML =
+      `🚐 <b>${matchedStaff.name}</b> (${enteredPhone})<br>মালিকের হোয়াটসঅ্যাপে (${ownerWaRaw}) কোড পাঠানো হয়েছে। কোডটি নিচে বসান:`;
+
+    const resendLink = document.getElementById('ice-resend-wa-link');
+    if (resendLink) resendLink.href = waUrl;
+
+    setTimeout(() => document.getElementById('ice-dm-otp-code-input')?.focus(), 100);
+    window.open(waUrl, '_blank', 'noopener,noreferrer');
+  };
+
+  window.iceResetOtpLoginStep = function() {
+    document.getElementById('ice-otp-step-2').style.display = 'none';
+    document.getElementById('ice-otp-step-1').style.display = 'block';
+    document.getElementById('ice-dm-otp-code-input').value = '';
+    document.getElementById('ice-login-error').innerText = '';
+  };
+
+  // ৪. কোড যাচাই করে স্থায়ীভাবে লগইন চালু করা (লগআউট না করা পর্যন্ত চালু থাকবে)
+  window.iceVerifyDeliverymanOtpCode = function() {
+    const codeInp = document.getElementById('ice-dm-otp-code-input');
+    const errEl = document.getElementById('ice-login-error');
+    const typedCode = String(codeInp ? codeInp.value : '').trim();
+
+    const pendingRaw = localStorage.getItem(PENDING_OTP_KEY);
+    if (!pendingRaw) {
+      if (errEl) errEl.innerText = '⚠️ আগে মোবাইল নম্বর দিয়ে কোড পাঠান!';
+      return;
+    }
+
+    const pending = JSON.parse(pendingRaw);
+    if (typedCode !== String(pending.code)) {
+      if (errEl) errEl.innerText = '❌ ভুল ভেরিফিকেশন কোড! মালিকের হোয়াটসঅ্যাপ থেকে সঠিক ৪ সংখ্যার কোড দিন।';
+      return;
+    }
+
+    const staffSessionObj = {
+      id: pending.staffId,
+      name: pending.staffName,
+      phone: pending.staffPhone,
+      route: pending.staffRoute,
+      loggedInAt: new Date().toLocaleString('bn-BD')
+    };
+
+    localStorage.setItem(PERSISTENT_STAFF_KEY, JSON.stringify(staffSessionObj));
+    localStorage.removeItem(PENDING_OTP_KEY);
+
+    sessionStorage.setItem('ice_session_role', 'staff');
+    sessionStorage.setItem('ice_session_staff', JSON.stringify(staffSessionObj));
+    window.iceActiveStaff = staffSessionObj;
+
+    document.body.classList.remove('ice-pin-locked-guard');
+    document.getElementById('ice-staff-login-modal').style.display = 'none';
+
+    if (typeof iceApplyRolePermissions === 'function') {
+      iceApplyRolePermissions('staff');
+    }
+    ensureStaffLogoutButtonVisible();
+  };
+
+  // ৫. ডেলিভারিম্যানের স্থায়ী লগআউট বাটন
+  window.iceDeliverymanLogout = function() {
+    if (!confirm('আপনি কি নিশ্চিত আপনার ডেলিভারিম্যান আইডি থেকে লগআউট করতে চান?\n(লগআউট করলে পুনরায় ঢুকতে মালিকের হোয়াটসঅ্যাপ থেকে নতুন কোড নিতে হবে)')) {
+      return;
+    }
+    localStorage.removeItem(PERSISTENT_STAFF_KEY);
+    localStorage.removeItem(PENDING_OTP_KEY);
+    sessionStorage.removeItem('ice_session_role');
+    sessionStorage.removeItem('ice_session_staff');
+    window.iceActiveStaff = null;
+
+    document.body.classList.add('ice-pin-locked-guard');
+    iceResetOtpLoginStep();
+    const phInp = document.getElementById('ice-dm-phone-input');
+    if (phInp) phInp.value = '';
+    document.getElementById('ice-staff-login-modal').style.display = 'flex';
+  };
+
+  function ensureStaffLogoutButtonVisible() {
+    const headerRight = document.querySelector('#icecream-tab .ice-header > div');
+    if (!headerRight) return;
+
+    let logoutBtn = document.getElementById('btn-ice-staff-logout');
+    if (!logoutBtn) {
+      logoutBtn = document.createElement('button');
+      logoutBtn.id = 'btn-ice-staff-logout';
+      logoutBtn.type = 'button';
+      logoutBtn.className = 'btn btn-danger btn-sm';
+      logoutBtn.innerText = '🚪 লগআউট';
+      logoutBtn.onclick = window.iceDeliverymanLogout;
+      headerRight.appendChild(logoutBtn);
+    }
+
+    const isStaff = (typeof iceUserRole !== 'undefined' && iceUserRole === 'staff');
+    logoutBtn.style.display = isStaff ? 'inline-flex' : 'none';
+
+    const modeBtn = headerRight.querySelector('button[onclick*="iceOpenStaffLoginModal"]');
+    if (modeBtn) modeBtn.style.display = isStaff ? 'none' : 'inline-flex';
+  }
+
+  // ৬. মালিক (Owner) পিন দিলে সরাসরি আইসক্রিম ড্যাশবোর্ডে প্রবেশ
+  window.iceVerifyOwnerDirectPin = function() {
+    const pin = (document.getElementById('ice-owner-direct-pin')?.value || '').trim();
+    const errEl = document.getElementById('ice-login-error');
+    const ownerPin = (typeof iceDB !== 'undefined' && iceDB.settings && iceDB.settings.ownerPin)
+      ? String(iceDB.settings.ownerPin).trim()
+      : '1234';
+
+    if (pin !== ownerPin) {
+      if (errEl) errEl.innerText = '❌ ভুল মালিক পিন!';
+      return;
+    }
+
+    localStorage.removeItem(PERSISTENT_STAFF_KEY);
+    sessionStorage.setItem('ice_session_role', 'owner');
+    sessionStorage.removeItem('ice_session_staff');
+    window.iceActiveStaff = null;
+
+    document.body.classList.remove('ice-pin-locked-guard');
+    document.documentElement.classList.remove('instant-ice-mode');
+    const blockerCss = document.getElementById('zero-delay-blocker-css');
+    if (blockerCss) blockerCss.remove();
+
+    document.getElementById('ice-staff-login-modal').style.display = 'none';
+
+    if (typeof iceApplyRolePermissions === 'function') {
+      iceApplyRolePermissions('owner');
+    }
+
+    document.querySelectorAll('.tab-content').forEach(t => {
+      t.classList.remove('active');
+      t.style.display = 'none';
+    });
+    const iceTab = document.getElementById('icecream-tab');
+    if (iceTab) {
+      iceTab.classList.add('active');
+      iceTab.style.display = 'block';
+    }
+    const navBar = document.querySelector('.navbar');
+    if (navBar) navBar.style.display = 'flex';
+    ensureStaffLogoutButtonVisible();
+  };
+
+  // ৭. সেটিংস ট্যাবে মালিকের হোয়াটসঅ্যাপ নম্বর পরিবর্তন ও ডেলিভারিম্যানের মোবাইল নম্বর ম্যানেজমেন্ট
+  function injectOwnerWhatsAppAndStaffPhoneSettings() {
+    const settingsTab = document.getElementById('ice-settings');
+    if (!settingsTab || document.getElementById('ice-wa-otp-config-card')) return;
+
+    ensureStaffPhoneAndOwnerWaConfig();
+    const curWa = (iceDB.settings && iceDB.settings.ownerWhatsApp) ? iceDB.settings.ownerWhatsApp : DEFAULT_OWNER_WA;
+
+    const card = document.createElement('div');
+    card.id = 'ice-wa-otp-config-card';
+    card.className = 'card';
+    card.style.marginBottom = '14px';
+    card.style.borderTop = '4px solid #16a34a';
+    card.innerHTML = `
+      <div class="card-header">
+        <h2 style="color:#15803d;">📲 ডেলিভারিম্যান হোয়াটসঅ্যাপ OTP ও মোবাইল নম্বর সেটিংস</h2>
+      </div>
+      <div class="ice-grid-2">
+        <div style="background:#f0fdf4; border:1px solid #bbf7d0; padding:12px; border-radius:8px;">
+          <label style="font-size:12.5px; font-weight:bold; color:#166534; display:block; margin-bottom:6px;">
+            👑 মালিকের হোয়াটসঅ্যাপ নম্বর (যে নম্বরে লগইন কোড যাবে):
+          </label>
+          <div style="display:flex; gap:8px;">
+            <input type="text" id="ice-set-owner-wa-number" value="${curWa}" placeholder="01633601008" style="font-weight:bold;">
+            <button type="button" class="btn btn-success" style="white-space:nowrap;" onclick="iceSaveOwnerWhatsAppNumber()">💾 সেভ করুন</button>
+          </div>
+          <small style="color:#475569; display:block; margin-top:6px;">* আপনি যেকোনো সময় এই নম্বরটি পরিবর্তন করে সেভ করতে পারবেন।</small>
+        </div>
+
+        <div style="background:#eff6ff; border:1px solid #bfdbfe; padding:12px; border-radius:8px;">
+          <strong style="color:#1e40af; font-size:13px; display:block; margin-bottom:6px;">🚐 ডেলিভারিম্যানদের মোবাইল নম্বর (লগইনের জন্য):</strong>
+          <div style="overflow-x:auto;">
+            <table style="background:#fff; margin:0;">
+              <thead>
+                <tr>
+                  <th>ডেলিভারিম্যান</th>
+                  <th>মোবাইল নম্বর</th>
+                  <th>অ্যাকশন</th>
+                </tr>
+              </thead>
+              <tbody id="ice-staff-phone-list-tbody"></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    `;
+
+    settingsTab.insertBefore(card, settingsTab.firstChild);
+    renderStaffPhoneSettingsTable();
+  }
+
+  window.iceSaveOwnerWhatsAppNumber = function() {
+    const inp = document.getElementById('ice-set-owner-wa-number');
+    const clean = cleanPhone(inp ? inp.value : '');
+    if (clean.length < 10) {
+      alert('⚠️ সঠিক ১১ ডিজিটের হোয়াটসঅ্যাপ নম্বর দিন!');
+      return;
+    }
+    iceDB.settings.ownerWhatsApp = clean;
+    if (inp) inp.value = clean;
+    iceSaveDB();
+    alert(`✅ মালিকের হোয়াটসঅ্যাপ নম্বর (${clean}) সফলভাবে সেভ হয়েছে!`);
+  };
+
+  window.renderStaffPhoneSettingsTable = function() {
+    const tbody = document.getElementById('ice-staff-phone-list-tbody');
+    if (!tbody || typeof window.iceDB === 'undefined') return;
+    ensureStaffPhoneAndOwnerWaConfig();
+
+    tbody.innerHTML = (iceDB.staffUsers || []).map(st => `
+      <tr>
+        <td><strong>${st.name}</strong><br><small style="color:#64748b;">${st.route || 'সব রুট'}</small></td>
+        <td><b style="color:#0284c7;">${st.phone || 'নম্বর নেই'}</b></td>
+        <td>
+          <button type="button" class="btn btn-warning btn-sm" onclick="iceEditStaffPhoneNumber(${st.id})">✏️ নম্বর বদলান</button>
+        </td>
+      </tr>
+    `).join('');
+  };
+
+  window.iceEditStaffPhoneNumber = function(staffId) {
+    const st = (iceDB.staffUsers || []).find(s => Number(s.id) === Number(staffId));
+    if (!st) return;
+    const newPh = prompt(`🚐 ${st.name} এর মোবাইল নম্বর লিখুন (এই নম্বর দিয়ে সে লগইন করবে):`, st.phone || '');
+    if (newPh === null) return;
+    const clean = cleanPhone(newPh);
+    if (clean.length < 10) {
+      alert('⚠️ সঠিক ১১ ডিজিটের মোবাইল নম্বর দিন!');
+      return;
+    }
+    st.phone = clean;
+    iceSaveDB();
+    renderStaffPhoneSettingsTable();
+    alert(`✅ ${st.name} এর মোবাইল নম্বর (${clean}) সেভ হয়েছে!`);
+  };
+
+  const prevAddStaffUser = window.iceAddStaffUser;
+  window.iceAddStaffUser = function() {
+    const name = document.getElementById('ice-new-staff-name')?.value.trim();
+    const pin = document.getElementById('ice-new-staff-pin')?.value.trim();
+    const route = document.getElementById('ice-new-staff-route')?.value.trim();
+    if (!name || !pin || pin.length < 4) {
+      if (typeof prevAddStaffUser === 'function') prevAddStaffUser();
+      return;
+    }
+    const phRaw = prompt(`🚐 "${name}" এর লগইন মোবাইল নম্বর দিন (১১ ডিজিট):`, '');
+    const cleanPh = cleanPhone(phRaw || '');
+    if (cleanPh.length < 10) {
+      alert('⚠️ ডেলিভারিম্যান লগইনের জন্য সঠিক ১১ ডিজিটের মোবাইল নম্বর দেওয়া বাধ্যতামূলক!');
+      return;
+    }
+
+    iceDB.staffUsers.push({ id: Date.now(), name, pin, phone: cleanPh, route });
+    document.getElementById('ice-new-staff-name').value = '';
+    document.getElementById('ice-new-staff-pin').value = '';
+    document.getElementById('ice-new-staff-route').value = '';
+    iceSaveDB();
+    renderStaffPhoneSettingsTable();
+  };
+
+  // ৮. পেজ লোড হলে স্থায়ী সেশন চেক
+  setTimeout(function() {
+    ensureStaffPhoneAndOwnerWaConfig();
+    buildWhatsAppOTPLoginModal();
+    injectOwnerWhatsAppAndStaffPhoneSettings();
+
+    const savedPersistentStaff = localStorage.getItem(PERSISTENT_STAFF_KEY);
+    const isIceUrl = window.location.search.toLowerCase().includes('ice') ||
+                     new URLSearchParams(window.location.search).get('mode') === 'icecream';
+
+    if (savedPersistentStaff) {
+      const staffObj = JSON.parse(savedPersistentStaff);
+      window.iceActiveStaff = staffObj;
+      sessionStorage.setItem('ice_session_role', 'staff');
+      sessionStorage.setItem('ice_session_staff', JSON.stringify(staffObj));
+
+      document.body.classList.remove('ice-pin-locked-guard');
+      const modal = document.getElementById('ice-staff-login-modal');
+      if (modal) modal.style.display = 'none';
+
+      if (typeof iceApplyRolePermissions === 'function') {
+        iceApplyRolePermissions('staff');
+      }
+      ensureStaffLogoutButtonVisible();
+    } else if (isIceUrl) {
+      document.body.classList.add('ice-pin-locked-guard');
+      const modal = document.getElementById('ice-staff-login-modal');
+      if (modal) modal.style.display = 'flex';
+    }
+
+    if (typeof window.iceRefreshAllUI === 'function') {
+      const prevRefresh = window.iceRefreshAllUI;
+      window.iceRefreshAllUI = function() {
+        prevRefresh();
+        renderStaffPhoneSettingsTable();
+        ensureStaffLogoutButtonVisible();
+      };
+    }
+  }, 1500);
+})();
+</script>
+    
 </body>
 </html>
