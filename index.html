@@ -34986,6 +34986,161 @@ setTimeout(function initIceCreamModuleFinal() {
   setTimeout(checkPersistentStaffLoginOnStartup, 1400);
 })();
 </script>
+<!-- ==================== আইসক্রিম আপডেট: দ্রুত বাকি আদায়ের তালিকায় এডিট ও ডিলিট ==================== -->
+<script>
+(function addEditDeleteToIceDueCollectionList() {
+  if (typeof window.iceDB === 'undefined') return;
+  if (!Array.isArray(iceDB.deletedDueCollectionIds)) iceDB.deletedDueCollectionIds = [];
+
+  // ১. টেবিলের হেডারে 'অ্যাকশন' কলাম যুক্ত করা
+  function ensureDueCollectionActionHeader() {
+    const tbody = document.getElementById('ice-report-due-collection-body');
+    if (!tbody) return;
+    const headRow = tbody.closest('table')?.querySelector('thead tr');
+    if (headRow && !headRow.innerHTML.includes('অ্যাকশন')) {
+      const th = document.createElement('th');
+      th.innerText = 'অ্যাকশন';
+      headRow.appendChild(th);
+    }
+  }
+
+  // ২. বাকি আদায় এডিট করার ফাংশন (দোকানদারের মূল বাকি ও ব্যালেন্স অটো সমন্বয়সহ)
+  window.iceEditDueCollection = function(colId) {
+    const rec = (iceDB.dueCollections || []).find(d => String(d.id) === String(colId));
+    if (!rec) {
+      alert('⚠️ রেকর্ডটি খুঁজে পাওয়া যায়নি!');
+      return;
+    }
+
+    const oldPaid = Number(rec.paid) || 0;
+    const newAmtStr = prompt(
+      `✏️ বাকি আদায় সংশোধন (${rec.customerName} | রসিদ #${rec.id})\n` +
+      `আগে জমা লেখা হয়েছিল: ৳${oldPaid}\n\n` +
+      `সঠিক জমার পরিমাণ (৳) লিখুন:`,
+      oldPaid
+    );
+    if (newAmtStr === null) return;
+
+    const newPaid = parseFloat(newAmtStr);
+    if (isNaN(newPaid) || newPaid <= 0) {
+      alert('⚠️ সঠিক টাকার পরিমাণ দিন (০-এর বেশি হতে হবে)!');
+      return;
+    }
+
+    const newDate = prompt('তারিখ পরিবর্তন করতে চাইলে লিখুন (YYYY-MM-DD):', rec.date || iceTodayStr());
+    if (newDate === null) return;
+
+    // দোকানদারের মূল বাকি সমন্বয় করা
+    const cust = (iceDB.customers || []).find(c => Number(c.id) === Number(rec.customerId));
+    const diff = newPaid - oldPaid;
+
+    if (cust) {
+      cust.due = (Number(cust.due) || 0) - diff;
+      rec.newDue = cust.due;
+    } else {
+      rec.newDue = (Number(rec.prevDue) || 0) - newPaid;
+    }
+
+    rec.paid = newPaid;
+    if (newDate.trim()) rec.date = newDate.trim();
+
+    iceSaveDB();
+    alert(`✅ বাকি আদায় #${rec.id} সফলভাবে সংশোধন হয়েছে! (নতুন জমা: ৳${newPaid})`);
+  };
+
+  // ৩. বাকি আদায় ডিলিট করার ফাংশন (ভুল জমা মুছলে দোকানদারের বাকি আবার ফেরত যোগ হবে)
+  window.iceDeleteDueCollection = function(colId) {
+    const cleanId = String(colId);
+    const rec = (iceDB.dueCollections || []).find(d => String(d.id) === cleanId);
+    if (!rec) {
+      alert('⚠️ রেকর্ডটি খুঁজে পাওয়া যায়নি!');
+      return;
+    }
+
+    const paidAmt = Number(rec.paid) || 0;
+    if (!confirm(
+      `⚠️ আপনি কি নিশ্চিত রসিদ #${rec.id} (${rec.customerName} — জমা ৳${paidAmt}) ডিলিট করতে চান?\n\n` +
+      `(ডিলিট করলে এই ৳${paidAmt} আবার ওই দোকানদারের বাকিতে যোগ হয়ে যাবে)`
+    )) {
+      return;
+    }
+
+    // দোকানদারের বাকিতে টাকাটা ফেরত যোগ করা
+    const cust = (iceDB.customers || []).find(c => Number(c.id) === Number(rec.customerId));
+    if (cust) {
+      cust.due = (Number(cust.due) || 0) + paidAmt;
+    }
+
+    // তালিকা থেকে মুছে ফেলা এবং ক্লাউড ডিলিট লিস্টে রাখা
+    iceDB.dueCollections = (iceDB.dueCollections || []).filter(d => String(d.id) !== cleanId);
+    if (!iceDB.deletedDueCollectionIds.includes(cleanId)) {
+      iceDB.deletedDueCollectionIds.push(cleanId);
+    }
+
+    iceSaveDB();
+    alert(`🗑️ বাকি আদায় #${cleanId} মুছে ফেলা হয়েছে এবং দোকানদারের বাকি হালনাগাদ হয়েছে!`);
+  };
+
+  // ৪. রিপোর্ট রেন্ডার হওয়ার পর আদায়ের তালিকায় এডিট ও ডিলিট বাটন বসিয়ে দেওয়া
+  const prevRenderReportsForDueCol = window.iceRenderReports;
+  window.iceRenderReports = function() {
+    ensureDueCollectionActionHeader();
+    if (typeof prevRenderReportsForDueCol === 'function') {
+      prevRenderReportsForDueCol();
+    }
+
+    const tbody = document.getElementById('ice-report-due-collection-body');
+    if (!tbody) return;
+
+    const list = iceDB.dueCollections || [];
+    if (list.length === 0) {
+      tbody.innerHTML = '<tr><td colspan="6" style="text-align:center; color:#64748b; padding:10px;">এখনো কোনো বাকি আদায়ের রেকর্ড নেই।</td></tr>';
+      return;
+    }
+
+    Array.from(tbody.rows).forEach((row, idx) => {
+      const rec = list[idx];
+      if (!rec) return;
+
+      let actionCell = row.cells[5];
+      if (!actionCell) {
+        actionCell = row.insertCell(5);
+      }
+      actionCell.style.whiteSpace = 'nowrap';
+      actionCell.innerHTML = `
+        <button type="button" class="btn btn-warning btn-sm" onclick="iceEditDueCollection('${rec.id}')" title="জমা টাকা ও তারিখ এডিট করুন">✏️ এডিট</button>
+        <button type="button" class="btn btn-danger btn-sm" onclick="iceDeleteDueCollection('${rec.id}')" title="ভুল জমা মুছে ফেলুন">🗑️ ডিলিট</button>
+      `;
+    });
+  };
+
+  // ৫. ক্লাউড সিঙ্কে ডিলিট করা বাকি আদায় যেন আর ফিরে না আসে তা নিশ্চিত করা
+  const prevMergeForDueCol = window.iceMergeCloudDataSafely;
+  window.iceMergeCloudDataSafely = function(cloudDB) {
+    const changed = (typeof prevMergeForDueCol === 'function') ? prevMergeForDueCol(cloudDB) : false;
+    if (!cloudDB || typeof window.iceDB === 'undefined') return changed;
+
+    if (Array.isArray(cloudDB.deletedDueCollectionIds)) {
+      iceDB.deletedDueCollectionIds = [...new Set([...(iceDB.deletedDueCollectionIds || []), ...cloudDB.deletedDueCollectionIds])];
+    }
+
+    if (Array.isArray(iceDB.deletedDueCollectionIds) && iceDB.deletedDueCollectionIds.length > 0) {
+      const delSet = new Set(iceDB.deletedDueCollectionIds.map(String));
+      const before = (iceDB.dueCollections || []).length;
+      iceDB.dueCollections = (iceDB.dueCollections || []).filter(d => !delSet.has(String(d.id)));
+      if (iceDB.dueCollections.length !== before) return true;
+    }
+    return changed;
+  };
+
+  // পেজ লোড হওয়ার সাথে সাথে বাটনগুলো সক্রিয় করা
+  setTimeout(function() {
+    if (typeof window.iceRenderReports === 'function') {
+      window.iceRenderReports();
+    }
+  }, 2500);
+})();
+</script>
 
 </body>
 </html>
