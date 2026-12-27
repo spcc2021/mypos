@@ -36195,6 +36195,142 @@ setTimeout(function initIceCreamModuleFinal() {
   setInterval(renderShopkeeperPortalOrderTracker, 4000);
 })();
 </script>
+<!-- ==================== দোকানদার পোর্টালে বাতিল অর্ডার না মুছে কারণসহ প্রদর্শনের চূড়ান্ত সমাধান ==================== -->
+<script>
+(function fixCancelledOrderVisibilityInShopPortal() {
+  if (typeof window.iceDB === 'undefined') return;
+
+  if (!Array.isArray(iceDB.archivedShopOrders)) iceDB.archivedShopOrders = [];
+  if (!Array.isArray(iceDB.cancelledOrderIds)) iceDB.cancelledOrderIds = [];
+
+  // ১. অর্ডার বাতিল করার আগে সেটি অবশ্যই আর্কাইভে সম্পূর্ণ তথ্যসহ সংরক্ষিত আছে তা নিশ্চিত করা
+  function ensureOrderExistsInArchive(orderId) {
+    const cleanId = String(orderId).replace(/^#/, '').trim();
+    let archOrd = iceDB.archivedShopOrders.find(x => String(x.id || x.orderId) === cleanId);
+    if (archOrd) return archOrd;
+
+    const allLists = [
+      iceDB.shopOrders,
+      iceDB.onlineOrders,
+      iceDB.shopPortalOrders,
+      iceDB.pendingShopOrders,
+      iceDB.customerOrders,
+      iceDB.orders
+    ];
+
+    for (const list of allLists) {
+      if (!Array.isArray(list)) continue;
+      const found = list.find(o => String(o.id || o.orderId) === cleanId);
+      if (found) {
+        const copy = JSON.parse(JSON.stringify(found));
+        iceDB.archivedShopOrders.unshift(copy);
+        return copy;
+      }
+    }
+    return null;
+  }
+
+  // ২. মালিকের অর্ডার বাতিল ফাংশন আপগ্রেড (আর্কাইভে রেখে বাতিল করা, যাতে দোকানদার দেখতে পায়)
+  window.iceOwnerCancelShopOrder = function(orderId) {
+    if (typeof iceUserRole !== 'undefined' && iceUserRole !== 'owner') {
+      alert('⚠️ শুধুমাত্র মালিক (Owner) অর্ডার বাতিল করতে পারবেন!');
+      return;
+    }
+
+    const cleanId = String(orderId).replace(/^#/, '').trim();
+    const ord = ensureOrderExistsInArchive(cleanId);
+    const shopName = ord ? (ord.customerName || ord.shopName || '') : '';
+
+    const reason = prompt(
+      `❌ অর্ডার #${cleanId} ${shopName ? '(' + shopName + ')' : ''} বাতিল করতে চান?\n\nবাতিলের কারণ লিখুন (দোকানদার তার পোর্টালে এই কারণটি দেখতে পাবেন):`,
+      'স্টক আউট / মাল কম আছে'
+    );
+    if (reason === null) return;
+
+    const cleanReason = reason.trim() || 'মালিক কর্তৃক বাতিল';
+
+    // ব্লক লিস্টে আইডি যুক্ত করা (যাতে মালিকের পেন্ডিং নোটিফিকেশনে আর না আসে)
+    if (!iceDB.cancelledOrderIds.includes(cleanId)) {
+      iceDB.cancelledOrderIds.push(cleanId);
+    }
+
+    // আর্কাইভ রেকর্ডে বাতিলের পূর্ণাঙ্গ তথ্য সেভ রাখা (যাতে দোকানদার পোর্টালে দেখায়)
+    if (ord) {
+      ord.status = 'Cancelled';
+      ord.archiveStatus = 'বাতিল (Cancelled)';
+      ord.cancelReason = cleanReason;
+      ord.cancelledAt = new Date().toLocaleString('bn-BD');
+    }
+
+    // শুধুমাত্র মালিকের পেন্ডিং তালিকা থেকে সরানো (আর্কাইভ থেকে কখনোই মুছবে না)
+    ['shopOrders', 'onlineOrders', 'shopPortalOrders', 'pendingShopOrders', 'customerOrders', 'orders'].forEach(key => {
+      if (Array.isArray(iceDB[key])) {
+        iceDB[key] = iceDB[key].filter(o => String(o.id || o.orderId || '') !== cleanId);
+      }
+    });
+
+    if (typeof iceSaveDB === 'function') iceSaveDB();
+    if (typeof renderArchivedShopOrdersTable === 'function') renderArchivedShopOrdersTable();
+    if (typeof window.iceRefreshAllUI === 'function') window.iceRefreshAllUI();
+
+    alert(`✅ অর্ডার #${cleanId} বাতিল করা হয়েছে!\nদোকানদার তার পোর্টালে কারণসহ ("${cleanReason}") দেখতে পাবেন।`);
+  };
+
+  // ৩. দোকানদার পোর্টাল মোডে (?shop) সরাসরি ক্লাউড থেকে আর্কাইভ ও কাস্টমার ডাটা রিফ্রেশ করা
+  async function syncShopPortalDirectlyFromCloud() {
+    const portalApp = document.getElementById('ice-shopkeeper-portal-app');
+    const isShopMode = window.location.search.toLowerCase().includes('shop') ||
+      Boolean(sessionStorage.getItem('ice_shop_portal_cust_id')) ||
+      (portalApp && portalApp.style.display !== 'none');
+
+    if (!isShopMode || !navigator.onLine || !window.iceLiveCloudUrl) return;
+
+    try {
+      const res = await fetch(window.iceLiveCloudUrl);
+      const cloudObj = await res.json();
+      if (cloudObj && cloudObj.data) {
+        const parsed = JSON.parse(cloudObj.data);
+        if (Array.isArray(parsed.archivedShopOrders)) {
+          iceDB.archivedShopOrders = parsed.archivedShopOrders;
+        }
+        if (Array.isArray(parsed.cancelledOrderIds)) {
+          iceDB.cancelledOrderIds = parsed.cancelledOrderIds;
+        }
+        if (Array.isArray(parsed.customers)) {
+          iceDB.customers = parsed.customers;
+        }
+        if (typeof ICE_DB_KEY !== 'undefined') {
+          localStorage.setItem(ICE_DB_KEY, JSON.stringify(iceDB));
+        }
+        if (typeof window.renderShopkeeperPortalOrderTracker === 'function') {
+          window.renderShopkeeperPortalOrderTracker();
+        }
+      }
+    } catch (e) {}
+  }
+
+  // ৪. পোর্টালের ভেতরের যেকোনো পুরোনো লিস্টে যদি 'Cancelled' আইডি মুছে গিয়ে থাকে, তবে আর্কাইভ থেকে ফিরিয়ে দেখানো
+  const prevPortalTracker = window.renderShopkeeperPortalOrderTracker;
+  window.renderShopkeeperPortalOrderTracker = function() {
+    const portalApp = document.getElementById('ice-shopkeeper-portal-app');
+    if (!portalApp) return;
+
+    // পোর্টালের ভেতরে যদি পুরোনো কোনো অর্ডার স্ট্যাটাস কার্ড মুছে গিয়ে থাকে, সেটির নিচে আমাদের স্থায়ী ট্র্যাকারটি সবসময় দৃশ্যমান রাখা
+    if (typeof prevPortalTracker === 'function') {
+      prevPortalTracker();
+    }
+
+    const tracker = document.getElementById('shop-portal-live-orders-tracker');
+    if (tracker) {
+      tracker.style.display = 'block';
+    }
+  };
+
+  // পোর্টাল খোলা থাকলে প্রতি ৩.৫ সেকেন্ড পরপর ক্লাউড থেকে বাতিল ও এডিট হওয়া অর্ডারের আপডেট আনা
+  setTimeout(syncShopPortalDirectlyFromCloud, 800);
+  setInterval(syncShopPortalDirectlyFromCloud, 3500);
+})();
+</script>
 
 </body>
 </html>
