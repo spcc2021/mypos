@@ -35793,9 +35793,9 @@ setTimeout(function initIceCreamModuleFinal() {
   setInterval(enhanceShopkeeperOrdersWithReorderAndNotes, 1500);
 })();
 </script>
-<!-- ==================== অনলাইন অর্ডার প্যানেলকে 'আইসক্রিম মেনু ও লেজার ▼' ড্রপডাউনে নেওয়ার স্থায়ী সমাধান ==================== -->
+<!-- ==================== 'আইসক্রিম মেনু ও লেজার ▼' বাটনের সাথে '📦 অনলাইন অর্ডার' নিশ্চিতভাবে যুক্তকরণ ==================== -->
 <style>
-  /* ডিফল্টভাবে প্যানেলটি লুকানো থাকবে, শুধুমাত্র ড্রপডাউনের বাটনে ক্লিক করলেই খুলবে */
+  /* ডিফল্টভাবে প্যানেলটি লুকানো থাকবে, বাটনে ক্লিক করলেই খুলবে */
   body:not(.iom-menu-opened) #ice-owner-shop-orders-panel {
     display: none !important;
   }
@@ -35805,83 +35805,107 @@ setTimeout(function initIceCreamModuleFinal() {
 </style>
 
 <script>
-(function bindOrderPanelToLedgerDropdownMenu() {
-  function attachToLedgerMenu() {
+(function attachOnlineOrderDirectlyToLedgerButton() {
+  function setupDirectLedgerMenuLink() {
     const iceTab = document.getElementById('icecream-tab');
     if (!iceTab) return;
 
-    // 'আইসক্রিম মেনু ও লেজার ▼' ড্রপডাউনের ভেতরের 'সেল লিস্ট' বাটনটি খুঁজে নেওয়া
-    const saleListBtn = Array.from(iceTab.querySelectorAll('button, a')).find(el => {
-      const txt = (el.textContent || '').trim();
-      return txt.includes('সেল লিস্ট') && txt.length < 25;
-    });
-    if (!saleListBtn || !saleListBtn.parentElement) return;
-    const dropdownBox = saleListBtn.parentElement;
+    // স্ক্রিনশটে থাকা কমলা রঙের "📁 আইসক্রিম মেনু ও লেজার ▼" বাটনটি খুঁজে বের করা
+    const ledgerDropdownBtn = Array.from(iceTab.querySelectorAll('button')).find(b =>
+      (b.textContent || '').includes('আইসক্রিম মেনু ও লেজার')
+    );
 
-    // ড্রপডাউনে '📦 অনলাইন অর্ডার' বাটন যোগ করা
-    let ordMenuBtn = document.getElementById('ice-ledger-menu-online-orders');
-    if (!ordMenuBtn) {
-      ordMenuBtn = document.createElement('button');
-      ordMenuBtn.id = 'ice-ledger-menu-online-orders';
-      ordMenuBtn.type = 'button';
-      ordMenuBtn.className = saleListBtn.className.replace(/\bactive\b/g, '').trim();
-      ordMenuBtn.style.cssText = saleListBtn.style.cssText;
-      ordMenuBtn.innerHTML = '📦 অনলাইন অর্ডার <span id="ice-menu-pend-cnt" style="background:#f59e0b; color:#0f172a; padding:1px 6px; border-radius:10px; font-size:11px; font-weight:800; margin-left:4px; display:none;">0</span>';
+    if (!ledgerDropdownBtn) return;
 
-      ordMenuBtn.onclick = function(e) {
-        e.preventDefault();
-        e.stopPropagation();
-        // ড্রপডাউন মেনু বন্ধ করা
-        dropdownBox.classList.remove('open', 'show');
-        if (dropdownBox.style.display === 'block') dropdownBox.style.display = 'none';
+    // ১. ড্রপডাউন মেনুর ভেতরের আসল দৃশ্যমান লিস্ট বক্সটি খুঁজে বের করা
+    const parentWrap = ledgerDropdownBtn.parentElement;
+    let dropdownListBox = parentWrap ? Array.from(parentWrap.children).find(el => el !== ledgerDropdownBtn && (el.tagName === 'DIV' || el.tagName === 'UL')) : null;
 
-        // অনলাইন অর্ডার প্যানেল খোলা ও অন্যান্য সাব-সেকশন হাইড করা
-        document.body.classList.add('iom-menu-opened');
-        const posSec = document.getElementById('ice-pos');
-        const parentArea = posSec ? posSec.parentElement : iceTab;
-        Array.from(parentArea.children).forEach(ch => {
-          if (ch.id && ch.id.startsWith('ice-') && ch.id !== 'ice-owner-shop-orders-panel' && ch.id !== 'ice-subtabs-mount' && !ch.classList.contains('ice-header')) {
-            ch.style.display = 'none';
-            ch.classList.remove('active');
-          }
-        });
-        if (typeof window.iceRenderOwnerShopOrdersPanel === 'function') {
-          window.iceRenderOwnerShopOrdersPanel();
-        }
-      };
-
-      dropdownBox.insertBefore(ordMenuBtn, saleListBtn);
+    if (dropdownListBox) {
+      let itemBtn = document.getElementById('ice-direct-ord-dropdown-item');
+      if (!itemBtn) {
+        itemBtn = document.createElement('button');
+        itemBtn.id = 'ice-direct-ord-dropdown-item';
+        itemBtn.type = 'button';
+        itemBtn.style.cssText = 'display:block; width:100%; text-align:left; padding:10px 14px; background:#0369a1; color:#ffffff; border:none; border-bottom:1px solid rgba(255,255,255,0.2); font-weight:800; font-size:13.5px; cursor:pointer;';
+        itemBtn.innerHTML = '📦 অনলাইন অর্ডার ম্যানেজমেন্ট <span id="ice-dir-ord-badge" style="background:#f59e0b; color:#0f172a; padding:1px 6px; border-radius:10px; font-size:11px; margin-left:4px;">0</span>';
+        itemBtn.onclick = function(e) {
+          e.preventDefault();
+          e.stopPropagation();
+          dropdownListBox.style.display = 'none';
+          dropdownListBox.classList.remove('open', 'show');
+          window.openIceOwnerOrderControlBox();
+        };
+        dropdownListBox.insertBefore(itemBtn, dropdownListBox.firstChild);
+      }
+    } else {
+      // যদি ড্রপডাউন বক্স আলাদা জায়গায় থাকে, তবে বাটনটির ঠিক পাশেই একটি কমপ্যাক্ট ট্যাব বাটন বসাবে
+      let sideBtn = document.getElementById('ice-direct-ord-side-btn');
+      if (!sideBtn) {
+        sideBtn = document.createElement('button');
+        sideBtn.id = 'ice-direct-ord-side-btn';
+        sideBtn.type = 'button';
+        sideBtn.className = ledgerDropdownBtn.className.replace(/\bactive\b/g, '').trim();
+        sideBtn.style.cssText = 'background:#0284c7; color:#fff; font-weight:800; margin-left:6px;';
+        sideBtn.innerHTML = '📦 অনলাইন অর্ডার <span id="ice-dir-ord-badge" style="background:#f59e0b; color:#0f172a; padding:1px 6px; border-radius:10px; font-size:11px; margin-left:4px;">0</span>';
+        sideBtn.onclick = function() {
+          window.openIceOwnerOrderControlBox();
+        };
+        ledgerDropdownBtn.insertAdjacentElement('afterend', sideBtn);
+      }
     }
 
-    // পেন্ডিং অর্ডার ব্যাজ আপডেট
+    // পেন্ডিং অর্ডার সংখ্যা আপডেট
     if (typeof window.iceDB !== 'undefined' && Array.isArray(iceDB.shopOrders)) {
-      const pCount = iceDB.shopOrders.filter(o => o.status === 'pending_owner').length;
-      const badge = document.getElementById('ice-menu-pend-cnt');
+      const pCnt = iceDB.shopOrders.filter(o => o.status === 'pending_owner').length;
+      const badge = document.getElementById('ice-dir-ord-badge');
       if (badge) {
-        badge.innerText = pCount;
-        badge.style.display = pCount > 0 ? 'inline-block' : 'none';
+        badge.innerText = pCnt;
+        badge.style.display = pCnt > 0 ? 'inline-block' : 'none';
       }
     }
   }
 
-  // POS বিলিং বা ড্রপডাউনের অন্য যেকোনো বাটনে ক্লিক করলে অনলাইন অর্ডার প্যানেল আবার বন্ধ হয়ে যাবে
-  document.addEventListener('click', function(e) {
-    const btn = e.target.closest('button, a');
-    if (!btn) return;
-    if (btn.id === 'ice-ledger-menu-online-orders') return;
-    if (btn.closest('#ice-owner-shop-orders-panel') || btn.closest('#iom-order-edit-modal')) return;
+  // কন্ট্রোল প্যানেল খোলার ফাংশন
+  window.openIceOwnerOrderControlBox = function() {
+    document.body.classList.add('iom-menu-opened');
+    const iceTab = document.getElementById('icecream-tab');
+    const posSec = document.getElementById('ice-pos');
+    const parentArea = posSec ? posSec.parentElement : iceTab;
 
-    // আইসক্রিম সাব-মেনু বা POS বিলিং বাটনে চাপ দিলে অর্ডার প্যানেল লুকানো
-    if (btn.id === 'ice-subnav-pos' || btn.closest('#ice-subtabs-mount') || btn.closest('.ice-subnav')) {
-      const txt = (btn.textContent || '').trim();
-      if (!txt.includes('আইসক্রিম মেনু ও লেজার')) {
-        document.body.classList.remove('iom-menu-opened');
-      }
+    if (parentArea) {
+      Array.from(parentArea.children).forEach(ch => {
+        if (ch.id && ch.id.startsWith('ice-') && ch.id !== 'ice-owner-shop-orders-panel' && ch.id !== 'ice-subtabs-mount' && !ch.classList.contains('ice-header')) {
+          ch.style.display = 'none';
+          ch.classList.remove('active');
+        }
+      });
+    }
+
+    if (typeof window.iceRenderOwnerShopOrdersPanel === 'function') {
+      window.iceRenderOwnerShopOrdersPanel();
+    }
+  };
+
+  // অন্য যেকোনো সাব-ট্যাবে (POS বিলিং, সেল লিস্ট, লেজার ইত্যাদি) গেলে প্যানেল বন্ধ হবে
+  const prevSwitch = window.iceSwitchSubTab;
+  window.iceSwitchSubTab = function(tabId, btnEl) {
+    document.body.classList.remove('iom-menu-opened');
+    if (typeof prevSwitch === 'function') {
+      prevSwitch(tabId, btnEl);
+    }
+  };
+
+  document.addEventListener('click', function(e) {
+    const btn = e.target.closest('button');
+    if (!btn) return;
+    if (btn.id === 'ice-subnav-pos') {
+      document.body.classList.remove('iom-menu-opened');
     }
   }, true);
 
-  setTimeout(attachToLedgerMenu, 500);
-  setInterval(attachToLedgerMenu, 1500);
+  setTimeout(setupDirectLedgerMenuLink, 500);
+  setInterval(setupDirectLedgerMenuLink, 1500);
 })();
 </script>
 
