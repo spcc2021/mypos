@@ -35228,6 +35228,331 @@ setTimeout(function initIceCreamModuleFinal() {
   }, 1300);
 })();
 </script>
+<!-- ==================== দোকানদার অনলাইন অর্ডার ও অনুমোদন স্ক্রিন পুনরায় দেখার স্থায়ী ব্যবস্থা ==================== -->
+<script>
+(function setupPermanentShopOrderApprovalScreen() {
+  // কেবল অ্যাডমিন মোডে বাটনটি দেখাবে (দোকানদার পোর্টালে নয়)
+  const q = window.location.search.toLowerCase();
+  if (q.indexOf('shop') !== -1 || sessionStorage.getItem('ice_shop_portal_cust_id')) return;
+
+  // ১. আপনার আসল Firebase লাইভ ডাটাবেস লিংক
+  const DB_SUB = "mysupershoppos-default-rtdb";
+  const DB_DOM = "firebaseio.com";
+  const CLOUD_URL = "https://" + DB_SUB + "." + DB_DOM + "/icecream_backup_live.json";
+
+  // ২. iceDB থেকে অনলাইন অর্ডারের তালিকা স্বয়ংক্রিয়ভাবে খুঁজে বের করা
+  function getShopOrdersArray() {
+    if (typeof window.iceDB === 'undefined') return [];
+    const possibleKeys = ['onlineOrders', 'shopOrders', 'portalOrders', 'customerOrders', 'pendingOrders'];
+    for (let i = 0; i < possibleKeys.length; i++) {
+      if (Array.isArray(window.iceDB[possibleKeys[i]])) {
+        return window.iceDB[possibleKeys[i]];
+      }
+    }
+    window.iceDB.onlineOrders = [];
+    return window.iceDB.onlineOrders;
+  }
+
+  // ৩. পেন্ডিং অর্ডারের সংখ্যা গণনা করা
+  function getPendingOrderCount() {
+    const list = getShopOrdersArray();
+    return list.filter(o => {
+      const st = String(o.status || 'pending').toLowerCase();
+      return st === 'pending' || st === 'নতুন' || st === 'অপেক্ষমাণ' || !o.approved;
+    }).length;
+  }
+
+  // ৪. অ্যাডমিন স্ক্রিনে স্থায়ী ভাসমান বাটন তৈরি করা
+  function createFloatingReopenButton() {
+    if (document.getElementById('perm-shop-order-reopen-btn')) return;
+
+    const btn = document.createElement('button');
+    btn.id = 'perm-shop-order-reopen-btn';
+    btn.type = 'button';
+    btn.style.cssText = [
+      'position:fixed',
+      'bottom:18px',
+      'right:18px',
+      'z-index:99990',
+      'background:linear-gradient(135deg, #ea580c, #c2410c)',
+      'color:#ffffff',
+      'border:2px solid #ffffff',
+      'border-radius:50px',
+      'padding:11px 18px',
+      'font-size:14px',
+      'font-weight:700',
+      'cursor:pointer',
+      'box-shadow:0 6px 18px rgba(0,0,0,0.3)',
+      'display:flex',
+      'align-items:center',
+      'gap:8px',
+      'font-family:inherit'
+    ].join(';');
+
+    btn.innerHTML = `
+      <span>🛒 দোকানদার অর্ডার ও অনুমোদন</span>
+      <span id="perm-order-badge" style="background:#dc2626; color:#fff; border-radius:999px; padding:2px 8px; font-size:12px; font-weight:800; border:1px solid #fff;">0</span>
+    `;
+    btn.onclick = openShopOrderApprovalModal;
+    document.body.appendChild(btn);
+  }
+
+  // ৫. পূর্ণাঙ্গ অনুমোদন স্ক্রিন (Modal) তৈরি করা
+  function createApprovalModal() {
+    if (document.getElementById('perm-shop-approval-modal')) return;
+
+    const modal = document.createElement('div');
+    modal.id = 'perm-shop-approval-modal';
+    modal.style.cssText = 'display:none; position:fixed; inset:0; background:rgba(15,23,42,0.75); z-index:99999; align-items:center; justify-content:center; padding:14px;';
+
+    modal.innerHTML = `
+      <div style="background:#ffffff; width:100%; max-width:850px; max-height:90vh; border-radius:12px; display:flex; flex-direction:column; overflow:hidden; box-shadow:0 20px 40px rgba(0,0,0,0.4);">
+        <!-- হেডার -->
+        <div style="background:#1e40af; color:#fff; padding:14px 18px; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
+          <div>
+            <h3 style="margin:0; font-size:17px;">🛒 দোকানদার পোর্টাল অর্ডার ও মালিকের অনুমোদন</h3>
+            <div style="font-size:12px; opacity:0.9;">এখান থেকে পেন্ডিং ও অনুমোদিত সব অর্ডার যেকোনো সময় পুনরায় দেখতে ও নিয়ন্ত্রণ করতে পারবেন</div>
+          </div>
+          <div style="display:flex; gap:8px; align-items:center;">
+            <button type="button" onclick="syncCloudOrdersNow()" style="background:#0284c7; color:#fff; border:none; padding:6px 12px; border-radius:6px; font-weight:bold; cursor:pointer; font-size:12px;">🔄 ক্লাউড রিফ্রেশ</button>
+            <button type="button" onclick="document.getElementById('perm-shop-approval-modal').style.display='none'" style="background:#dc2626; color:#fff; border:none; padding:6px 12px; border-radius:6px; font-weight:bold; cursor:pointer; font-size:13px;">✕ বন্ধ করুন</button>
+          </div>
+        </div>
+
+        <!-- ফিল্টার ট্যাব -->
+        <div style="background:#f1f5f9; padding:10px 18px; border-bottom:1px solid #cbd5e1; display:flex; gap:8px; flex-wrap:wrap;">
+          <button type="button" id="filter-ord-pending" onclick="renderShopApprovalList('pending')" style="background:#ea580c; color:#fff; border:none; padding:6px 14px; border-radius:6px; font-weight:bold; cursor:pointer; font-size:13px;">⏳ পেন্ডিং অর্ডার</button>
+          <button type="button" id="filter-ord-approved" onclick="renderShopApprovalList('approved')" style="background:#e2e8f0; color:#1e293b; border:none; padding:6px 14px; border-radius:6px; font-weight:bold; cursor:pointer; font-size:13px;">✅ অনুমোদিত অর্ডার</button>
+          <button type="button" id="filter-ord-all" onclick="renderShopApprovalList('all')" style="background:#e2e8f0; color:#1e293b; border:none; padding:6px 14px; border-radius:6px; font-weight:bold; cursor:pointer; font-size:13px;">📋 সকল অর্ডার</button>
+        </div>
+
+        <!-- অর্ডার তালিকা বডি -->
+        <div id="perm-shop-orders-body" style="padding:16px; overflow-y:auto; flex:1; background:#f8fafc;"></div>
+      </div>
+    `;
+    document.body.appendChild(modal);
+  }
+
+  let currentFilter = 'pending';
+
+  // ৬. মোডাল ওপেন করার ফাংশন
+  window.openShopOrderApprovalModal = function() {
+    createApprovalModal();
+    document.getElementById('perm-shop-approval-modal').style.display = 'flex';
+    const filterToOpen = getPendingOrderCount() > 0 ? 'pending' : 'all';
+    renderShopApprovalList(filterToOpen);
+  };
+
+  // ৭. অর্ডার তালিকা রেন্ডার করা
+  window.renderShopApprovalList = function(filterType) {
+    currentFilter = filterType || currentFilter;
+    const body = document.getElementById('perm-shop-orders-body');
+    if (!body) return;
+
+    ['pending', 'approved', 'all'].forEach(t => {
+      const b = document.getElementById('filter-ord-' + t);
+      if (b) {
+        b.style.background = (t === currentFilter) ? '#1e40af' : '#e2e8f0';
+        b.style.color = (t === currentFilter) ? '#ffffff' : '#1e293b';
+      }
+    });
+
+    const orders = getShopOrdersArray();
+    const filtered = orders.map((o, idx) => ({ o, idx })).filter(({ o }) => {
+      const st = String(o.status || 'pending').toLowerCase();
+      const isPending = (st === 'pending' || st === 'নতুন' || st === 'অপেক্ষমাণ' || !o.approved);
+      if (currentFilter === 'pending') return isPending;
+      if (currentFilter === 'approved') return !isPending;
+      return true;
+    });
+
+    if (filtered.length === 0) {
+      body.innerHTML = `
+        <div style="text-align:center; padding:40px 15px; color:#64748b;">
+          <div style="font-size:36px; margin-bottom:8px;">📭</div>
+          <div style="font-size:15px; font-weight:bold;">এই তালিকায় বর্তমানে কোনো অর্ডার নেই।</div>
+          <div style="font-size:12px; margin-top:4px;">উপরের "📋 সকল অর্ডার" বা "🔄 ক্লাউড রিফ্রেশ" বাটনে ক্লিক করে দেখতে পারেন।</div>
+        </div>
+      `;
+      return;
+    }
+
+    body.innerHTML = filtered.map(({ o, idx }) => {
+      const shopName = o.shopName || o.customerName || o.custName || 'দোকানদার';
+      const phone = o.phone || o.custPhone || o.mobile || '-';
+      const route = o.route || o.market || '-';
+      const dateStr = o.date || o.time || o.createdAt || new Date().toLocaleDateString('bn-BD');
+      const st = String(o.status || 'pending').toLowerCase();
+      const isPending = (st === 'pending' || st === 'নতুন' || st === 'অপেক্ষমাণ' || !o.approved);
+
+      const items = Array.isArray(o.items) ? o.items : (Array.isArray(o.cart) ? o.cart : []);
+      let calcTotal = 0;
+
+      const itemsHtml = items.map((it, itemIdx) => {
+        const pName = it.name || it.productName || 'পণ্য';
+        const qty = Number(it.qty || it.pcs || it.quantity || 1);
+        const rate = Number(it.price || it.rate || it.sell || 0);
+        const sub = qty * rate;
+        calcTotal += sub;
+        return `
+          <tr style="border-bottom:1px solid #e2e8f0;">
+            <td style="padding:6px;">${pName}</td>
+            <td style="padding:6px; text-align:center;">
+              <input type="number" value="${qty}" min="1" onchange="editShopOrderItemQty(${idx}, ${itemIdx}, this.value)" style="width:65px; padding:3px; text-align:center; border:1px solid #cbd5e1; border-radius:4px;">
+            </td>
+            <td style="padding:6px; text-align:right;">${rate.toFixed(2)} ৳</td>
+            <td style="padding:6px; text-align:right; font-weight:bold;">${sub.toFixed(2)} ৳</td>
+          </tr>
+        `;
+      }).join('');
+
+      const grandTotal = Number(o.total || o.grandTotal || calcTotal);
+
+      return `
+        <div style="background:#ffffff; border:1px solid ${isPending ? '#f59e0b' : '#22c55e'}; border-left:5px solid ${isPending ? '#ea580c' : '#15803d'}; border-radius:8px; padding:14px; margin-bottom:14px; box-shadow:0 2px 6px rgba(0,0,0,0.05);">
+          <div style="display:flex; justify-content:space-between; align-items:flex-start; flex-wrap:wrap; gap:8px; margin-bottom:10px;">
+            <div>
+              <span style="background:${isPending ? '#fef3c7' : '#dcfce7'}; color:${isPending ? '#b45309' : '#15803d'}; padding:3px 8px; border-radius:4px; font-size:11px; font-weight:bold;">
+                ${isPending ? '⏳ অনুমোদনের অপেক্ষায়' : '✅ অনুমোদিত'}
+              </span>
+              <h4 style="margin:6px 0 2px 0; font-size:16px; color:#0f172a;">🏪 ${shopName}</h4>
+              <div style="font-size:12px; color:#475569;">📞 ${phone} | 📍 রুট: ${route} | 🕒 ${dateStr}</div>
+            </div>
+            <div style="text-align:right;">
+              <div style="font-size:12px; color:#64748b;">অর্ডার নং: <b>#${o.id || (idx + 1)}</b></div>
+              <div style="font-size:17px; font-weight:800; color:#1e40af;">মোট: ${grandTotal.toFixed(2)} ৳</div>
+            </div>
+          </div>
+
+          <table style="width:100%; border-collapse:collapse; font-size:13px; margin-bottom:10px; background:#f8fafc;">
+            <thead>
+              <tr style="background:#e2e8f0; color:#1e293b;">
+                <th style="padding:6px; text-align:left;">পণ্যের নাম</th>
+                <th style="padding:6px; text-align:center;">পরিমাণ (এডিটযোগ্য)</th>
+                <th style="padding:6px; text-align:right;">দর</th>
+                <th style="padding:6px; text-align:right;">মোট</th>
+              </tr>
+            </thead>
+            <tbody>${itemsHtml || '<tr><td colspan="4" style="padding:8px; text-align:center;">পণ্যের বিবরণ নেই</td></tr>'}</tbody>
+          </table>
+
+          <div style="display:flex; justify-content:flex-end; gap:8px; flex-wrap:wrap;">
+            ${isPending ? `<button type="button" onclick="approveShopPortalOrder(${idx})" style="background:#15803d; color:#fff; border:none; padding:8px 16px; border-radius:6px; font-weight:bold; cursor:pointer; font-size:13px;">✅ অনুমোদন দিন (Approve)</button>` : ''}
+            <button type="button" onclick="deleteShopPortalOrder(${idx})" style="background:#dc2626; color:#fff; border:none; padding:8px 14px; border-radius:6px; font-weight:bold; cursor:pointer; font-size:13px;">🗑️ বাতিল / ডিলিট</button>
+          </div>
+        </div>
+      `;
+    }).join('');
+  };
+
+  // ৮. অর্ডারের পণ্যের পরিমাণ এডিট করা
+  window.editShopOrderItemQty = function(orderIdx, itemIdx, newQtyVal) {
+    const orders = getShopOrdersArray();
+    const ord = orders[orderIdx];
+    if (!ord) return;
+    const items = Array.isArray(ord.items) ? ord.items : ord.cart;
+    const qty = Math.max(1, parseInt(newQtyVal) || 1);
+    if (items && items[itemIdx]) {
+      if (items[itemIdx].qty !== undefined) items[itemIdx].qty = qty;
+      if (items[itemIdx].pcs !== undefined) items[itemIdx].pcs = qty;
+      if (items[itemIdx].quantity !== undefined) items[itemIdx].quantity = qty;
+
+      let newTotal = 0;
+      items.forEach(it => {
+        const q = Number(it.qty || it.pcs || it.quantity || 1);
+        const r = Number(it.price || it.rate || it.sell || 0);
+        newTotal += q * r;
+      });
+      ord.total = newTotal;
+      ord.grandTotal = newTotal;
+
+      if (typeof window.iceSaveDB === 'function') window.iceSaveDB();
+      renderShopApprovalList(currentFilter);
+    }
+  };
+
+  // ৯. অর্ডার অনুমোদন করা (মালিকের মূল অনুমোদন ফাংশন থাকলে সেটিও কল করবে)
+  window.approveShopPortalOrder = function(orderIdx) {
+    const orders = getShopOrdersArray();
+    const ord = orders[orderIdx];
+    if (!ord) return;
+
+    const existingApproveFns = ['iceApproveOnlineOrder', 'approveOnlineOrder', 'iceConfirmShopOrder', 'confirmShopOrder'];
+    for (let fnName of existingApproveFns) {
+      if (typeof window[fnName] === 'function') {
+        window[fnName](ord.id !== undefined ? ord.id : orderIdx);
+        updateBadgeCounter();
+        renderShopApprovalList(currentFilter);
+        return;
+      }
+    }
+
+    ord.status = 'approved';
+    ord.approved = true;
+    ord.approvedAt = new Date().toLocaleString('bn-BD');
+
+    if (typeof window.iceSaveDB === 'function') window.iceSaveDB();
+    if (typeof window.iceRefreshAllUI === 'function') window.iceRefreshAllUI();
+
+    updateBadgeCounter();
+    renderShopApprovalList(currentFilter);
+    alert('✅ অর্ডারটি সফলভাবে অনুমোদিত হয়েছে!');
+  };
+
+  // ১০. অর্ডার ডিলিট বা বাতিল করা
+  window.deleteShopPortalOrder = function(orderIdx) {
+    if (!confirm('⚠️ আপনি কি নিশ্চিত এই অর্ডারটি বাতিল/ডিলিট করতে চান?')) return;
+    const orders = getShopOrdersArray();
+    orders.splice(orderIdx, 1);
+
+    if (typeof window.iceSaveDB === 'function') window.iceSaveDB();
+    if (typeof window.iceRefreshAllUI === 'function') window.iceRefreshAllUI();
+
+    updateBadgeCounter();
+    renderShopApprovalList(currentFilter);
+  };
+
+  // ১১. ক্লাউড থেকে তাৎক্ষণিক নতুন অর্ডার টেনে আনা
+  window.syncCloudOrdersNow = function() {
+    if (!navigator.onLine) return alert('⚠️ ইন্টারনেট সংযোগ নেই!');
+    fetch(CLOUD_URL)
+      .then(r => r.json())
+      .then(res => {
+        if (res && res.data && typeof window.iceDB !== 'undefined') {
+          const cloudData = JSON.parse(res.data);
+          if (typeof window.iceMergeCloudDataSafely === 'function') {
+            window.iceMergeCloudDataSafely(cloudData);
+          } else if (Array.isArray(cloudData.onlineOrders)) {
+            window.iceDB.onlineOrders = cloudData.onlineOrders;
+          }
+          updateBadgeCounter();
+          renderShopApprovalList(currentFilter);
+          alert('✅ ক্লাউড থেকে সর্বশেষ অর্ডার তালিকা রিফ্রেশ হয়েছে!');
+        }
+      })
+      .catch(() => alert('⚠️ ক্লাউড থেকে ডাটা আনতে সমস্যা হয়েছে।'));
+  };
+
+  // ১২. ব্যাজ কাউন্টার আপডেট রাখা
+  function updateBadgeCounter() {
+    const badge = document.getElementById('perm-order-badge');
+    if (!badge) return;
+    const count = getPendingOrderCount();
+    badge.innerText = count;
+    badge.style.background = count > 0 ? '#dc2626' : '#15803d';
+  }
+
+  setTimeout(function() {
+    createFloatingReopenButton();
+    updateBadgeCounter();
+  }, 1500);
+
+  setInterval(function() {
+    createFloatingReopenButton();
+    updateBadgeCounter();
+  }, 2000);
+})();
+</script>
 
 </body>
 </html>
