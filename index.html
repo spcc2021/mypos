@@ -35850,6 +35850,148 @@ setTimeout(function initIceCreamModuleFinal() {
   }, 2400);
 })();
 </script>
+<!-- ==================== বাতিল করা অর্ডার যেন ক্লাউড সিঙ্কে পুনরায় ফিরে না আসে তার স্থায়ী সমাধান ==================== -->
+<script>
+(function fixCancelledShopOrderReappearing() {
+  if (typeof window.iceDB === 'undefined') return;
+
+  if (!Array.isArray(iceDB.cancelledOrderIds)) {
+    iceDB.cancelledOrderIds = [];
+  }
+
+  // ১. যেকোনো অর্ডার একবার বাতিল হলে সেটিকে সব সক্রিয় তালিকা থেকে স্থায়ীভাবে মুছে ফেলা ও আর্কাইভে 'বাতিল' রাখা
+  function enforceCancelledOrderShield() {
+    if (!Array.isArray(iceDB.cancelledOrderIds) || iceDB.cancelledOrderIds.length === 0) return false;
+
+    const cancelledSet = new Set(iceDB.cancelledOrderIds.map(String));
+    let modified = false;
+
+    // সব সক্রিয় ও পেন্ডিং অর্ডার অ্যারে থেকে বাতিল হওয়া আইডিগুলো স্থায়ীভাবে সরানো
+    const activeKeys = [
+      'shopOrders',
+      'onlineOrders',
+      'shopPortalOrders',
+      'pendingShopOrders',
+      'customerOrders',
+      'orders'
+    ];
+
+    activeKeys.forEach(key => {
+      if (Array.isArray(iceDB[key])) {
+        const before = iceDB[key].length;
+        iceDB[key] = iceDB[key].filter(o => !cancelledSet.has(String(o.id || o.orderId || '')));
+        if (iceDB[key].length !== before) modified = true;
+      }
+    });
+
+    // আর্কাইভ তালিকায় থাকলে সেটির স্ট্যাটাস স্থায়ীভাবে 'Cancelled' রাখা
+    if (Array.isArray(iceDB.archivedShopOrders)) {
+      iceDB.archivedShopOrders.forEach(arch => {
+        const aid = String(arch.id || arch.orderId || '');
+        if (cancelledSet.has(aid)) {
+          if (arch.status !== 'Cancelled' || arch.archiveStatus !== 'বাতিল (Cancelled)') {
+            arch.status = 'Cancelled';
+            arch.archiveStatus = 'বাতিল (Cancelled)';
+            arch.cancelReason = arch.cancelReason || 'মালিক কর্তৃক বাতিল';
+            modified = true;
+          }
+        }
+      });
+    }
+
+    return modified;
+  }
+
+  // ২. মালিকের অর্ডার বাতিল করার ফাংশন আপগ্রেড (স্থায়ী ব্লক লিস্টে আইডি সেভসহ)
+  window.iceOwnerCancelShopOrder = function(orderId) {
+    if (typeof iceUserRole !== 'undefined' && iceUserRole !== 'owner') {
+      alert('⚠️ শুধুমাত্র মালিক (Owner) অর্ডার বাতিল করতে পারবেন!');
+      return;
+    }
+
+    const cleanId = String(orderId).replace(/^#/, '').trim();
+    const ord = (iceDB.archivedShopOrders || []).find(x => String(x.id || x.orderId) === cleanId);
+    const shopName = ord ? (ord.customerName || ord.shopName || '') : '';
+
+    const reason = prompt(
+      `❌ অর্ডার #${cleanId} ${shopName ? '(' + shopName + ')' : ''} স্থায়ীভাবে বাতিল করতে চান?\n\nবাতিলের কারণ লিখুন:`,
+      'স্টক আউট / মাল কম আছে'
+    );
+    if (reason === null) return;
+
+    const cleanReason = reason.trim() || 'মালিক কর্তৃক বাতিল';
+
+    // বাতিল করা আইডি স্থায়ী ব্লক লিস্টে যোগ করা
+    if (!Array.isArray(iceDB.cancelledOrderIds)) iceDB.cancelledOrderIds = [];
+    if (!iceDB.cancelledOrderIds.includes(cleanId)) {
+      iceDB.cancelledOrderIds.push(cleanId);
+    }
+
+    if (ord) {
+      ord.status = 'Cancelled';
+      ord.archiveStatus = 'বাতিল (Cancelled)';
+      ord.cancelReason = cleanReason;
+      ord.cancelledAt = new Date().toLocaleString('bn-BD');
+    }
+
+    enforceCancelledOrderShield();
+
+    if (typeof iceSaveDB === 'function') iceSaveDB();
+    if (typeof renderArchivedShopOrdersTable === 'function') renderArchivedShopOrdersTable();
+    if (typeof window.iceRefreshAllUI === 'function') window.iceRefreshAllUI();
+
+    alert(`✅ অর্ডার #${cleanId} স্থায়ীভাবে বাতিল হয়েছে! এটি আর ফিরে আসবে না।`);
+  };
+
+  // ৩. ক্লাউড সিঙ্কে দুই ডিভাইসের বাতিল করা অর্ডার লিস্ট একত্র করা ও ফিরে আসা আটকানো
+  const prevCloudMerge = window.iceMergeCloudDataSafely;
+  window.iceMergeCloudDataSafely = function(cloudDB) {
+    let changed = (typeof prevCloudMerge === 'function') ? prevCloudMerge(cloudDB) : false;
+    if (!cloudDB || typeof window.iceDB === 'undefined') return changed;
+
+    if (Array.isArray(cloudDB.cancelledOrderIds)) {
+      const beforeSize = (iceDB.cancelledOrderIds || []).length;
+      iceDB.cancelledOrderIds = [...new Set([...(iceDB.cancelledOrderIds || []), ...cloudDB.cancelledOrderIds.map(String)])];
+      if (iceDB.cancelledOrderIds.length !== beforeSize) changed = true;
+    }
+
+    // আর্কাইভ মার্জ করার সময়ও যেন বাতিল হওয়া স্ট্যাটাস ওভাররাইট না হয়
+    if (Array.isArray(cloudDB.archivedShopOrders) && Array.isArray(iceDB.archivedShopOrders)) {
+      const cancelledSet = new Set((iceDB.cancelledOrderIds || []).map(String));
+      iceDB.archivedShopOrders.forEach(localOrd => {
+        const lid = String(localOrd.id || localOrd.orderId || '');
+        const cloudOrd = cloudDB.archivedShopOrders.find(co => String(co.id || co.orderId || '') === lid);
+        if (cloudOrd && (cancelledSet.has(lid) || cloudOrd.status === 'Cancelled')) {
+          localOrd.status = 'Cancelled';
+          localOrd.archiveStatus = 'বাতিল (Cancelled)';
+          localOrd.cancelReason = cloudOrd.cancelReason || localOrd.cancelReason || 'মালিক কর্তৃক বাতিল';
+        }
+      });
+    }
+
+    if (enforceCancelledOrderShield()) {
+      changed = true;
+    }
+
+    return changed;
+  };
+
+  // ৪. UI রিফ্রেশ ও ব্যাকগ্রাউন্ড চেকারে শিল্ড সক্রিয় রাখা
+  const prevRefresh = window.iceRefreshAllUI;
+  window.iceRefreshAllUI = function() {
+    enforceCancelledOrderShield();
+    if (typeof prevRefresh === 'function') prevRefresh();
+  };
+
+  setInterval(function() {
+    if (enforceCancelledOrderShield() && typeof ICE_DB_KEY !== 'undefined') {
+      localStorage.setItem(ICE_DB_KEY, JSON.stringify(iceDB));
+    }
+  }, 1500);
+
+  setTimeout(enforceCancelledOrderShield, 1000);
+})();
+</script>
 
 </body>
 </html>
