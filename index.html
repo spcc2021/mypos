@@ -36365,6 +36365,91 @@ setTimeout(function initIceCreamModuleFinal() {
   attachInstantObserver();
 })();
 </script>
+<!-- ==================== অনলাইন অর্ডার থেকে বের হয়ে POS বিলিং ও সব ড্রপডাউন মেনু সচল করার স্থায়ী ফিক্স ==================== -->
+<script>
+(function fixNavigationBackFromOnlineOrders() {
+  // ১. অনলাইন অর্ডার প্যানেল বন্ধ করে কাঙ্ক্ষিত ট্যাবে ফিরে যাওয়ার নিরাপদ ফাংশন
+  function exitOnlineOrdersAndRestoreTabs(targetTabId) {
+    document.body.classList.remove('iom-menu-opened');
+
+    const panel = document.getElementById('ice-owner-shop-orders-panel');
+    if (panel) panel.style.display = 'none';
+
+    // ইনলাইন display:none মুছে ফেলা যাতে POS বিলিং ও অন্য ট্যাবগুলো স্বাভাবিকভাবে খুলতে পারে
+    const iceTab = document.getElementById('icecream-tab');
+    const posSec = document.getElementById('ice-pos');
+    const parentArea = posSec ? posSec.parentElement : iceTab;
+
+    if (parentArea) {
+      Array.from(parentArea.children).forEach(ch => {
+        if (ch.id && ch.id.startsWith('ice-') && ch.id !== 'ice-owner-shop-orders-panel' && ch.id !== 'ice-subtabs-mount' && !ch.classList.contains('ice-header')) {
+          ch.style.removeProperty('display');
+        }
+      });
+    }
+
+    // যদি নির্দিষ্ট ট্যাব আইডি দেওয়া থাকে, তবে সেটি সরাসরি খুলে দেওয়া
+    if (targetTabId) {
+      const targetEl = document.getElementById(targetTabId);
+      if (targetEl) {
+        Array.from(parentArea.children).forEach(ch => {
+          if (ch.id && ch.id.startsWith('ice-') && ch.id !== 'ice-subtabs-mount' && !ch.classList.contains('ice-header')) {
+            ch.style.display = (ch.id === targetTabId) ? 'block' : 'none';
+            ch.classList.toggle('active', ch.id === targetTabId);
+          }
+        });
+      }
+    }
+  }
+
+  // ২. ড্রপডাউন মেনু এবং POS বিলিং বাটনে ক্লিক করলে যেন সাথে সাথে অনলাইন অর্ডার বন্ধ হয়ে ওই ট্যাব খোলে
+  document.addEventListener('click', function(e) {
+    const clicked = e.target.closest('button, a, [onclick]');
+    if (!clicked) return;
+
+    // অনলাইন অর্ডার প্যানেল বা মডালের ভেতরে ক্লিক করলে কিছু করবে না
+    if (clicked.closest('#ice-owner-shop-orders-panel') || clicked.closest('#iom-order-edit-modal')) return;
+    if (clicked.id === 'ice-direct-ord-dropdown-item' || clicked.id === 'ice-direct-ord-side-btn') return;
+
+    const txt = (clicked.textContent || '').trim();
+    const onclickAttr = clicked.getAttribute('onclick') || '';
+
+    // ড্রপডাউন টগল বাটনে ("আইসক্রিম মেনু ও লেজার") ক্লিক করলে শুধু মেনু খুলতে দেবে
+    if (txt.includes('আইসক্রিম মেনু ও লেজার')) return;
+
+    // ক) POS বিলিং বাটনে চাপ দিলে
+    if (clicked.id === 'ice-subnav-pos' || txt.includes('POS বিলিং') || onclickAttr.includes("'ice-pos'")) {
+      exitOnlineOrdersAndRestoreTabs('ice-pos');
+      if (typeof window.iceSwitchSubTab === 'function') {
+        window.iceSwitchSubTab('ice-pos', clicked);
+      }
+      return;
+    }
+
+    // খ) ড্রপডাউন বা অন্য যেকোনো সাব-ট্যাবে ক্লিক করলে (যেমন: সেল লিস্ট, ভ্যান ও রুট সেল, রিপোর্ট, লেজার, সেটিংস ইত্যাদি)
+    const tabMatch = onclickAttr.match(/['"](ice-[a-z0-9-]+)['"]/i);
+    if (tabMatch && tabMatch[1] !== 'ice-owner-shop-orders-panel') {
+      exitOnlineOrdersAndRestoreTabs(tabMatch[1]);
+      return;
+    }
+
+    // গ) ড্রপডাউন লিস্টের ভেতরের অন্য কোনো বাটনে ক্লিক করলে
+    const insideLedgerDropdown = clicked.closest('#ice-subtabs-mount') || clicked.closest('.ice-subnav');
+    if (insideLedgerDropdown && document.body.classList.contains('iom-menu-opened')) {
+      exitOnlineOrdersAndRestoreTabs(null);
+    }
+  }, true);
+
+  // ৩. অনলাইন অর্ডার প্যানেলের ভেতরের "🧾 নিজে বিল করুন" বাটন চাপলেও যেন POS বিলিং খুলে যায়
+  const prevLoadToCart = window.iceLoadOrderIntoBillingCart;
+  window.iceLoadOrderIntoBillingCart = function(orderId) {
+    exitOnlineOrdersAndRestoreTabs('ice-pos');
+    if (typeof prevLoadToCart === 'function') {
+      prevLoadToCart(orderId);
+    }
+  };
+})();
+</script>
 
 </body>
 </html>
