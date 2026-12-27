@@ -36331,6 +36331,233 @@ setTimeout(function initIceCreamModuleFinal() {
   setInterval(syncShopPortalDirectlyFromCloud, 3500);
 })();
 </script>
+<!-- ==================== দোকানদার পোর্টালে সর্বশেষ ৩টি অর্ডার ও স্ট্যাটাস ফ্লিপ বন্ধের সমাধান ==================== -->
+<script>
+(function fixShopPortalLastThreeOrdersAndStatusLock() {
+  if (typeof window.iceDB === 'undefined') return;
+
+  // ১. স্ট্যাটাসের অগ্রাধিকার নির্ধারণ (যাতে বাতিল বা শিফট হওয়া অর্ডার আর কখনো পেন্ডিং না দেখায়)
+  function getStatusPriority(ord) {
+    const st = String(ord.archiveStatus || ord.status || '').toLowerCase();
+    const oid = String(ord.id || ord.orderId || '');
+    const isCancelledId = Array.isArray(iceDB.cancelledOrderIds) && iceDB.cancelledOrderIds.map(String).includes(oid);
+
+    if (isCancelledId || st.includes('cancel') || st.includes('বাতিল')) return 4; // সর্বোচ্চ অগ্রাধিকার: বাতিল
+    if (st.includes('deliver') || st.includes('complet') || st.includes('ডেলিভারি')) return 3; // ডেলিভারি সম্পন্ন
+    if (st.includes('shift') || st.includes('approv') || st.includes('শিফট') || st.includes('অনুমোদিত')) return 2; // শিফট / অনুমোদিত
+    return 1; // পেন্ডিং
+  }
+
+  // ২. অর্ডারের সময় অনুযায়ী সঠিক ক্রম (নতুন অর্ডার সবার উপরে থাকবে)
+  function getOrderTimestamp(ord) {
+    if (ord.createdAt && !isNaN(Number(ord.createdAt))) return Number(ord.createdAt);
+    const idDigits = String(ord.id || ord.orderId || '').replace(/[^0-9]/g, '');
+    if (idDigits.length >= 6) return Number(idDigits);
+    if (ord.date) {
+      const t = Date.parse(ord.date);
+      if (!isNaN(t)) return t;
+    }
+    return 0;
+  }
+
+  // ৩. ক্লাউড ও লোকাল ডাটা মার্জ করার সময় স্ট্যাটাস লক রাখা (পুরোনো পেন্ডিং দিয়ে নতুন স্ট্যাটাস নষ্ট না করা)
+  function lockOrderStatusesAcrossDB(incomingOrders) {
+    if (!Array.isArray(iceDB.archivedShopOrders)) iceDB.archivedShopOrders = [];
+    const cancelledSet = new Set((iceDB.cancelledOrderIds || []).map(String));
+
+    if (Array.isArray(incomingOrders)) {
+      incomingOrders.forEach(inc => {
+        const oid = String(inc.id || inc.orderId || '');
+        if (!oid) return;
+        const localIdx = iceDB.archivedShopOrders.findIndex(x => String(x.id || x.orderId || '') === oid);
+
+        if (localIdx === -1) {
+          iceDB.archivedShopOrders.push(JSON.parse(JSON.stringify(inc)));
+        } else {
+          const localOrd = iceDB.archivedShopOrders[localIdx];
+          const localPrio = getStatusPriority(localOrd);
+          const incPrio = getStatusPriority(inc);
+
+          // যেটির স্ট্যাটাস বেশি আপডেটেড (বাতিল > ডেলিভারি > শিফট > পেন্ডিং) সেটিই স্থায়ী থাকবে
+          if (incPrio > localPrio) {
+            iceDB.archivedShopOrders[localIdx] = Object.assign({}, localOrd, inc);
+          } else if (incPrio === localPrio && inc.isEditedByOwner && !localOrd.isEditedByOwner) {
+            iceDB.archivedShopOrders[localIdx] = Object.assign({}, localOrd, inc);
+          }
+        }
+      });
+    }
+
+    // বাতিল ব্লক লিস্টে থাকা সব অর্ডারে জোরালোভাবে 'Cancelled' স্ট্যাটাস বসিয়ে রাখা
+    iceDB.archivedShopOrders.forEach(ord => {
+      const oid = String(ord.id || ord.orderId || '');
+      if (cancelledSet.has(oid)) {
+        ord.status = 'Cancelled';
+        ord.archiveStatus = 'বাতিল (Cancelled)';
+        ord.cancelReason = ord.cancelReason || 'মালিক কর্তৃক বাতিল';
+      }
+    });
+
+    // নতুন অর্ডার সবার উপরে সাজিয়ে রাখা
+    iceDB.archivedShopOrders.sort((a, b) => getOrderTimestamp(b) - getOrderTimestamp(a));
+  }
+
+  // ৪. দোকানদার পোর্টালে (?shop) শুধুমাত্র সর্বশেষ ৩টি অর্ডার পরিষ্কারভাবে দেখানো
+  window.renderShopkeeperPortalOrderTracker = function() {
+    const portalApp = document.getElementById('ice-shopkeeper-portal-app');
+    if (!portalApp) return;
+
+    const isPortalActive = portalApp.style.display !== 'none' &&
+      (window.location.search.toLowerCase().includes('shop') || sessionStorage.getItem('ice_shop_portal_cust_id'));
+    if (!isPortalActive) return;
+
+    let trackerBox = document.getElementById('shop-portal-live-orders-tracker');
+    if (!trackerBox) {
+      trackerBox = document.createElement('div');
+      trackerBox.id = 'shop-portal-live-orders-tracker';
+      trackerBox.style.cssText = 'max-width:760px; margin:14px auto; padding:14px; background:#ffffff; border-radius:12px; border:2px solid #0284c7; box-shadow:0 4px 15px rgba(0,0,0,0.08); font-family:sans-serif;';
+      portalApp.appendChild(trackerBox);
+    }
+
+    // লগইন করা দোকানদারের তথ্য বের করা
+    const custId = sessionStorage.getItem('ice_shop_portal_cust_id') || localStorage.getItem('ice_shop_portal_cust_id') || '';
+    const custPhone = sessionStorage.getItem('ice_shop_portal_phone') || localStorage.getItem('ice_shop_portal_phone') || '';
+    const custName = sessionStorage.getItem('ice_shop_portal_name') || localStorage.getItem('ice_shop_portal_name') || '';
+
+    let shopObj = null;
+    if (Array.isArray(iceDB.customers)) {
+      if (custId) shopObj = iceDB.customers.find(c => String(c.id) === String(custId));
+      if (!shopObj && custPhone) shopObj = iceDB.customers.find(c => String(c.phone || '').includes(custPhone));
+      if (!shopObj && custName) shopObj = iceDB.customers.find(c => String(c.name || '').trim() === custName.trim());
+    }
+
+    const meId = shopObj ? String(shopObj.id) : String(custId);
+    const mePhone = shopObj ? String(shopObj.phone || '') : String(custPhone);
+    const meName = shopObj ? String(shopObj.name || '').trim().toLowerCase() : String(custName).trim().toLowerCase();
+
+    // সব সোর্স থেকে অর্ডার একত্র করে স্ট্যাটাস লক করা
+    const allSources = [
+      ...(iceDB.archivedShopOrders || []),
+      ...(iceDB.shopOrders || []),
+      ...(iceDB.onlineOrders || []),
+      ...(iceDB.shopPortalOrders || []),
+      ...(iceDB.pendingShopOrders || []),
+      ...(iceDB.customerOrders || [])
+    ];
+    lockOrderStatusesAcrossDB(allSources);
+
+    // শুধুমাত্র এই দোকানদারের অর্ডারগুলো ফিল্টার করা
+    const myAllOrders = (iceDB.archivedShopOrders || []).filter(ord => {
+      const matchId = meId && String(ord.customerId || '') === meId;
+      const matchPhone = mePhone && mePhone.length >= 6 && String(ord.customerPhone || ord.phone || '').includes(mePhone);
+      const matchName = meName && String(ord.customerName || ord.shopName || '').trim().toLowerCase() === meName;
+      return matchId || matchPhone || matchName;
+    });
+
+    // নতুন থেকে পুরোনো ক্রমে সাজিয়ে শুধুমাত্র সর্বশেষ ৩টি অর্ডার নেওয়া (.slice(0, 3))
+    myAllOrders.sort((a, b) => getOrderTimestamp(b) - getOrderTimestamp(a));
+    const lastThreeOrders = myAllOrders.slice(0, 3);
+
+    if (lastThreeOrders.length === 0) {
+      trackerBox.innerHTML = `
+        <div style="display:flex; justify-content:space-between; align-items:center; border-bottom:1px solid #e2e8f0; padding-bottom:8px; margin-bottom:8px;">
+          <strong style="font-size:16px; color:#0369a1;">📋 আমার সর্বশেষ ৩টি অর্ডারের অবস্থা</strong>
+          <button type="button" onclick="renderShopkeeperPortalOrderTracker()" style="background:#0284c7; color:#fff; border:none; border-radius:6px; padding:5px 10px; font-size:12px; cursor:pointer;">🔄 রিফ্রেশ</button>
+        </div>
+        <div style="text-align:center; color:#64748b; padding:14px; font-size:13px;">আপনার কোনো অর্ডার পাওয়া যায়নি।</div>
+      `;
+      return;
+    }
+
+    const cardsHtml = lastThreeOrders.map((ord, index) => {
+      const oid = ord.id || ord.orderId || '';
+      const prio = getStatusPriority(ord);
+      const isCancelled = (prio === 4);
+      const isEdited = Boolean(ord.isEditedByOwner);
+
+      let cardBorder = '#f59e0b';
+      let cardBg = '#fffbeb';
+      let statusBanner = `<span style="background:#fef3c7; color:#92400e; padding:4px 9px; border-radius:6px; font-weight:bold; font-size:12.5px;">⏳ অর্ডার পেন্ডিং (মালিকের অনুমোদনের অপেক্ষায়)</span>`;
+
+      if (isCancelled) {
+        cardBorder = '#dc2626';
+        cardBg = '#fef2f2';
+        const reasonText = ord.cancelReason || 'স্টক আউট / ডেলিভারি সম্ভব নয়';
+        statusBanner = `
+          <div style="background:#fee2e2; border:1px solid #f87171; color:#991b1b; padding:7px 10px; border-radius:6px; font-size:13px; margin-top:6px;">
+            <strong>❌ অর্ডারটি বাতিল হয়েছে</strong><br>
+            <span>📌 <b>কারণ:</b> ${reasonText}</span>
+          </div>
+        `;
+      } else if (isEdited) {
+        cardBorder = '#2563eb';
+        cardBg = '#eff6ff';
+        statusBanner = `
+          <div style="background:#dbeafe; border:1px solid #60a5fa; color:#1e40af; padding:7px 10px; border-radius:6px; font-size:13px; margin-top:6px;">
+            <strong>✏️ মালিক কর্তৃক অর্ডার সংশোধন (Edit) করা হয়েছে</strong><br>
+            <span>🚚 নিচের সংশোধিত তালিকা অনুযায়ী ডেলিভারি পাঠানো হচ্ছে।</span>
+          </div>
+        `;
+      } else if (prio >= 2) {
+        cardBorder = '#16a34a';
+        cardBg = '#f0fdf4';
+        statusBanner = `
+          <div style="background:#dcfce7; border:1px solid #4ade80; color:#166534; padding:7px 10px; border-radius:6px; font-size:13px; margin-top:6px;">
+            <strong>✅ অর্ডার গৃহীত ও ডেলিভারির জন্য প্রস্তুত!</strong>
+          </div>
+        `;
+      }
+
+      const items = ord.items || [];
+      const itemsListHtml = items.map(it =>
+        `<div style="display:flex; justify-content:space-between; font-size:12.5px; padding:3px 0; border-bottom:1px dashed #cbd5e1;">
+          <span>• <b>${it.productName || it.name}</b> (${it.cartons || 0} কার্টন ${it.pieces || 0} পিস${it.bonus ? ' + ' + it.bonus + ' ফ্রি' : ''})</span>
+          <span><b>৳${it.lineTotal || it.total || 0}</b></span>
+        </div>`
+      ).join('');
+
+      const totalAmt = ord.netTotal || ord.total || ord.grandTotal || 0;
+      const latestTag = index === 0 ? '<span style="background:#0284c7; color:#fff; font-size:10.5px; padding:2px 6px; border-radius:10px; margin-left:6px;">সর্বশেষ</span>' : '';
+
+      return `
+        <div style="background:${cardBg}; border:1.5px solid ${cardBorder}; border-left:6px solid ${cardBorder}; border-radius:9px; padding:12px; margin-bottom:12px;">
+          <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:6px;">
+            <div>
+              <strong style="font-size:14.5px; color:#0f172a;">অর্ডার #${oid}</strong>${latestTag}
+              <span style="font-size:12px; color:#475569; margin-left:6px;">📅 ${ord.date || ''} ${ord.time || ord.capturedAt || ''}</span>
+            </div>
+            <strong style="font-size:15px; color:#0284c7;">মোট বিল: ৳${totalAmt}</strong>
+          </div>
+          ${statusBanner}
+          <div style="background:#ffffff; border-radius:6px; padding:8px; margin-top:8px; border:1px solid #e2e8f0;">
+            ${itemsListHtml || '<small style="color:#64748b;">কোনো আইটেম নেই</small>'}
+          </div>
+        </div>
+      `;
+    }).join('');
+
+    trackerBox.innerHTML = `
+      <div style="display:flex; justify-content:space-between; align-items:center; border-bottom:2px solid #e2e8f0; padding-bottom:8px; margin-bottom:12px;">
+        <strong style="font-size:16px; color:#0369a1;">📋 আমার সর্বশেষ ৩টি অর্ডারের অবস্থা</strong>
+        <button type="button" onclick="renderShopkeeperPortalOrderTracker()" style="background:#0284c7; color:#fff; border:none; border-radius:6px; padding:6px 12px; font-size:12.5px; font-weight:bold; cursor:pointer;">🔄 রিফ্রেশ</button>
+      </div>
+      ${cardsHtml}
+    `;
+  };
+
+  // ৫. ক্লাউড মার্জ ফাংশনেও স্ট্যাটাস অগ্রাধিকার লক যুক্ত করা
+  const prevMergeLock = window.iceMergeCloudDataSafely;
+  window.iceMergeCloudDataSafely = function(cloudDB) {
+    const changed = (typeof prevMergeLock === 'function') ? prevMergeLock(cloudDB) : false;
+    if (cloudDB && Array.isArray(cloudDB.archivedShopOrders)) {
+      lockOrderStatusesAcrossDB(cloudDB.archivedShopOrders);
+    }
+    return changed;
+  };
+
+  setTimeout(renderShopkeeperPortalOrderTracker, 1200);
+})();
+</script>
 
 </body>
 </html>
