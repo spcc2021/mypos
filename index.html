@@ -36296,6 +36296,75 @@ setTimeout(function initIceCreamModuleFinal() {
   setTimeout(keepCleanButtonRockSolid, 300);
 })();
 </script>
+<!-- ==================== ০-মিলিসেকেন্ড MutationObserver ফিক্স: '🗑️ মুছুন' বাটন কখনোই হারাবে না ==================== -->
+<script>
+(function zeroDelayObserverForDeleteButtons() {
+  function syncAllDeleteButtonsInstantly() {
+    const panel = document.getElementById('ice-owner-shop-orders-panel');
+    if (!panel) return;
+
+    // ১. ওপরের কুইক-ডেট বারে '🧹 পুরোনো লগ মুছুন' বাটন নিশ্চিত করা
+    const qBar = document.getElementById('iom-quick-date-bar');
+    if (qBar && !document.getElementById('iom-bulk-clean-btn') && typeof window.iomBulkCleanOldOrders === 'function') {
+      const cleanBtn = document.createElement('button');
+      cleanBtn.id = 'iom-bulk-clean-btn';
+      cleanBtn.type = 'button';
+      cleanBtn.className = 'btn btn-danger btn-sm';
+      cleanBtn.style.cssText = 'padding:4px 9px; font-size:11.5px; font-weight:bold;';
+      cleanBtn.innerHTML = '🧹 পুরোনো লগ মুছুন';
+      cleanBtn.onclick = window.iomBulkCleanOldOrders;
+      qBar.appendChild(cleanBtn);
+    }
+
+    // ২. প্রতিটি সম্পন্ন বা বাতিল কার্ডে '🗑️ মুছুন' বাটন তাৎক্ষণিক বসিয়ে দেওয়া
+    if (typeof window.iomSafeDeleteSingleOrder !== 'function') return;
+
+    panel.querySelectorAll('.iom-card').forEach(card => {
+      if (card.querySelector('.iom-safe-del-single-btn')) return;
+
+      const isFinished = card.classList.contains('st-completed') ||
+                         card.classList.contains('st-rejected') ||
+                         card.classList.contains('st-cancelled_by_shop');
+      if (!isFinished) return;
+
+      const idMatch = (card.innerText || '').match(/#(ORD-[A-Za-z0-9_-]+|[A-Za-z0-9_-]+)/);
+      if (!idMatch) return;
+      const ordId = idMatch[1];
+
+      const actionRow = card.querySelector('div:last-child');
+      if (!actionRow) return;
+
+      const delBtn = document.createElement('button');
+      delBtn.type = 'button';
+      delBtn.className = 'btn btn-danger btn-sm iom-safe-del-single-btn';
+      delBtn.style.marginLeft = 'auto';
+      delBtn.innerHTML = '🗑️ মুছুন';
+      delBtn.onclick = function() {
+        window.iomSafeDeleteSingleOrder(ordId);
+      };
+      actionRow.appendChild(delBtn);
+    });
+  }
+
+  // প্যানেলের DOM-এ যেকোনো পরিবর্তন হওয়া মাত্রই ০-মিলিসেকেন্ডে বাটন বসানো
+  const observer = new MutationObserver(function() {
+    syncAllDeleteButtonsInstantly();
+  });
+
+  function attachInstantObserver() {
+    const panel = document.getElementById('ice-owner-shop-orders-panel');
+    if (panel) {
+      observer.disconnect();
+      observer.observe(panel, { childList: true, subtree: true });
+      syncAllDeleteButtonsInstantly();
+    } else {
+      setTimeout(attachInstantObserver, 300);
+    }
+  }
+
+  attachInstantObserver();
+})();
+</script>
 
 </body>
 </html>
