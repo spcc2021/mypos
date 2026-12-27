@@ -35228,6 +35228,571 @@ setTimeout(function initIceCreamModuleFinal() {
   }, 1300);
 })();
 </script>
+<!-- ==================== মালিকের পূর্ণাঙ্গ অনলাইন অর্ডার ও ডেলিভারি কন্ট্রোল সিস্টেম (iceDB.shopOrders) ==================== -->
+<style>
+  #ice-owner-shop-orders-panel {
+    background: #ffffff !important;
+    border: 2px solid #0284c7 !important;
+    border-radius: 12px !important;
+    padding: 14px !important;
+    margin-bottom: 16px !important;
+    box-shadow: 0 4px 12px rgba(2, 132, 199, 0.12) !important;
+  }
+  .iom-status-tabs {
+    display: flex;
+    gap: 6px;
+    flex-wrap: wrap;
+    margin: 10px 0;
+  }
+  .iom-st-btn {
+    padding: 6px 11px;
+    border-radius: 8px;
+    border: 1px solid #cbd5e1;
+    background: #f8fafc;
+    color: #334155;
+    font-size: 12.5px;
+    font-weight: 700;
+    cursor: pointer;
+  }
+  .iom-st-btn.active {
+    background: #0284c7;
+    color: #ffffff;
+    border-color: #0284c7;
+  }
+  .iom-filter-bar {
+    display: grid;
+    grid-template-columns: 2fr 1fr 1fr auto;
+    gap: 8px;
+    margin-bottom: 12px;
+  }
+  @media (max-width: 768px) {
+    .iom-filter-bar { grid-template-columns: 1fr; }
+  }
+  .iom-card {
+    background: #f8fafc;
+    border: 1px solid #cbd5e1;
+    border-left: 5px solid #0284c7;
+    border-radius: 9px;
+    padding: 11px 13px;
+    margin-bottom: 10px;
+  }
+  .iom-card.st-pending_owner { border-left-color: #f59e0b; background: #fffbeb; }
+  .iom-card.st-approved_for_van { border-left-color: #0284c7; background: #f0f9ff; }
+  .iom-card.st-completed { border-left-color: #16a34a; background: #f0fdf4; }
+  .iom-card.st-rejected, .iom-card.st-cancelled_by_shop { border-left-color: #dc2626; background: #fef2f2; }
+</style>
+
+<!-- অর্ডার এডিট (মাল কমানো/বাড়ানো/যোগ-বাদ) মডাল -->
+<div id="iom-order-edit-modal" style="display:none; position:fixed; inset:0; background:rgba(15,23,42,0.75); z-index:999999; align-items:center; justify-content:center; padding:12px;">
+  <div style="background:#ffffff; border-radius:12px; width:100%; max-width:560px; max-height:90vh; overflow-y:auto; padding:16px; box-shadow:0 15px 35px rgba(0,0,0,0.35);">
+    <div style="display:flex; justify-content:space-between; align-items:center; border-bottom:2px solid #e2e8f0; padding-bottom:8px; margin-bottom:10px;">
+      <h3 style="margin:0; font-size:17px; color:#0369a1;">✏️ অর্ডারের পণ্য ও পরিমাণ পরিবর্তন করুন</h3>
+      <button type="button" class="btn btn-danger btn-sm" onclick="document.getElementById('iom-order-edit-modal').style.display='none'">✕</button>
+    </div>
+
+    <div id="iom-edit-header-info" style="font-size:13px; background:#f1f5f9; padding:8px 10px; border-radius:6px; margin-bottom:10px;"></div>
+
+    <!-- নতুন আইসক্রিম যোগ করার বার -->
+    <div style="display:grid; grid-template-columns: 2fr 0.8fr 0.8fr auto; gap:6px; background:#eff6ff; padding:8px; border-radius:8px; border:1px solid #bfdbfe; margin-bottom:10px;">
+      <select id="iom-edit-new-prod" style="font-size:13px;"></select>
+      <input type="number" id="iom-edit-new-carton" value="1" min="0" placeholder="কার্টন" style="font-size:13px;">
+      <input type="number" id="iom-edit-new-piece" value="0" min="0" placeholder="পিস" style="font-size:13px;">
+      <button type="button" class="btn btn-primary btn-sm" onclick="iomAddProductToOrderEdit()">➕ যোগ</button>
+    </div>
+
+    <div style="overflow-x:auto;">
+      <table style="width:100%; border-collapse:collapse; font-size:12.5px; background:#fff;">
+        <thead>
+          <tr style="background:#f1f5f9;">
+            <th style="padding:6px; text-align:left;">প্রোডাক্ট</th>
+            <th style="padding:6px; text-align:center;">কার্টন</th>
+            <th style="padding:6px; text-align:center;">পিস</th>
+            <th style="padding:6px; text-align:center;">ফ্রি</th>
+            <th style="padding:6px; text-align:right;">টাকা</th>
+            <th style="padding:6px;">বাদ</th>
+          </tr>
+        </thead>
+        <tbody id="iom-edit-items-body"></tbody>
+      </table>
+    </div>
+
+    <div style="display:flex; justify-content:space-between; align-items:center; background:#dcfce7; padding:9px 12px; border-radius:8px; margin-top:10px; font-weight:800; color:#15803d; font-size:15px;">
+      <span>আপডেটকৃত মোট অর্ডার মূল্য:</span>
+      <span id="iom-edit-total-show">৳ 0</span>
+    </div>
+
+    <div style="margin-top:10px;">
+      <label style="font-size:12px; font-weight:bold; color:#334155;">দোকানদারের জন্য পরিবর্তনের কারণ / নোট (ঐচ্ছিক):</label>
+      <input type="text" id="iom-edit-owner-note" placeholder="যেমন: স্টক কম থাকায় ভ্যানিলা ৩ কার্টনের বদলে ২ কার্টন দেওয়া হলো" style="margin-top:4px;">
+    </div>
+
+    <div style="display:flex; gap:8px; margin-top:12px;">
+      <button type="button" class="btn btn-success" style="flex:2; justify-content:center;" onclick="iomSaveOrderEditChanges()">💾 পরিবর্তন সেভ করুন</button>
+      <button type="button" class="btn btn-danger" style="flex:1; justify-content:center;" onclick="document.getElementById('iom-order-edit-modal').style.display='none'">বাতিল</button>
+    </div>
+  </div>
+</div>
+
+<script>
+(function initFullOwnerOrderControlForIceDB() {
+  let activeFilterStatus = 'all';
+  let editingOrderId = null;
+  let editingItemsBuffer = [];
+
+  window.iomSetOwnerFilter = function(statusKey) {
+    activeFilterStatus = statusKey;
+    if (typeof window.iceRenderOwnerShopOrdersPanel === 'function') {
+      window.iceRenderOwnerShopOrdersPanel();
+    }
+  };
+
+  // ১. মালিকের পূর্ণাঙ্গ অর্ডার কন্ট্রোল প্যানেল রেন্ডার (কখনো মুছবে না)
+  window.iceRenderOwnerShopOrdersPanel = function() {
+    const iceTab = document.getElementById('icecream-tab');
+    if (!iceTab || typeof window.iceDB === 'undefined') return;
+
+    let panel = document.getElementById('ice-owner-shop-orders-panel');
+    if (!panel) {
+      panel = document.createElement('div');
+      panel.id = 'ice-owner-shop-orders-panel';
+      const mount = document.getElementById('ice-subtabs-mount');
+      if (mount) iceTab.insertBefore(panel, mount);
+      else iceTab.prepend(panel);
+    }
+
+    if (typeof iceUserRole === 'undefined' || iceUserRole !== 'owner') {
+      panel.style.display = 'none';
+      return;
+    }
+
+    panel.style.display = 'block';
+    if (!Array.isArray(iceDB.shopOrders)) iceDB.shopOrders = [];
+
+    const allOrders = iceDB.shopOrders;
+    const staffList = (iceDB.staffUsers || []).filter(s => s.active !== false);
+
+    // কাউন্টার হিসাব
+    const counts = {
+      all: allOrders.length,
+      pending_owner: allOrders.filter(o => o.status === 'pending_owner').length,
+      approved_for_van: allOrders.filter(o => o.status === 'approved_for_van').length,
+      completed: allOrders.filter(o => o.status === 'completed').length,
+      cancelled: allOrders.filter(o => o.status === 'rejected' || o.status === 'cancelled_by_shop').length
+    };
+
+    // বর্তমান সার্চ ও তারিখ ফিল্টার মান সংরক্ষণ
+    const prevSearch = document.getElementById('iom-q-search')?.value || '';
+    const prevDate = document.getElementById('iom-q-date')?.value || '';
+    const prevVan = document.getElementById('iom-q-van')?.value || '';
+
+    const filtered = allOrders.filter(o => {
+      if (activeFilterStatus === 'cancelled') {
+        if (o.status !== 'rejected' && o.status !== 'cancelled_by_shop') return false;
+      } else if (activeFilterStatus !== 'all') {
+        if (o.status !== activeFilterStatus) return false;
+      }
+      if (prevDate && !(o.date || '').includes(prevDate)) return false;
+      if (prevVan && (o.assignedVanMan || '') !== prevVan) return false;
+      if (prevSearch) {
+        const hay = `${o.orderId} ${o.customerName} ${o.customerPhone} ${o.customerRoute} ${o.assignedVanMan || ''}`.toLowerCase();
+        if (!hay.includes(prevSearch.toLowerCase().trim())) return false;
+      }
+      return true;
+    });
+
+    const vanFilterOpts = '<option value="">সব ডেলিভারিম্যান</option>' +
+      (iceDB.staffUsers || []).map(s => `<option value="${s.name}" ${prevVan === s.name ? 'selected' : ''}>🚐 ${s.name}</option>`).join('');
+
+    const cardsHtml = filtered.map(o => {
+      let statusBadge = '<span class="ice-badge ib-yellow">⏳ পেন্ডিং (নতুন অর্ডার)</span>';
+      if (o.status === 'approved_for_van') statusBadge = `<span class="ice-badge ib-blue">🚚 ডেলিভারিতে আছে (${o.assignedVanMan})</span>`;
+      else if (o.status === 'completed') statusBadge = `<span class="ice-badge ib-green">✅ ডেলিভারি সম্পন্ন (${o.assignedVanMan || 'অফিস'})</span>`;
+      else if (o.status === 'rejected') statusBadge = `<span class="ice-badge ib-red">❌ মালিক কর্তৃক বাতিল</span>`;
+      else if (o.status === 'cancelled_by_shop') statusBadge = `<span class="ice-badge ib-red">❌ দোকানদার কর্তৃক বাতিল</span>`;
+
+      const defaultMan = o.assignedVanMan ||
+        staffList.find(s => (s.route || '').trim() === (o.customerRoute || '').trim())?.name ||
+        (staffList[0]?.name || '');
+
+      const staffOptions = (staffList.length > 0
+        ? staffList.map(s => `<option value="${s.name}" ${s.name === defaultMan ? 'selected' : ''}>🚐 ${s.name} (${s.route || 'সব রুট'})</option>`).join('')
+        : '') + `<option value="সরাসরি কাউন্টার" ${defaultMan === 'সরাসরি কাউন্টার' ? 'selected' : ''}>🏪 সরাসরি কাউন্টার</option>`;
+
+      const itemsSummary = (o.items || []).map(i =>
+        `<b>${i.productName}</b> (${i.cartons}কা ${i.pieces}পি${i.bonus > 0 ? ` +${i.bonus}ফ্রি` : ''} = ৳${i.lineTotal})`
+      ).join(', ');
+
+      // অবস্থা অনুযায়ী কন্ট্রোল বাটনসমূহ
+      let actionControls = '';
+      if (o.status === 'pending_owner') {
+        actionControls = `
+          <select id="assign-van-${o.orderId}" style="max-width:215px; padding:6px 8px; font-size:12.5px; font-weight:bold;">${staffOptions}</select>
+          <button type="button" class="btn btn-success btn-sm" onclick="iceApproveShopOrderForVan('${o.orderId}')">✅ কনফার্ম ও ডেলিভারিম্যান দিন</button>
+          <button type="button" class="btn btn-warning btn-sm" onclick="iomOpenOrderEditModal('${o.orderId}')">✏️ এডিট (কমান/বাড়ান)</button>
+          <button type="button" class="btn btn-primary btn-sm" onclick="iceLoadOrderIntoBillingCart('${o.orderId}')">🧾 নিজে বিল করুন</button>
+          <button type="button" class="btn btn-danger btn-sm" onclick="iomCancelOrderWithReason('${o.orderId}')">❌ ক্যান্সেল</button>
+        `;
+      } else if (o.status === 'approved_for_van') {
+        actionControls = `
+          <select id="shift-van-${o.orderId}" style="max-width:215px; padding:6px 8px; font-size:12.5px; font-weight:bold;">${staffOptions}</select>
+          <button type="button" class="btn btn-warning btn-sm" onclick="iomShiftDeliveryman('${o.orderId}')">🔄 ডেলিভারিম্যান শিফট</button>
+          <button type="button" class="btn btn-warning btn-sm" onclick="iomOpenOrderEditModal('${o.orderId}')">✏️ এডিট (কমান/বাড়ান)</button>
+          <button type="button" class="btn btn-primary btn-sm" onclick="iceLoadOrderIntoBillingCart('${o.orderId}')">🧾 সরাসরি বিল করুন</button>
+          <button type="button" class="btn btn-danger btn-sm" onclick="iomCancelOrderWithReason('${o.orderId}')">❌ ক্যান্সেল</button>
+        `;
+      } else if (o.status === 'rejected' || o.status === 'cancelled_by_shop') {
+        actionControls = `
+          <button type="button" class="btn btn-success btn-sm" onclick="iomRestoreCancelledOrder('${o.orderId}')">♻️ পুনরায় চালু করুন</button>
+          <button type="button" class="btn btn-primary btn-sm" onclick="iomReorderAsNew('${o.orderId}')">🔄 রি-অর্ডার (নতুন অর্ডার)</button>
+        `;
+      } else if (o.status === 'completed') {
+        actionControls = `
+          <button type="button" class="btn btn-primary btn-sm" onclick="iomReorderAsNew('${o.orderId}')">🔄 পুনরায় অর্ডার (Re-order)</button>
+        `;
+      }
+
+      const logsHtml = (Array.isArray(o.ownerLogs) && o.ownerLogs.length > 0)
+        ? `<div style="font-size:11.5px; color:#475569; background:rgba(255,255,255,0.75); padding:4px 8px; border-radius:5px; margin-top:6px; border-left:3px solid #64748b;">
+             <b>📋 ইতিহাস:</b> ${o.ownerLogs.slice(-2).join(' | ')}
+           </div>`
+        : '';
+
+      return `
+        <div class="iom-card st-${o.status}">
+          <div style="display:flex; justify-content:space-between; align-items:flex-start; flex-wrap:wrap; gap:6px; margin-bottom:6px;">
+            <div>
+              <strong style="font-size:14.5px; color:#0f172a;">🏪 ${o.customerName}</strong>
+              <span class="ice-badge ib-purple" style="margin-left:4px;">${o.customerRoute || 'সাধারণ রুট'}</span>
+              <span style="font-size:12px; color:#475569; margin-left:4px;">#${o.orderId} | 📞 ${o.customerPhone} | 🕒 ${o.date} ${o.time || ''}</span>
+            </div>
+            <div style="text-align:right;">
+              ${statusBadge}
+              <div style="font-size:15px; font-weight:800; color:#15803d; margin-top:3px;">মোট: ৳${o.totalAmount}</div>
+            </div>
+          </div>
+
+          <div style="font-size:13px; color:#1e293b; margin-bottom:6px;">
+            📦 <b>আইটেম:</b> ${itemsSummary}
+            ${o.note ? `<br><span style="color:#b45309;">📝 দোকানদার নোট: ${o.note}</span>` : ''}
+            ${o.ownerNote ? `<br><span style="color:#0369a1; font-weight:bold;">📢 মালিকের আপডেট নোট: ${o.ownerNote}</span>` : ''}
+            ${o.cancelReason ? `<br><span style="color:#dc2626; font-weight:bold;">❌ বাতিলের কারণ: ${o.cancelReason}</span>` : ''}
+          </div>
+
+          ${logsHtml}
+
+          <div style="display:flex; gap:6px; align-items:center; flex-wrap:wrap; margin-top:8px; padding-top:8px; border-top:1px dashed #cbd5e1;">
+            ${actionControls}
+          </div>
+        </div>
+      `;
+    }).join('');
+
+    panel.innerHTML = `
+      <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
+        <h2 style="margin:0; font-size:17px; color:#0369a1;">📦 দোকানদার অনলাইন অর্ডার ও ডেলিভারি কন্ট্রোল প্যানেল (${allOrders.length} টি)</h2>
+        <span style="font-size:12px; color:#475569;">কনফার্ম করার পরও সব অর্ডার এখানে স্থায়ীভাবে নিয়ন্ত্রণ করতে পারবেন</span>
+      </div>
+
+      <div class="iom-status-tabs">
+        <button type="button" class="iom-st-btn ${activeFilterStatus === 'all' ? 'active' : ''}" onclick="iomSetOwnerFilter('all')">সব অর্ডার (${counts.all})</button>
+        <button type="button" class="iom-st-btn ${activeFilterStatus === 'pending_owner' ? 'active' : ''}" onclick="iomSetOwnerFilter('pending_owner')">⏳ পেন্ডিং (${counts.pending_owner})</button>
+        <button type="button" class="iom-st-btn ${activeFilterStatus === 'approved_for_van' ? 'active' : ''}" onclick="iomSetOwnerFilter('approved_for_van')">🚚 ডেলিভারিতে (${counts.approved_for_van})</button>
+        <button type="button" class="iom-st-btn ${activeFilterStatus === 'completed' ? 'active' : ''}" onclick="iomSetOwnerFilter('completed')">✅ সম্পন্ন (${counts.completed})</button>
+        <button type="button" class="iom-st-btn ${activeFilterStatus === 'cancelled' ? 'active' : ''}" onclick="iomSetOwnerFilter('cancelled')">❌ বাতিল (${counts.cancelled})</button>
+      </div>
+
+      <div class="iom-filter-bar">
+        <input type="text" id="iom-q-search" value="${prevSearch}" placeholder="🔍 দোকানের নাম, মোবাইল, রুট বা অর্ডার ID লিখুন..." oninput="iceRenderOwnerShopOrdersPanel()">
+        <input type="date" id="iom-q-date" value="${prevDate}" onchange="iceRenderOwnerShopOrdersPanel()">
+        <select id="iom-q-van" onchange="iceRenderOwnerShopOrdersPanel()">${vanFilterOpts}</select>
+        <button type="button" class="btn btn-warning btn-sm" onclick="document.getElementById('iom-q-search').value=''; document.getElementById('iom-q-date').value=''; document.getElementById('iom-q-van').value=''; iceRenderOwnerShopOrdersPanel();">রিসেট</button>
+      </div>
+
+      <div style="max-height:520px; overflow-y:auto; padding-right:2px;">
+        ${cardsHtml || '<div style="text-align:center; padding:18px; color:#64748b; background:#f8fafc; border-radius:8px;">এই ফিল্টারে কোনো অর্ডার পাওয়া যায়নি।</div>'}
+      </div>
+    `;
+
+    // সার্চ বক্সে টাইপ করলে কার্সর ঠিক রাখা
+    if (document.activeElement && document.activeElement.id === 'iom-q-search') {
+      const inp = document.getElementById('iom-q-search');
+      if (inp) { inp.focus(); inp.setSelectionRange(inp.value.length, inp.value.length); }
+    }
+  };
+
+  // ২. অর্ডার এডিট (কার্টন/পিস কমানো-বাড়ানো বা নতুন পণ্য যোগ)
+  window.iomOpenOrderEditModal = function(orderId) {
+    const ord = (iceDB.shopOrders || []).find(o => o.orderId === orderId);
+    if (!ord) return;
+
+    editingOrderId = orderId;
+    editingItemsBuffer = JSON.parse(JSON.stringify(ord.items || []));
+
+    document.getElementById('iom-edit-header-info').innerHTML = `
+      <b>দোকান:</b> ${ord.customerName} (${ord.customerRoute || 'সাধারণ'}) | <b>অর্ডার:</b> #${ord.orderId}
+    `;
+    document.getElementById('iom-edit-owner-note').value = ord.ownerNote || '';
+
+    const prodSel = document.getElementById('iom-edit-new-prod');
+    prodSel.innerHTML = '<option value="">+ নতুন আইসক্রিম যোগ করুন...</option>' +
+      (iceDB.products || []).map(p => `<option value="${p.id}">${p.name} (৳${p.sellCarton}/কা | ৳${p.sellPiece}/পি)</option>`).join('');
+
+    iomRenderEditItemsTable();
+    document.getElementById('iom-order-edit-modal').style.display = 'flex';
+  };
+
+  window.iomRenderEditItemsTable = function() {
+    const tbody = document.getElementById('iom-edit-items-body');
+    if (!tbody) return;
+
+    let grandTotal = 0;
+    tbody.innerHTML = editingItemsBuffer.map((it, idx) => {
+      const prod = (iceDB.products || []).find(p => Number(p.id) === Number(it.productId));
+      const ppc = prod ? Number(prod.ppc) : (Number(it.ppc) || 1);
+      const sellCarton = prod ? Number(prod.sellCarton) : 0;
+      const sellPiece = prod ? Number(prod.sellPiece) : 0;
+
+      const cartons = Math.max(0, Number(it.cartons) || 0);
+      const pieces = Math.max(0, Number(it.pieces) || 0);
+      const bonus = (prod && typeof iceCalculateBonus === 'function') ? iceCalculateBonus(prod.id, cartons) : (Number(it.bonus) || 0);
+      const totalPieces = (cartons * ppc) + pieces + bonus;
+      const lineTotal = prod ? ((cartons * sellCarton) + (pieces * sellPiece)) : (Number(it.lineTotal) || 0);
+
+      it.bonus = bonus;
+      it.totalPieces = totalPieces;
+      it.lineTotal = lineTotal;
+      it.effectiveRate = totalPieces > 0 ? (lineTotal / totalPieces) : 0;
+      grandTotal += lineTotal;
+
+      return `
+        <tr style="border-bottom:1px solid #e2e8f0;">
+          <td style="padding:6px;"><b>${it.productName}</b></td>
+          <td style="padding:6px; text-align:center;">
+            <input type="number" value="${cartons}" min="0" style="width:55px; padding:4px; text-align:center;" onchange="iomUpdateEditItemQty(${idx}, 'cartons', this.value)">
+          </td>
+          <td style="padding:6px; text-align:center;">
+            <input type="number" value="${pieces}" min="0" style="width:55px; padding:4px; text-align:center;" onchange="iomUpdateEditItemQty(${idx}, 'pieces', this.value)">
+          </td>
+          <td style="padding:6px; text-align:center; color:#15803d; font-weight:bold;">+${bonus}</td>
+          <td style="padding:6px; text-align:right; font-weight:bold;">৳${lineTotal}</td>
+          <td style="padding:6px; text-align:center;">
+            <button type="button" class="btn btn-danger btn-sm" onclick="editingItemsBuffer.splice(${idx}, 1); iomRenderEditItemsTable();">✕</button>
+          </td>
+        </tr>
+      `;
+    }).join('') || '<tr><td colspan="6" style="text-align:center; padding:10px; color:#64748b;">কোনো আইটেম নেই</td></tr>';
+
+    document.getElementById('iom-edit-total-show').innerText = '৳ ' + grandTotal;
+  };
+
+  window.iomUpdateEditItemQty = function(idx, field, val) {
+    if (!editingItemsBuffer[idx]) return;
+    editingItemsBuffer[idx][field] = Math.max(0, parseInt(val, 10) || 0);
+    if (editingItemsBuffer[idx].cartons === 0 && editingItemsBuffer[idx].pieces === 0) {
+      if (confirm(`"${editingItemsBuffer[idx].productName}"-এর পরিমাণ ০ হয়েছে। এটি কি বাদ দেবেন?`)) {
+        editingItemsBuffer.splice(idx, 1);
+      }
+    }
+    iomRenderEditItemsTable();
+  };
+
+  window.iomAddProductToOrderEdit = function() {
+    const prodId = parseInt(document.getElementById('iom-edit-new-prod').value, 10);
+    const cartons = parseInt(document.getElementById('iom-edit-new-carton').value, 10) || 0;
+    const pieces = parseInt(document.getElementById('iom-edit-new-piece').value, 10) || 0;
+    const prod = (iceDB.products || []).find(p => Number(p.id) === prodId);
+
+    if (!prod || (cartons <= 0 && pieces <= 0)) {
+      return alert('⚠️ আইসক্রিম এবং কার্টন/পিসের সংখ্যা দিন!');
+    }
+
+    const existing = editingItemsBuffer.find(i => Number(i.productId) === prod.id);
+    if (existing) {
+      existing.cartons = (Number(existing.cartons) || 0) + cartons;
+      existing.pieces = (Number(existing.pieces) || 0) + pieces;
+    } else {
+      editingItemsBuffer.push({
+        productId: prod.id,
+        productName: prod.name,
+        ppc: prod.ppc,
+        cartons,
+        pieces,
+        bonus: 0,
+        totalPieces: 0,
+        lineTotal: 0,
+        effectiveRate: 0
+      });
+    }
+    document.getElementById('iom-edit-new-prod').value = '';
+    iomRenderEditItemsTable();
+  };
+
+  window.iomSaveOrderEditChanges = function() {
+    const ord = (iceDB.shopOrders || []).find(o => o.orderId === editingOrderId);
+    if (!ord) return;
+    if (editingItemsBuffer.length === 0) {
+      return alert('⚠️ অর্ডারে কমপক্ষে ১টি পণ্য থাকতে হবে! পুরো অর্ডার বাতিল করতে চাইলে ক্যান্সেল বাটন চাপুন।');
+    }
+
+    const newTotal = editingItemsBuffer.reduce((s, i) => s + (Number(i.lineTotal) || 0), 0);
+    const note = document.getElementById('iom-edit-owner-note').value.trim();
+
+    ord.items = JSON.parse(JSON.stringify(editingItemsBuffer));
+    ord.totalAmount = newTotal;
+    if (note) ord.ownerNote = note;
+    if (!Array.isArray(ord.ownerLogs)) ord.ownerLogs = [];
+    ord.ownerLogs.push(`${new Date().toLocaleTimeString('bn-BD', { hour: '2-digit', minute: '2-digit' })} - মালিক অর্ডার এডিট করেছেন (নতুন বিল: ৳${newTotal})`);
+
+    document.getElementById('iom-order-edit-modal').style.display = 'none';
+    if (typeof window.iceSaveDB === 'function') window.iceSaveDB();
+    alert('✅ অর্ডারের পণ্য ও পরিমাণ সফলভাবে আপডেট হয়েছে!');
+  };
+
+  // ৩. এক ডেলিভারিম্যান থেকে অন্যজনকে তাৎক্ষণিক শিফট (Transfer)
+  window.iomShiftDeliveryman = function(orderId) {
+    const ord = (iceDB.shopOrders || []).find(o => o.orderId === orderId);
+    if (!ord) return;
+
+    const newMan = document.getElementById('shift-van-' + orderId)?.value || '';
+    if (!newMan) return alert('⚠️ নতুন ডেলিভারিম্যান নির্বাচন করুন!');
+    if (newMan === ord.assignedVanMan) {
+      return alert(`ℹ️ এই অর্ডারটি ইতিমধ্যেই "${newMan}"-এর কাছেই আছে! অন্য ডেলিভারিম্যান সিলেক্ট করে শিফট চাপুন।`);
+    }
+
+    const reason = prompt(`"${ord.assignedVanMan}" থেকে "${newMan}"-এর কাছে অর্ডারটি কেন শিফট করছেন?\nকারণ লিখুন (ঐচ্ছিক):`, 'আগের ডেলিভারিম্যান ব্যস্ত / মাল দিতে পারছেন না');
+    if (reason === null) return;
+
+    const oldMan = ord.assignedVanMan || 'কেউ না';
+    ord.assignedVanMan = newMan;
+    ord.status = 'approved_for_van';
+    if (!Array.isArray(ord.ownerLogs)) ord.ownerLogs = [];
+    ord.ownerLogs.push(`${new Date().toLocaleTimeString('bn-BD', { hour: '2-digit', minute: '2-digit' })} - শিফট: ${oldMan} ➔ ${newMan}${reason.trim() ? ' (' + reason.trim() + ')' : ''}`);
+
+    if (typeof window.iceSaveDB === 'function') window.iceSaveDB();
+    alert(`🔄 অর্ডার #${ord.orderId} সফলভাবে "${oldMan}" থেকে "${newMan}"-এর মোবাইলে শিফট করা হয়েছে!`);
+  };
+
+  // ৪. কারণসহ ক্যান্সেল, পুনরায় চালু ও রি-অর্ডার
+  window.iomCancelOrderWithReason = function(orderId) {
+    const ord = (iceDB.shopOrders || []).find(o => o.orderId === orderId);
+    if (!ord) return;
+
+    const reason = prompt(`"${ord.customerName}"-এর অর্ডার (#${ord.orderId}) কেন বাতিল করছেন?\nকারণ লিখুন:`, 'স্টক নেই / দোকানদারের অনুরোধে বাতিল');
+    if (reason === null) return;
+
+    ord.status = 'rejected';
+    ord.cancelReason = reason.trim() || 'মালিক কর্তৃক বাতিল';
+    if (!Array.isArray(ord.ownerLogs)) ord.ownerLogs = [];
+    ord.ownerLogs.push(`${new Date().toLocaleTimeString('bn-BD', { hour: '2-digit', minute: '2-digit' })} - বাতিল (${ord.cancelReason})`);
+
+    if (typeof window.iceSaveDB === 'function') window.iceSaveDB();
+    alert('❌ অর্ডারটি বাতিল করা হয়েছে (বাতিল ট্যাবে সংরক্ষিত থাকবে)।');
+  };
+
+  window.iomRestoreCancelledOrder = function(orderId) {
+    const ord = (iceDB.shopOrders || []).find(o => o.orderId === orderId);
+    if (!ord) return;
+    if (!confirm(`বাতিল হওয়া অর্ডার #${ord.orderId} পুনরায় চালু (পেন্ডিং) করতে চান?`)) return;
+
+    ord.status = 'pending_owner';
+    delete ord.cancelReason;
+    if (!Array.isArray(ord.ownerLogs)) ord.ownerLogs = [];
+    ord.ownerLogs.push(`${new Date().toLocaleTimeString('bn-BD', { hour: '2-digit', minute: '2-digit' })} - বাতিল অর্ডার পুনরায় চালু করা হয়েছে`);
+
+    if (typeof window.iceSaveDB === 'function') window.iceSaveDB();
+    alert('✅ অর্ডারটি আবার পেন্ডিং তালিকায় ফেরত এসেছে!');
+  };
+
+  window.iomReorderAsNew = function(orderId) {
+    const oldOrd = (iceDB.shopOrders || []).find(o => o.orderId === orderId);
+    if (!oldOrd) return;
+    if (!confirm(`"${oldOrd.customerName}"-এর এই অর্ডারটি হুবহু নতুন অর্ডার হিসেবে তৈরি করতে চান?`)) return;
+
+    const todayStr = (typeof iceTodayStr === 'function') ? iceTodayStr() : new Date().toISOString().split('T')[0];
+    const timeStr = new Date().toLocaleTimeString('bn-BD', { hour: '2-digit', minute: '2-digit' });
+    const newId = 'ORD-' + Date.now().toString().slice(-6);
+
+    const newOrd = {
+      orderId: newId,
+      date: todayStr,
+      time: timeStr,
+      customerId: oldOrd.customerId,
+      customerName: oldOrd.customerName,
+      customerPhone: oldOrd.customerPhone || '',
+      customerRoute: oldOrd.customerRoute || '',
+      items: JSON.parse(JSON.stringify(oldOrd.items || [])),
+      totalAmount: Number(oldOrd.totalAmount || 0),
+      note: oldOrd.note || '',
+      status: 'pending_owner',
+      assignedVanMan: '',
+      ownerLogs: [`${timeStr} - পুরোনো অর্ডার (#${oldOrd.orderId}) থেকে রি-অর্ডার তৈরি হয়েছে`]
+    };
+
+    iceDB.shopOrders.unshift(newOrd);
+    if (typeof window.iceSaveDB === 'function') window.iceSaveDB();
+    alert(`🔄 নতুন রি-অর্ডার (#${newId}) তৈরি হয়েছে!`);
+  };
+
+  // ৫. দোকানদার পোর্টালে (?shop) মালিকের আপডেট নোট ও রি-অর্ডার বাটন যুক্ত করা
+  function enhanceShopkeeperOrdersWithReorderAndNotes() {
+    const rockBox = document.getElementById('sp-rock-solid-orders-box');
+    if (!rockBox || typeof window.iceDB === 'undefined') return;
+
+    const savedId = sessionStorage.getItem('ice_shop_portal_cust_id');
+    if (!savedId) return;
+
+    const myOrders = (iceDB.shopOrders || []).filter(o => String(o.customerId) === String(savedId)).slice(0, 5);
+    myOrders.forEach(o => {
+      const cardEls = Array.from(rockBox.querySelectorAll('div')).filter(d => (d.innerText || '').includes('#' + o.orderId));
+      const card = cardEls[cardEls.length - 1];
+      if (!card) return;
+
+      if (o.ownerNote && !card.querySelector('.sp-owner-note-tag')) {
+        const nDiv = document.createElement('div');
+        nDiv.className = 'sp-owner-note-tag';
+        nDiv.style.cssText = 'font-size:12px; color:#0369a1; background:#e0f2fe; padding:4px 8px; border-radius:5px; margin-top:4px; font-weight:bold;';
+        nDiv.innerText = '📢 ডিস্ট্রিবিউটর নোট: ' + o.ownerNote;
+        card.appendChild(nDiv);
+      }
+      if (o.cancelReason && !card.querySelector('.sp-cancel-reason-tag')) {
+        const cDiv = document.createElement('div');
+        cDiv.className = 'sp-cancel-reason-tag';
+        cDiv.style.cssText = 'font-size:12px; color:#b91c1c; background:#fee2e2; padding:4px 8px; border-radius:5px; margin-top:4px; font-weight:bold;';
+        cDiv.innerText = '❌ বাতিলের কারণ: ' + o.cancelReason;
+        card.appendChild(cDiv);
+      }
+      if (!card.querySelector('.sp-reorder-btn')) {
+        const rBtn = document.createElement('button');
+        rBtn.type = 'button';
+        rBtn.className = 'btn btn-primary btn-sm sp-reorder-btn';
+        rBtn.style.cssText = 'margin-top:6px; margin-left:5px;';
+        rBtn.innerText = '🔄 পুনরায় অর্ডার (Re-order)';
+        rBtn.onclick = function() {
+          iomReorderAsNew(o.orderId);
+        };
+        card.appendChild(rBtn);
+      }
+    });
+  }
+
+  // ৬. Firebase ক্লাউড মার্জ আপগ্রেড (যাতে মালিকের এডিট, নোট ও ডেলিভারিম্যান শিফট ক্লাউডে সবসময় প্রাধান্য পায়)
+  const prevMerge = window.iceMergeCloudDataSafely;
+  window.iceMergeCloudDataSafely = function(cloudDB) {
+    const changed = (typeof prevMerge === 'function') ? prevMerge(cloudDB) : false;
+    if (typeof window.iceRenderOwnerShopOrdersPanel === 'function') {
+      window.iceRenderOwnerShopOrdersPanel();
+    }
+    return changed;
+  };
+
+  setTimeout(() => {
+    if (typeof window.iceRenderOwnerShopOrdersPanel === 'function') {
+      window.iceRenderOwnerShopOrdersPanel();
+    }
+  }, 600);
+  setInterval(enhanceShopkeeperOrdersWithReorderAndNotes, 1500);
+})();
+</script>
 
 </body>
 </html>
