@@ -35228,6 +35228,319 @@ setTimeout(function initIceCreamModuleFinal() {
   }, 1300);
 })();
 </script>
+<!-- ==================== শিফট হওয়া দোকানদার অর্ডার স্থায়ীভাবে পুনরায় দেখার সিস্টেম ==================== -->
+<script>
+(function initPersistentShopOrderArchive() {
+  if (typeof window.iceDB === 'undefined') return;
+
+  // ১. শিফট হওয়া ও সব অর্ডারের স্থায়ী আর্কাইভ অ্যারে তৈরি
+  if (!Array.isArray(iceDB.archivedShopOrders)) {
+    iceDB.archivedShopOrders = [];
+  }
+
+  // যেকোনো সোর্স থেকে অর্ডার এলে সেটিকে স্বয়ংক্রিয়ভাবে আর্কাইভে ব্যাকআপ রাখা (যাতে শিফট হলেও না হারায়)
+  function captureAndPreserveAllShopOrders() {
+    if (!Array.isArray(iceDB.archivedShopOrders)) iceDB.archivedShopOrders = [];
+    let isChanged = false;
+
+    const orderArrays = [
+      iceDB.shopOrders,
+      iceDB.onlineOrders,
+      iceDB.shopPortalOrders,
+      iceDB.pendingShopOrders,
+      iceDB.customerOrders
+    ];
+
+    orderArrays.forEach(arr => {
+      if (!Array.isArray(arr)) return;
+      arr.forEach(ord => {
+        const oid = String(ord.id || ord.orderId || '');
+        if (!oid) return;
+
+        const idx = iceDB.archivedShopOrders.findIndex(x => String(x.id || x.orderId) === oid);
+        if (idx === -1) {
+          const copy = JSON.parse(JSON.stringify(ord));
+          copy.archiveStatus = ord.status || 'Pending';
+          copy.capturedAt = copy.capturedAt || new Date().toLocaleTimeString('bn-BD', { hour: '2-digit', minute: '2-digit' });
+          iceDB.archivedShopOrders.unshift(copy);
+          isChanged = true;
+        } else {
+          // স্ট্যাটাস আপডেট হলে সিঙ্ক রাখা
+          if (ord.status && iceDB.archivedShopOrders[idx].archiveStatus !== ord.status) {
+            iceDB.archivedShopOrders[idx].archiveStatus = ord.status;
+            isChanged = true;
+          }
+        }
+      });
+    });
+
+    // যেসব অর্ডার মূল পেন্ডিং লিস্ট থেকে শিফট হয়ে সরে গেছে, সেগুলোর স্ট্যাটাস স্বয়ংক্রিয়ভাবে 'Shifted' মার্ক করা
+    const activeIds = new Set();
+    orderArrays.forEach(arr => {
+      if (Array.isArray(arr)) {
+        arr.forEach(o => activeIds.add(String(o.id || o.orderId || '')));
+      }
+    });
+
+    iceDB.archivedShopOrders.forEach(arch => {
+      const aid = String(arch.id || arch.orderId || '');
+      if (aid && !activeIds.has(aid) && arch.archiveStatus === 'Pending') {
+        arch.archiveStatus = 'Shifted (শিফট সম্পন্ন)';
+        isChanged = true;
+      }
+    });
+
+    if (isChanged && typeof ICE_DB_KEY !== 'undefined') {
+      localStorage.setItem(ICE_DB_KEY, JSON.stringify(iceDB));
+    }
+  }
+
+  // ২. আইসক্রিম মেনুর ড্রপডাউনে এবং সাব-ট্যাবে স্থায়ী "অনলাইন অর্ডার আর্কাইভ" যুক্ত করা
+  function setupOrderArchiveTabAndMenu() {
+    const pulldownMenu = document.getElementById('ice-pulldown-menu');
+    const subtabsMount = document.getElementById('ice-subtabs-mount');
+    if (!pulldownMenu || !subtabsMount) return;
+
+    if (!document.getElementById('ice-menu-btn-order-archive')) {
+      const menuBtn = document.createElement('button');
+      menuBtn.id = 'ice-menu-btn-order-archive';
+      menuBtn.type = 'button';
+      menuBtn.className = 'ice-nav-btn';
+      menuBtn.innerHTML = '📦 অনলাইন অর্ডার আর্কাইভ';
+      menuBtn.onclick = function() {
+        if (typeof iceSelectDropTab === 'function') {
+          iceSelectDropTab('ice-shop-order-archive', this);
+        }
+        renderArchivedShopOrdersTable();
+      };
+      pulldownMenu.insertBefore(menuBtn, pulldownMenu.firstChild);
+    }
+
+    if (!document.getElementById('ice-shop-order-archive')) {
+      subtabsMount.insertAdjacentHTML('beforeend', `
+        <div id="ice-shop-order-archive" class="ice-subtab">
+          <div class="card" style="border-top: 4px solid #7c3aed;">
+            <div class="card-header">
+              <h2 style="color:#6d28d9;">📦 দোকানদারের সকল অনলাইন অর্ডার (শিফট হওয়ার পরও পুনরায় দেখুন)</h2>
+              <div style="display:flex; gap:8px; flex-wrap:wrap;">
+                <input type="text" id="ice-arch-ord-search" placeholder="🔍 দোকান, রুট বা অর্ডার # খুঁজুন..." style="max-width:210px;" oninput="renderArchivedShopOrdersTable()">
+                <input type="date" id="ice-arch-ord-date" style="max-width:145px;" onchange="renderArchivedShopOrdersTable()">
+                <button type="button" class="btn btn-warning btn-sm" onclick="document.getElementById('ice-arch-ord-search').value=''; document.getElementById('ice-arch-ord-date').value=''; renderArchivedShopOrdersTable();">সব দেখুন</button>
+              </div>
+            </div>
+            <div style="overflow-x:auto;">
+              <table>
+                <thead>
+                  <tr>
+                    <th>অর্ডার #</th>
+                    <th>তারিখ ও সময়</th>
+                    <th>দোকানদার ও রুট</th>
+                    <th>অর্ডারকৃত আইসক্রিম তালিকা</th>
+                    <th>মোট বিল</th>
+                    <th>অবস্থা (Status)</th>
+                    <th>পুনরায় দেখুন / অ্যাকশন</th>
+                  </tr>
+                </thead>
+                <tbody id="ice-archived-orders-tbody"></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      `);
+    }
+  }
+
+  // ৩. অর্ডার বিস্তারিত দেখার পপ-আপ মোডাল (শিফট হওয়ার পরও যেকোনো সময় দেখা যাবে)
+  function ensureArchiveDetailModal() {
+    if (document.getElementById('ice-arch-detail-modal')) return;
+    document.body.insertAdjacentHTML('beforeend', `
+      <div id="ice-arch-detail-modal" style="display:none; position:fixed; inset:0; background:rgba(15,23,42,0.82); z-index:999999; align-items:center; justify-content:center; padding:12px;">
+        <div style="background:#fff; border-radius:12px; width:100%; max-width:560px; padding:18px; box-shadow:0 15px 35px rgba(0,0,0,0.45); max-height:90vh; overflow-y:auto;">
+          <div style="display:flex; justify-content:space-between; align-items:center; border-bottom:2px solid #e2e8f0; padding-bottom:10px; margin-bottom:12px;">
+            <h3 style="margin:0; color:#6d28d9; font-size:17px;" id="ice-adm-title">📦 অর্ডারের পূর্ণাঙ্গ বিবরণ</h3>
+            <button type="button" class="btn btn-danger btn-sm" onclick="document.getElementById('ice-arch-detail-modal').style.display='none'">✕ বন্ধ</button>
+          </div>
+          <div id="ice-adm-info" style="background:#f8fafc; border:1px solid #cbd5e1; padding:10px; border-radius:8px; font-size:13px; margin-bottom:10px; line-height:1.6;"></div>
+          <div style="overflow-x:auto; margin-bottom:12px;">
+            <table>
+              <thead>
+                <tr>
+                  <th>আইসক্রিম প্রোডাক্ট</th>
+                  <th>কার্টন</th>
+                  <th>পিস</th>
+                  <th>বোনাস</th>
+                  <th>মোট পিস</th>
+                  <th>মোট টাকা</th>
+                </tr>
+              </thead>
+              <tbody id="ice-adm-items-tbody"></tbody>
+            </table>
+          </div>
+          <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; border-top:1px solid #e2e8f0; padding-top:10px;">
+            <strong style="font-size:16px; color:#15803d;" id="ice-adm-total"></strong>
+            <div style="display:flex; gap:8px;">
+              <button type="button" class="btn btn-primary btn-sm" id="ice-adm-print-btn">🖨️ রসিদ প্রিন্ট</button>
+              <button type="button" class="btn btn-success btn-sm" id="ice-adm-reshift-btn">🛒 পুনরায় বিলে লোড করুন</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    `);
+  }
+
+  // ৪. আর্কাইভ টেবিল রেন্ডার করা
+  window.renderArchivedShopOrdersTable = function() {
+    captureAndPreserveAllShopOrders();
+    const tbody = document.getElementById('ice-archived-orders-tbody');
+    if (!tbody) return;
+
+    const q = (document.getElementById('ice-arch-ord-search')?.value || '').toLowerCase().trim();
+    const dFilter = document.getElementById('ice-arch-ord-date')?.value || '';
+
+    const list = (iceDB.archivedShopOrders || []).filter(ord => {
+      const idStr = String(ord.id || ord.orderId || '').toLowerCase();
+      const nameStr = String(ord.customerName || ord.shopName || '').toLowerCase();
+      const routeStr = String(ord.route || ord.customerRoute || '').toLowerCase();
+      if (dFilter && ord.date !== dFilter) return false;
+      if (q && !idStr.includes(q) && !nameStr.includes(q) && !routeStr.includes(q)) return false;
+      return true;
+    });
+
+    if (list.length === 0) {
+      tbody.innerHTML = '<tr><td colspan="7" style="text-align:center; color:#64748b; padding:16px;">কোনো সংরক্ষিত অর্ডার পাওয়া যায়নি।</td></tr>';
+      return;
+    }
+
+    tbody.innerHTML = list.map((ord, idx) => {
+      const oid = ord.id || ord.orderId || ('ORD-' + (idx + 1));
+      const items = ord.items || [];
+      const itemSummary = items.map(i => `${i.productName || i.name} (${i.cartons || 0}কা ${i.pieces || 0}পি)`).join(', ');
+      const totalAmt = ord.netTotal || ord.total || ord.grandTotal || 0;
+      const st = ord.archiveStatus || ord.status || 'Shifted';
+
+      const isShifted = !st.toLowerCase().includes('pending');
+      const badgeHtml = isShifted
+        ? `<span class="ice-badge ib-green">✅ ${st}</span>`
+        : `<span class="ice-badge ib-amber">⏳ পেন্ডিং</span>`;
+
+      return `
+        <tr>
+          <td><strong>#${oid}</strong></td>
+          <td>${ord.date || '-'}<br><small style="color:#64748b;">${ord.time || ord.capturedAt || ''}</small></td>
+          <td><strong>${ord.customerName || ord.shopName || '-'}</strong><br><small>${ord.route || ord.customerRoute || ''}</small></td>
+          <td style="font-size:12px;">${itemSummary || '-'}</td>
+          <td><strong style="color:#0284c7;">৳${totalAmt}</strong></td>
+          <td>${badgeHtml}</td>
+          <td style="white-space:nowrap;">
+            <button type="button" class="btn btn-primary btn-sm" onclick="openArchivedOrderModal('${oid}')">👁️ পুনরায় দেখুন</button>
+          </td>
+        </tr>
+      `;
+    }).join('');
+  };
+
+  // ৫. পপ-আপে অর্ডার খোলা, প্রিন্ট ও পুনরায় বিলে লোড করা
+  window.openArchivedOrderModal = function(oid) {
+    ensureArchiveDetailModal();
+    const ord = (iceDB.archivedShopOrders || []).find(x => String(x.id || x.orderId) === String(oid));
+    if (!ord) return;
+
+    const orderId = ord.id || ord.orderId;
+    document.getElementById('ice-adm-title').innerText = `📦 অর্ডার বিবরণ (#${orderId})`;
+    document.getElementById('ice-adm-info').innerHTML = `
+      🏪 <strong>দোকানদার:</strong> ${ord.customerName || ord.shopName || '-'} (${ord.customerPhone || ord.phone || 'নম্বর নেই'})<br>
+      📍 <strong>রুট / বাজার:</strong> ${ord.route || ord.customerRoute || 'সাধারণ'} | 📅 <strong>তারিখ:</strong> ${ord.date || '-'} ${ord.time || ord.capturedAt || ''}<br>
+      📌 <strong>স্ট্যাটাস:</strong> ${ord.archiveStatus || ord.status || 'Shifted'}
+    `;
+
+    const items = ord.items || [];
+    document.getElementById('ice-adm-items-tbody').innerHTML = items.map(i => `
+      <tr>
+        <td><strong>${i.productName || i.name}</strong></td>
+        <td>${i.cartons || 0}</td>
+        <td>${i.pieces || 0}</td>
+        <td>+${i.bonus || 0} ফ্রি</td>
+        <td><strong>${i.totalPieces || 0}</strong></td>
+        <td><strong>৳${i.lineTotal || i.total || 0}</strong></td>
+      </tr>
+    `).join('');
+
+    const totalAmt = ord.netTotal || ord.total || ord.grandTotal || 0;
+    document.getElementById('ice-adm-total').innerText = `সর্বমোট অর্ডার মূল্য: ৳${totalAmt}`;
+
+    document.getElementById('ice-adm-print-btn').onclick = function() {
+      if (typeof iceOpenReceiptModal === 'function') {
+        iceOpenReceiptModal({
+          id: orderId,
+          date: ord.date || iceTodayStr(),
+          customerId: ord.customerId || 0,
+          customerName: ord.customerName || ord.shopName || '',
+          payMethod: 'Order Copy',
+          deliveryMan: ord.deliveryMan || 'অর্ডার কপি',
+          items: items,
+          subtotal: totalAmt,
+          discount: 0,
+          netTotal: totalAmt,
+          paid: 0,
+          due: totalAmt,
+          totalCustomerDue: totalAmt
+        });
+      }
+    };
+
+    document.getElementById('ice-adm-reshift-btn').onclick = function() {
+      if (!Array.isArray(items) || items.length === 0) return;
+      window.iceCart = JSON.parse(JSON.stringify(items));
+      const custSel = document.getElementById('ice-pos-customer');
+      if (custSel && ord.customerId) custSel.value = ord.customerId;
+      if (typeof iceRenderCart === 'function') iceRenderCart();
+      if (typeof iceUpdateCustomerCampaignStatus === 'function') iceUpdateCustomerCampaignStatus();
+      document.getElementById('ice-arch-detail-modal').style.display = 'none';
+      if (typeof iceSwitchSubTab === 'function') {
+        iceSwitchSubTab('ice-pos', document.getElementById('ice-subnav-pos'));
+      }
+      alert('✅ অর্ডারটি পুনরায় POS বিলিং কার্টে লোড হয়েছে!');
+    };
+
+    document.getElementById('ice-arch-detail-modal').style.display = 'flex';
+  };
+
+  // ৬. প্রতি ২ সেকেন্ডে ও ক্লাউড সিঙ্কে নতুন অর্ডার ক্যাপচার নিশ্চিত করা (যাতে শিফট হওয়ার আগেই আর্কাইভে সেভ হয়ে যায়)
+  setInterval(captureAndPreserveAllShopOrders, 2000);
+
+  const prevMerge = window.iceMergeCloudDataSafely;
+  window.iceMergeCloudDataSafely = function(cloudDB) {
+    let changed = (typeof prevMerge === 'function') ? prevMerge(cloudDB) : false;
+    if (cloudDB && Array.isArray(cloudDB.archivedShopOrders)) {
+      const map = new Map();
+      (iceDB.archivedShopOrders || []).forEach(o => map.set(String(o.id || o.orderId), o));
+      cloudDB.archivedShopOrders.forEach(co => {
+        const k = String(co.id || co.orderId);
+        if (!map.has(k)) {
+          map.set(k, co);
+          changed = true;
+        }
+      });
+      iceDB.archivedShopOrders = Array.from(map.values());
+    }
+    captureAndPreserveAllShopOrders();
+    return changed;
+  };
+
+  const prevRefresh = window.iceRefreshAllUI;
+  window.iceRefreshAllUI = function() {
+    if (typeof prevRefresh === 'function') prevRefresh();
+    setupOrderArchiveTabAndMenu();
+    renderArchivedShopOrdersTable();
+  };
+
+  setTimeout(function() {
+    setupOrderArchiveTabAndMenu();
+    captureAndPreserveAllShopOrders();
+    renderArchivedShopOrdersTable();
+  }, 2200);
+})();
+</script>
 
 </body>
 </html>
