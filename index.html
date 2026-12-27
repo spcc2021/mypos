@@ -36381,6 +36381,134 @@ setTimeout(function initIceCreamModuleFinal() {
   setTimeout(injectShopkeeperLiveTracker, 1000);
 })();
 </script>
+<!-- =========================================================
+     FIX: FORCE SHOW ORDER CONTROL PANEL IN OWNER MODE
+     (Place right before </body> after Part 4)
+     ========================================================= -->
+<script>
+(function forceShowOwnerOrderControlPanel() {
+  // ১. localStorage-এর সব কী থেকে দোকানদারের আসল অর্ডার খুঁজে বের করা
+  const origGetAll = window.getAllIceOrders;
+  window.getAllIceOrders = function() {
+    let base = origGetAll ? origGetAll() : [];
+    const seen = new Set(base.map(o => String(o.id)));
+
+    try {
+      for (let i = 0; i < localStorage.length; i++) {
+        const key = localStorage.key(i);
+        if (!key) continue;
+        const kLow = key.toLowerCase();
+        // অর্ডার সংক্রান্ত সম্ভাব্য সব স্টোরেজ কী চেক করা
+        if (kLow.includes('order') || kLow.includes('ice_ord') || kLow.includes('shop_ord')) {
+          const raw = JSON.parse(localStorage.getItem(key));
+          if (Array.isArray(raw)) {
+            raw.forEach(item => {
+              if (item && typeof item === 'object' && (item.items || item.shopName || item.custName || item.total)) {
+                const uid = String(item.id || item.orderId || (key + '_' + Math.random()));
+                if (!seen.has(uid)) {
+                  seen.add(uid);
+                  if (!item.id) item.id = uid;
+                  if (!item.status) item.status = 'pending';
+                  if (!Array.isArray(item.logs)) item.logs = [];
+                  base.push(item);
+                }
+              }
+            });
+          }
+        }
+      }
+    } catch (e) {}
+
+    return base;
+  };
+
+  // ২. প্যানেলটি দৃশ্যমান করার মূল ফাংশন (আইসক্রিম সেকশনে অথবা পপ-আপ/টপ সেকশনে)
+  window.openOwnerOrderControlNow = function() {
+    let wrapper = document.getElementById('ice-full-om-wrapper');
+
+    // যদি প্যানেলটি এখনো DOM-এ না বসে থাকে, তবে নতুন করে তৈরি করা
+    if (!wrapper) {
+      wrapper = document.createElement('div');
+      wrapper.id = 'ice-full-om-wrapper';
+      wrapper.innerHTML = `
+        <div class="iom-header">
+          <h2>📦 দোকানদার অনলাইন অর্ডার ও ডেলিভারি কন্ট্রোল প্যানেল (মালিক মোড)</h2>
+          <div style="display:flex; gap:8px; flex-wrap:wrap;">
+            <button type="button" class="btn btn-primary btn-sm" onclick="renderFullIceOrderManager()">🔄 রিফ্রেশ</button>
+            <button type="button" class="btn btn-danger btn-sm" onclick="document.getElementById('ice-full-om-wrapper').style.display='none'">✕ বন্ধ করুন</button>
+          </div>
+        </div>
+        <div class="iom-tabs" id="iom-status-tabs">
+          <button type="button" class="iom-tab-btn active" onclick="setIomTab('all', this)">সব অর্ডার <span class="iom-badge" id="iom-cnt-all">0</span></button>
+          <button type="button" class="iom-tab-btn" onclick="setIomTab('pending', this)">⏳ পেন্ডিং <span class="iom-badge" id="iom-cnt-pending">0</span></button>
+          <button type="button" class="iom-tab-btn" onclick="setIomTab('confirmed', this)">✅ কনফার্মড <span class="iom-badge" id="iom-cnt-confirmed">0</span></button>
+          <button type="button" class="iom-tab-btn" onclick="setIomTab('shipping', this)">🚚 ডেলিভারিতে আছে <span class="iom-badge" id="iom-cnt-shipping">0</span></button>
+          <button type="button" class="iom-tab-btn" onclick="setIomTab('delivered', this)">🎉 সম্পন্ন <span class="iom-badge" id="iom-cnt-delivered">0</span></button>
+          <button type="button" class="iom-tab-btn" onclick="setIomTab('cancelled', this)">❌ বাতিলকৃত <span class="iom-badge" id="iom-cnt-cancelled">0</span></button>
+        </div>
+        <div class="iom-filters">
+          <input type="text" id="iom-search-input" placeholder="🔍 দোকানের নাম, মোবাইল, রুট বা অর্ডার আইডি খুঁজুন..." oninput="renderFullIceOrderManager()">
+          <input type="date" id="iom-date-filter" onchange="renderFullIceOrderManager()">
+          <select id="iom-dm-filter" onchange="renderFullIceOrderManager()"><option value="">সব ডেলিভারিম্যান</option></select>
+          <button type="button" class="btn btn-warning btn-sm" onclick="document.getElementById('iom-search-input').value=''; document.getElementById('iom-date-filter').value=''; document.getElementById('iom-dm-filter').value=''; renderFullIceOrderManager();">রিসেট</button>
+        </div>
+        <div id="iom-orders-list-container"></div>
+      `;
+    }
+
+    // প্যানেলটি কোথায় বসবে তা নির্ধারণ করা
+    const iceContainer = document.getElementById('icecream-tab')
+      || document.getElementById('ice-distribution-tab')
+      || document.querySelector('[id*="ice"][class*="tab"]')
+      || document.querySelector('.container');
+
+    if (iceContainer) {
+      if (wrapper.parentElement !== iceContainer) {
+        iceContainer.prepend(wrapper);
+      }
+      wrapper.style.display = 'block';
+      wrapper.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    } else {
+      document.body.prepend(wrapper);
+      wrapper.style.display = 'block';
+    }
+
+    if (typeof window.renderFullIceOrderManager === 'function') {
+      window.renderFullIceOrderManager();
+    }
+  };
+
+  // ৩. নেভিগেশন বারে এবং আইসক্রিম অংশে সরাসরি "📦 অর্ডার কন্ট্রোল" বাটন বসানো
+  function attachOwnerOrderButton() {
+    // ক) টপ নেভিগেশন বারে বাটন যোগ
+    const navTabs = document.querySelector('.nav-tabs');
+    if (navTabs && !document.getElementById('nav-owner-order-ctrl-btn')) {
+      const btn = document.createElement('button');
+      btn.id = 'nav-owner-order-ctrl-btn';
+      btn.type = 'button';
+      btn.className = 'nav-btn';
+      btn.style.cssText = 'background:#f59e0b; color:#0f172a; font-weight:800;';
+      btn.innerHTML = '📦 অর্ডার কন্ট্রোল';
+      btn.onclick = window.openOwnerOrderControlNow;
+      navTabs.appendChild(btn);
+    }
+
+    // খ) আইসক্রিম অংশে প্যানেলটি অটো-ইনজেক্ট করা (যদি আইসক্রিম ট্যাব দৃশ্যমান থাকে)
+    const possibleIceAreas = document.querySelectorAll('[id*="ice"], .tab-content');
+    possibleIceAreas.forEach(el => {
+      if (el.id && el.id.toLowerCase().includes('ice') && !el.id.includes('shopkeeper') && !el.id.includes('modal')) {
+        const wrapper = document.getElementById('ice-full-om-wrapper');
+        if (!wrapper && el.offsetHeight > 50) {
+          window.openOwnerOrderControlNow();
+        }
+      }
+    });
+  }
+
+  setTimeout(attachOwnerOrderButton, 600);
+  setInterval(attachOwnerOrderButton, 2500);
+})();
+</script>
 
 </body>
 </html>
