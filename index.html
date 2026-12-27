@@ -36098,6 +36098,167 @@ setTimeout(function initIceCreamModuleFinal() {
   setInterval(injectQuickDateBar, 1500);
 })();
 </script>
+<!-- ==================== হিসাব অক্ষত রেখে পুরোনো সম্পন্ন ও বাতিল অনলাইন অর্ডার নিরাপদ ডিলিট সিস্টেম ==================== -->
+<script>
+(function initSafeOrderHistoryCleaner() {
+  if (typeof window.iceDB === 'undefined') return;
+  if (!Array.isArray(iceDB.deletedShopOrderIds)) iceDB.deletedShopOrderIds = [];
+
+  function markShopOrderDeletedForever(orderId) {
+    const cleanId = String(orderId);
+    if (!Array.isArray(iceDB.deletedShopOrderIds)) iceDB.deletedShopOrderIds = [];
+    if (!iceDB.deletedShopOrderIds.includes(cleanId)) {
+      iceDB.deletedShopOrderIds.push(cleanId);
+    }
+  }
+
+  // ১. একটি নির্দিষ্ট সম্পন্ন বা বাতিল অর্ডার নিরাপদে মুছে ফেলা (মূল বিক্রি ও লেজার অক্ষত থাকবে)
+  window.iomSafeDeleteSingleOrder = function(orderId) {
+    const ord = (iceDB.shopOrders || []).find(o => String(o.orderId) === String(orderId));
+    if (!ord) return;
+
+    if (ord.status === 'pending_owner' || ord.status === 'approved_for_van') {
+      alert('🚫 চলমান বা পেন্ডিং অর্ডার ডিলিট করা যাবে না! আগে অর্ডারটি সম্পন্ন বা বাতিল করুন।');
+      return;
+    }
+
+    if (!confirm(
+      `🗑️ আপনি কি অর্ডার #${ord.orderId} (${ord.customerName}) লিস্ট থেকে মুছে ফেলতে চান?\n\n` +
+      `✅ নিশ্চিন্ত থাকুন: এই অর্ডারের মূল বিল, বাকি (Due) ও ক্যাম্পেইন হিসাব লেজারে ১০০% সুরক্ষিত থাকবে।`
+    )) return;
+
+    markShopOrderDeletedForever(ord.orderId);
+    iceDB.shopOrders = (iceDB.shopOrders || []).filter(o => String(o.orderId) !== String(ord.orderId));
+
+    if (typeof window.iceSaveDB === 'function') window.iceSaveDB();
+    if (typeof window.iceRenderOwnerShopOrdersPanel === 'function') window.iceRenderOwnerShopOrdersPanel();
+  };
+
+  // ২. এক ক্লিকে পুরোনো সম্পন্ন/বাতিল অর্ডার বাল্ক ডিলিট (৭ দিন বা ৩০ দিনের আগের)
+  window.iomBulkCleanOldOrders = function() {
+    const all = Array.isArray(iceDB.shopOrders) ? iceDB.shopOrders : [];
+    const safeToClean = all.filter(o => o.status === 'completed' || o.status === 'rejected' || o.status === 'cancelled_by_shop');
+
+    if (safeToClean.length === 0) {
+      alert('ℹ️ মুছে ফেলার মতো কোনো সম্পন্ন বা বাতিল অর্ডার নেই (চলমান অর্ডার সুরক্ষিত আছে)।');
+      return;
+    }
+
+    const choice = prompt(
+      `🧹 পুরোনো অর্ডার লগ পরিষ্কার করুন (মোট ${safeToClean.length} টি সম্পন্ন/বাতিল অর্ডার আছে):\n\n` +
+      `১ লিখুন ➔ ৩০ দিনের আগের সব সম্পন্ন ও বাতিল অর্ডার মুছতে\n` +
+      `২ লিখুন ➔ ৭ দিনের আগের সব সম্পন্ন ও বাতিল অর্ডার মুছতে\n` +
+      `৩ লিখুন ➔ সব বাতিল (Cancelled) অর্ডার মুছতে\n\n` +
+      `(মূল বিক্রি, বাকি লেজার ও ক্যাম্পেইন হিসাবের কোনো পরিবর্তন হবে না)`,
+      '1'
+    );
+
+    if (!choice) return;
+    const opt = choice.trim();
+    const now = new Date();
+    const d30 = new Date(now.getTime() - 30 * 24 * 60 * 60 * 1000).toISOString().split('T')[0];
+    const d7 = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000).toISOString().split('T')[0];
+
+    let toDelete = [];
+    if (opt === '1') {
+      toDelete = safeToClean.filter(o => (o.date || '') < d30);
+    } else if (opt === '2') {
+      toDelete = safeToClean.filter(o => (o.date || '') < d7);
+    } else if (opt === '3') {
+      toDelete = safeToClean.filter(o => o.status === 'rejected' || o.status === 'cancelled_by_shop');
+    } else {
+      alert('⚠️ সঠিক অপশন (১, ২ অথবা ৩) লিখুন!');
+      return;
+    }
+
+    if (toDelete.length === 0) {
+      alert('ℹ️ নির্বাচিত সময়ের মধ্যে মুছে ফেলার মতো কোনো পুরোনো অর্ডার পাওয়া যায়নি।');
+      return;
+    }
+
+    if (!confirm(`⚠️ মোট ${toDelete.length} টি পুরোনো অর্ডার লগ চিরতরে মুছে ফেলা হবে।\n(আপনার সব হিসাব ও লেজার অক্ষত থাকবে)। নিশ্চিত করতে OK চাপুন।`)) {
+      return;
+    }
+
+    const delIds = new Set(toDelete.map(o => String(o.orderId)));
+    delIds.forEach(id => markShopOrderDeletedForever(id));
+    iceDB.shopOrders = all.filter(o => !delIds.has(String(o.orderId)));
+
+    if (typeof window.iceSaveDB === 'function') window.iceSaveDB();
+    if (typeof window.iceRenderOwnerShopOrdersPanel === 'function') window.iceRenderOwnerShopOrdersPanel();
+    alert(`✅ সফলভাবে ${toDelete.length} টি পুরোনো অর্ডার পরিষ্কার করা হয়েছে!`);
+  };
+
+  // ৩. প্যানেলের ভেতরে ডিলিট বাটনগুলো স্বয়ংক্রিয়ভাবে যুক্ত করা
+  function injectSafeDeleteButtonsIntoPanel() {
+    const panel = document.getElementById('ice-owner-shop-orders-panel');
+    if (!panel || typeof window.iceDB === 'undefined') return;
+
+    // ক. কুইক-ডেট বারে "🧹 পুরোনো লগ মুছুন" বাটন যোগ করা
+    const qBar = document.getElementById('iom-quick-date-bar');
+    if (qBar && !document.getElementById('iom-bulk-clean-btn')) {
+      const cleanBtn = document.createElement('button');
+      cleanBtn.id = 'iom-bulk-clean-btn';
+      cleanBtn.type = 'button';
+      cleanBtn.className = 'btn btn-danger btn-sm';
+      cleanBtn.style.cssText = 'padding:4px 9px; font-size:11.5px; font-weight:bold;';
+      cleanBtn.innerHTML = '🧹 পুরোনো লগ মুছুন';
+      cleanBtn.title = 'হিসাব ঠিক রেখে পুরোনো সম্পন্ন/বাতিল অর্ডার পরিষ্কার করুন';
+      cleanBtn.onclick = window.iomBulkCleanOldOrders;
+      qBar.appendChild(cleanBtn);
+    }
+
+    // খ. প্রতিটি সম্পন্ন বা বাতিল অর্ডার কার্ডে একক ডিলিট বাটন বসানো
+    panel.querySelectorAll('.iom-card').forEach(card => {
+      if (card.querySelector('.iom-safe-del-single-btn')) return;
+
+      // শুধুমাত্র সম্পন্ন বা বাতিল কার্ডেই ডিলিট বাটন দেখাবে (পেন্ডিং বা ডেলিভারিতে চলমান অর্ডারে নয়)
+      const isFinished = card.classList.contains('st-completed') ||
+                         card.classList.contains('st-rejected') ||
+                         card.classList.contains('st-cancelled_by_shop');
+      if (!isFinished) return;
+
+      const idMatch = (card.innerText || '').match(/#(ORD-[A-Za-z0-9_-]+|[A-Za-z0-9_-]+)/);
+      if (!idMatch) return;
+      const ordId = idMatch[1];
+
+      const actionRow = card.querySelector('div:last-child');
+      if (!actionRow) return;
+
+      const delBtn = document.createElement('button');
+      delBtn.type = 'button';
+      delBtn.className = 'btn btn-danger btn-sm iom-safe-del-single-btn';
+      delBtn.style.marginLeft = 'auto';
+      delBtn.innerHTML = '🗑️ মুছুন';
+      delBtn.title = 'হিসাব ঠিক রেখে এই অর্ডার লগটি মুছে ফেলুন';
+      delBtn.onclick = function() {
+        window.iomSafeDeleteSingleOrder(ordId);
+      };
+      actionRow.appendChild(delBtn);
+    });
+  }
+
+  // ৪. ক্লাউড সিঙ্কে মুছে ফেলা অর্ডার লগ যেন আর ফিরে না আসে তা নিশ্চিত করা
+  const prevMerge = window.iceMergeCloudDataSafely;
+  window.iceMergeCloudDataSafely = function(cloudDB) {
+    const changed = (typeof prevMerge === 'function') ? prevMerge(cloudDB) : false;
+    if (!cloudDB || typeof window.iceDB === 'undefined') return changed;
+
+    if (Array.isArray(cloudDB.deletedShopOrderIds)) {
+      iceDB.deletedShopOrderIds = [...new Set([...(iceDB.deletedShopOrderIds || []), ...cloudDB.deletedShopOrderIds])];
+    }
+    if (Array.isArray(iceDB.deletedShopOrderIds) && iceDB.deletedShopOrderIds.length > 0 && Array.isArray(iceDB.shopOrders)) {
+      const delSet = new Set(iceDB.deletedShopOrderIds.map(String));
+      const before = iceDB.shopOrders.length;
+      iceDB.shopOrders = iceDB.shopOrders.filter(o => !delSet.has(String(o.orderId)));
+      if (iceDB.shopOrders.length !== before) return true;
+    }
+    return changed;
+  };
+
+  setInterval(injectSafeDeleteButtonsIntoPanel, 1200);
+})();
+</script>
 
 </body>
 </html>
