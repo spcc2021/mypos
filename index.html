@@ -35908,6 +35908,196 @@ setTimeout(function initIceCreamModuleFinal() {
   setInterval(setupDirectLedgerMenuLink, 1500);
 })();
 </script>
+<!-- ==================== অনলাইন অর্ডার প্যানেলে স্মার্ট সময় ফিল্টার (আজ, গতকাল, ৭ দিন, এই মাস, সব) ==================== -->
+<style>
+  .iom-quick-date-bar {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+    background: #f1f5f9;
+    padding: 8px 10px;
+    border-radius: 8px;
+    margin-bottom: 10px;
+    border: 1px solid #cbd5e1;
+  }
+  .iom-qd-btn {
+    padding: 5px 10px;
+    border-radius: 6px;
+    border: 1px solid #94a3b8;
+    background: #ffffff;
+    color: #1e293b;
+    font-size: 12px;
+    font-weight: 700;
+    cursor: pointer;
+    transition: 0.15s;
+  }
+  .iom-qd-btn:hover {
+    background: #e0f2fe;
+    border-color: #0284c7;
+  }
+  .iom-qd-btn.active {
+    background: #0f172a;
+    color: #ffffff;
+    border-color: #0f172a;
+  }
+  .iom-summary-pill {
+    margin-left: auto;
+    font-size: 12.5px;
+    font-weight: 800;
+    color: #15803d;
+    background: #dcfce7;
+    border: 1px solid #86efac;
+    padding: 4px 10px;
+    border-radius: 6px;
+  }
+</style>
+
+<script>
+(function addSmartDatePresetsToOrderPanel() {
+  // ডিফল্ট ফিল্টার: 'today' (আজকের অর্ডার দেখাবে যাতে পেজ লম্বা না হয়; চাইলে 'all' বা '7days' চাপতে পারবেন)
+  window.iomQuickDateMode = 'today';
+
+  function getOffsetDateStr(daysAgo) {
+    const d = new Date();
+    d.setDate(d.getDate() - daysAgo);
+    const y = d.getFullYear();
+    const m = String(d.getMonth() + 1).padStart(2, '0');
+    const day = String(d.getDate()).padStart(2, '0');
+    return `${y}-${m}-${day}`;
+  }
+
+  window.setIomQuickDate = function(mode) {
+    window.iomQuickDateMode = mode;
+    // নির্দিষ্ট তারিখের ইনপুট খালি করা যাতে কুইক ফিল্টার ঠিকমতো কাজ করে
+    const dateInp = document.getElementById('iom-q-date');
+    if (dateInp) dateInp.value = '';
+    applySmartDateFilteringToCards();
+  };
+
+  function injectQuickDateBar() {
+    const panel = document.getElementById('ice-owner-shop-orders-panel');
+    if (!panel) return;
+
+    const filterBar = panel.querySelector('.iom-filter-bar');
+    if (!filterBar) return;
+
+    if (!document.getElementById('iom-quick-date-bar')) {
+      const qBar = document.createElement('div');
+      qBar.id = 'iom-quick-date-bar';
+      qBar.className = 'iom-quick-date-bar';
+      qBar.innerHTML = `
+        <span style="font-size:12px; font-weight:800; color:#334155;">⏱️ সময় ফিল্টার:</span>
+        <button type="button" class="iom-qd-btn" data-qd="today" onclick="setIomQuickDate('today')">📅 আজ</button>
+        <button type="button" class="iom-qd-btn" data-qd="yesterday" onclick="setIomQuickDate('yesterday')">⏮️ গতকাল</button>
+        <button type="button" class="iom-qd-btn" data-qd="7days" onclick="setIomQuickDate('7days')">🗓️ ১ সপ্তাহ (৭ দিন)</button>
+        <button type="button" class="iom-qd-btn" data-qd="month" onclick="setIomQuickDate('month')">📆 এই মাস</button>
+        <button type="button" class="iom-qd-btn" data-qd="all" onclick="setIomQuickDate('all')">📋 সব অর্ডার</button>
+        <span class="iom-summary-pill" id="iom-filtered-summary-pill">দেখানো হচ্ছে: 0 টি (৳0)</span>
+      `;
+      filterBar.parentElement.insertBefore(qBar, filterBar);
+    }
+
+    // নির্দিষ্ট তারিখ বা রিসেট বাটনে চাপ দিলে কুইক মোড সমন্বয় করা
+    const dateInp = document.getElementById('iom-q-date');
+    if (dateInp && !dateInp.dataset.qdHooked) {
+      dateInp.dataset.qdHooked = '1';
+      dateInp.addEventListener('change', function() {
+        if (this.value) window.iomQuickDateMode = 'custom';
+        applySmartDateFilteringToCards();
+      });
+    }
+
+    const resetBtn = filterBar.querySelector('button');
+    if (resetBtn && !resetBtn.dataset.qdHooked) {
+      resetBtn.dataset.qdHooked = '1';
+      resetBtn.addEventListener('click', function() {
+        window.iomQuickDateMode = 'all';
+        setTimeout(applySmartDateFilteringToCards, 50);
+      });
+    }
+
+    applySmartDateFilteringToCards();
+  }
+
+  function applySmartDateFilteringToCards() {
+    const panel = document.getElementById('ice-owner-shop-orders-panel');
+    if (!panel) return;
+
+    const mode = window.iomQuickDateMode;
+
+    // বাটনের active ক্লাস আপডেট
+    panel.querySelectorAll('.iom-qd-btn').forEach(btn => {
+      btn.classList.toggle('active', btn.getAttribute('data-qd') === mode);
+    });
+
+    const todayStr = getOffsetDateStr(0);
+    const yesterdayStr = getOffsetDateStr(1);
+    const sevenDaysAgoStr = getOffsetDateStr(6);
+    const currentMonthPrefix = todayStr.slice(0, 7);
+
+    const cards = Array.from(panel.querySelectorAll('.iom-card'));
+    let visibleCount = 0;
+    let visibleTotalTk = 0;
+
+    cards.forEach(card => {
+      const txt = card.innerText || '';
+      // কার্ডের ভেতর থেকে YYYY-MM-DD তারিখ খুঁজে বের করা
+      const dateMatch = txt.match(/20\d{2}-\d{2}-\d{2}/);
+      const cardDate = dateMatch ? dateMatch[0] : '';
+
+      let show = true;
+      if (cardDate && mode !== 'all' && mode !== 'custom') {
+        if (mode === 'today') show = (cardDate === todayStr);
+        else if (mode === 'yesterday') show = (cardDate === yesterdayStr);
+        else if (mode === '7days') show = (cardDate >= sevenDaysAgoStr && cardDate <= todayStr);
+        else if (mode === 'month') show = cardDate.startsWith(currentMonthPrefix);
+      }
+
+      card.style.display = show ? 'block' : 'none';
+      if (show) {
+        visibleCount++;
+        const tkMatch = txt.match(/মোট:\s*৳\s*([0-9.]+)/);
+        if (tkMatch) visibleTotalTk += parseFloat(tkMatch[1]) || 0;
+      }
+    });
+
+    // সামারি পিল আপডেট
+    const pill = document.getElementById('iom-filtered-summary-pill');
+    if (pill) {
+      pill.innerText = `দেখানো হচ্ছে: ${visibleCount} টি অর্ডার (মোট: ৳${visibleTotalTk})`;
+    }
+
+    // কোনো অর্ডার না মিললে পরিষ্কার বার্তা দেখানো
+    const listWrap = cards[0]?.parentElement;
+    if (listWrap) {
+      let emptyMsg = document.getElementById('iom-qd-empty-msg');
+      if (visibleCount === 0 && cards.length > 0) {
+        if (!emptyMsg) {
+          emptyMsg = document.createElement('div');
+          emptyMsg.id = 'iom-qd-empty-msg';
+          emptyMsg.style.cssText = 'text-align:center; padding:18px; color:#475569; background:#f8fafc; border:1px dashed #cbd5e1; border-radius:8px; font-size:13.5px;';
+          listWrap.appendChild(emptyMsg);
+        }
+        emptyMsg.innerHTML = `এই সময়ের মধ্যে কোনো অর্ডার পাওয়া যায়নি। আগের অর্ডার দেখতে <b>"🗓️ ১ সপ্তাহ"</b> বা <b>"📋 সব অর্ডার"</b> বাটনে চাপুন।`;
+        emptyMsg.style.display = 'block';
+      } else if (emptyMsg) {
+        emptyMsg.style.display = 'none';
+      }
+    }
+  }
+
+  // মূল প্যানেল রেন্ডার হওয়ার সাথে সাথেই কুইক ডেট বার বসিয়ে দেওয়া
+  const prevRenderPanel = window.iceRenderOwnerShopOrdersPanel;
+  window.iceRenderOwnerShopOrdersPanel = function() {
+    if (typeof prevRenderPanel === 'function') prevRenderPanel();
+    injectQuickDateBar();
+  };
+
+  setTimeout(injectQuickDateBar, 700);
+  setInterval(injectQuickDateBar, 1500);
+})();
+</script>
 
 </body>
 </html>
