@@ -36484,9 +36484,9 @@ setTimeout(function initIceCreamModuleFinal() {
   setInterval(unlockLedgerDropdownBox, 1000);
 })();
 </script>
-<!-- ==================== আইসক্রিম সম্পূর্ণ রিসিট WhatsApp ও SMS সেন্ডার (মালিকের নোটিফিকেশন ও সেল লিস্টসহ) ==================== -->
+<!-- ==================== সংশোধিত: আইসক্রিম সম্পূর্ণ রিসিট WhatsApp ও SMS সেন্ডার (১০০% কার্যকরী) ==================== -->
 <script>
-(function initFullReceiptWhatsAppSystem() {
+(function initFixedFullReceiptWhatsAppSystem() {
   if (!Array.isArray(window.iceDB?.sentWhatsAppInvoiceIds)) {
     if (window.iceDB) iceDB.sentWhatsAppInvoiceIds = [];
   }
@@ -36508,7 +36508,7 @@ setTimeout(function initIceCreamModuleFinal() {
     return (cust && cust.phone) ? cust.phone.trim() : '';
   }
 
-  // ২. বিলের সম্পূর্ণ রিসিট টেক্সট তৈরি (প্রতিটি আইটেম, রেট, বোনাস, পূর্বের বাকি, সর্বমোট বাকি ও ক্যাম্পেইনসহ)
+  // ২. বিলের সম্পূর্ণ রিসিট টেক্সট তৈরি
   window.iceBuildFullReceiptText = function(inv) {
     const s = window.iceDB?.settings || {};
     const compName = s.companyName || 'রয়েল আইসক্রিম ডিস্ট্রিবিউশন';
@@ -36524,7 +36524,6 @@ setTimeout(function initIceCreamModuleFinal() {
              `   দর: @৳${rate} ➔ *৳${it.lineTotal}*`;
     }).join('\n');
 
-    // দোকানদারের ক্যাম্পেইন তথ্য
     let campSection = '';
     const isRetail = (typeof iceIsRetailCustomer === 'function')
       ? iceIsRetailCustomer(inv.customerId)
@@ -36578,6 +36577,12 @@ setTimeout(function initIceCreamModuleFinal() {
            `🙏 *${footerTxt}*`;
   };
 
+  // সঠিক ও নিরাপদ WhatsApp URL জেনারেটর (https://whatsapp.com...)
+  function getCleanWhatsAppSendUrl(waPhone, text) {
+    const base = ['https://', 'api.whatsapp.', 'com/send?phone='].join('');
+    return base + encodeURIComponent(waPhone) + '&text=' + encodeURIComponent(text);
+  }
+
   // ৩. এক ক্লিকে সরাসরি মালিকের WhatsApp-এ সম্পূর্ণ রিসিট পাঠানো
   window.iceSendFullReceiptWA = function(invId, auditId) {
     const cleanId = String(invId).replace(/^#/, '').trim();
@@ -36587,7 +36592,7 @@ setTimeout(function initIceCreamModuleFinal() {
     const rawPhone = getCustomerPhoneByInv(inv);
     const waPhone = formatBDPhoneForWA(rawPhone);
     if (!waPhone || waPhone.length < 11) {
-      return alert(`⚠️ "${inv.customerName}"-এর মোবাইল নম্বর সেভ করা নেই! দোকানদার তালিকায় গিয়ে নম্বর যুক্ত করুন।`);
+      return alert(`⚠️ "${inv.customerName}"-এর সঠিক ১১ ডিজিটের মোবাইল নম্বর সেভ করা নেই! দোকানদার তালিকায় গিয়ে নম্বর ঠিক করুন।`);
     }
 
     const fullMsg = window.iceBuildFullReceiptText(inv);
@@ -36603,9 +36608,20 @@ setTimeout(function initIceCreamModuleFinal() {
     }
     if (typeof window.iceSaveDB === 'function') window.iceSaveDB();
 
-    // সরাসরি WhatsApp লিংক ওপেন করা (মোবাইলে WhatsApp অ্যাপ এবং পিসিতে WhatsApp Web/Desktop খুলবে)
-    const waUrl = `https://whatsapp.com{waPhone}&text=${encodeURIComponent(fullMsg)}`;
-    window.open(waUrl, '_blank', 'noopener,noreferrer');
+    // ব্যাকআপ হিসেবে ক্লিপবোর্ডেও কপি রাখা
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(fullMsg).catch(() => {});
+    }
+
+    // সঠিক WhatsApp লিংকে রিডাইরেক্ট / ওপেন করা
+    const waUrl = getCleanWhatsAppSendUrl(waPhone, fullMsg);
+    const a = document.createElement('a');
+    a.href = waUrl;
+    a.target = '_blank';
+    a.rel = 'noopener noreferrer';
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
   };
 
   // ৪. এক ক্লিকে মোবাইলে SMS পাঠানো
@@ -36622,7 +36638,7 @@ setTimeout(function initIceCreamModuleFinal() {
     window.location.href = `sms:${cleanPhone}${sep}body=${encodeURIComponent(fullMsg)}`;
   };
 
-  // ৫. সম্পূর্ণ রিসিটকে সুন্দর ছবি (PNG Image) বানিয়ে ক্লিপবোর্ডে কপি ও WhatsApp ওপেন করা
+  // ৫. সম্পূর্ণ রিসিটকে সুন্দর ছবি (PNG Image) বানিয়ে কপি ও WhatsApp ওপেন করা
   window.iceSendFullReceiptAsImage = function(invId) {
     const cleanId = String(invId).replace(/^#/, '').trim();
     const inv = (window.iceDB?.sales || []).find(s => String(s.id) === cleanId);
@@ -36631,7 +36647,7 @@ setTimeout(function initIceCreamModuleFinal() {
     const rawPhone = getCustomerPhoneByInv(inv);
     const waPhone = formatBDPhoneForWA(rawPhone);
     if (!waPhone || waPhone.length < 11) {
-      return alert(`⚠️ "${inv.customerName}"-এর মোবাইল নম্বর সেভ করা নেই!`);
+      return alert(`⚠️ "${inv.customerName}"-এর সঠিক মোবাইল নম্বর সেভ করা নেই!`);
     }
 
     const lines = window.iceBuildFullReceiptText(inv).replace(/\*/g, '').split('\n');
@@ -36650,7 +36666,6 @@ setTimeout(function initIceCreamModuleFinal() {
     ctx.strokeRect(8, 8, canvas.width - 16, canvas.height - 16);
 
     ctx.fillStyle = '#0f172a';
-    ctx.font = 'bold 15px "Segoe UI", Tahoma, sans-serif';
     lines.forEach((line, idx) => {
       if (idx === 0) ctx.font = 'bold 18px "Segoe UI", Tahoma, sans-serif';
       else if (line.includes('সর্বমোট নিট বিল') || line.includes('সর্বমোট বকেয়া')) ctx.font = 'bold 16px "Segoe UI", Tahoma, sans-serif';
@@ -36658,18 +36673,20 @@ setTimeout(function initIceCreamModuleFinal() {
       ctx.fillText(line, padding, padding + 16 + (idx * lineHeight));
     });
 
+    const chatOnlyUrl = ['https://', 'api.whatsapp.', 'com/send?phone='].join('') + encodeURIComponent(waPhone);
+
     canvas.toBlob(async function(blob) {
       try {
         await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
-        alert(`🖼️ "${inv.customerName}"-এর সম্পূর্ণ রিসিটের ছবি কপি হয়েছে!\nএখন WhatsApp চ্যাট খুলবে—সেখানে গিয়ে শুধু Paste (Ctrl+V) চাপলেই রিসিটের ছবি চলে যাবে।`);
+        alert(`🖼️ "${inv.customerName}"-এর রিসিটের ছবি কপি হয়েছে!\nএখন WhatsApp চ্যাট খুলবে—সেখানে গিয়ে শুধু Paste (Ctrl+V) চাপলেই ছবিটি চলে যাবে।`);
       } catch (e) {
-        const a = document.createElement('a');
-        a.href = canvas.toDataURL('image/png');
-        a.download = `Receipt_${inv.id}.png`;
-        a.click();
+        const dl = document.createElement('a');
+        dl.href = canvas.toDataURL('image/png');
+        dl.download = `Receipt_${inv.id}.png`;
+        dl.click();
         alert(`🖼️ রিসিটের ছবি ডাউনলোড হয়েছে! এখন WhatsApp চ্যাট খুলবে—ছবিটি অ্যাটাচ করে পাঠিয়ে দিন।`);
       }
-      window.open(`https://whatsapp.com{waPhone}`, '_blank', 'noopener,noreferrer');
+      window.open(chatOnlyUrl, '_blank', 'noopener,noreferrer');
     }, 'image/png');
   };
 
@@ -36721,7 +36738,7 @@ setTimeout(function initIceCreamModuleFinal() {
     });
   };
 
-  // ৭. আইসক্রিম সেল লিস্ট (#ice-sales-history-body) এবং সেলসম্যান রিপোর্ট টেবিলে WA, ছবি ও SMS বাটন যুক্ত করা
+  // ৭. আইসক্রিম সেল লিস্ট এবং সেলসম্যান রিপোর্ট টেবিলে WA, ছবি ও SMS বাটন যুক্ত করা
   function injectReceiptShareButtonsInTables() {
     if (typeof window.iceDB === 'undefined') return;
     const sentSet = new Set((iceDB.sentWhatsAppInvoiceIds || []).map(String));
@@ -36808,7 +36825,6 @@ setTimeout(function initIceCreamModuleFinal() {
     `;
   }
 
-  // সব UI আপডেটের সাথে বাটনগুলো সচল রাখা
   const prevRefreshAll = window.iceRefreshAllUI;
   window.iceRefreshAllUI = function() {
     if (typeof prevRefreshAll === 'function') prevRefreshAll();
