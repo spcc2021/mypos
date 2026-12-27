@@ -35793,6 +35793,140 @@ setTimeout(function initIceCreamModuleFinal() {
   setInterval(enhanceShopkeeperOrdersWithReorderAndNotes, 1500);
 })();
 </script>
+<!-- ==================== আইসক্রিম সাব-মেনু ট্যাবে আলাদা '📦 অনলাইন অর্ডার' ট্যাব যুক্তকরণ ==================== -->
+<script>
+(function mountOrderManagerAsIceSubTab() {
+  // ১. আগের কোনো ড্রপডাউন বার বা উপরের প্যানেল থাকলে পরিষ্কার করা
+  function movePanelIntoDedicatedSubTab() {
+    const iceTab = document.getElementById('icecream-tab');
+    const subtabsMount = document.getElementById('ice-subtabs-mount');
+    const panel = document.getElementById('ice-owner-shop-orders-panel');
+    if (!iceTab || !subtabsMount || !panel) return;
+
+    // সাব-নেভিগেশন বাটন বার খুঁজে বের করা (যেখানে POS, ভ্যান, লেজার, রিপোর্ট ট্যাব আছে)
+    const subNavContainer = subtabsMount.querySelector('.ice-subnav') || subtabsMount.firstElementChild;
+    if (!subNavContainer) return;
+
+    // ২. সাব-নেভিগেশন বারে নতুন '📦 অনলাইন অর্ডার' ট্যাব বাটন যোগ করা
+    let orderTabBtn = document.getElementById('ice-subnav-online-orders');
+    if (!orderTabBtn) {
+      orderTabBtn = document.createElement('button');
+      orderTabBtn.id = 'ice-subnav-online-orders';
+      orderTabBtn.type = 'button';
+      // পাশের বাটনের ক্লাস কপি করা যাতে ডিজাইন একদম হুবহু মিলে যায়
+      const sampleBtn = subNavContainer.querySelector('button');
+      orderTabBtn.className = sampleBtn ? sampleBtn.className.replace(/\bactive\b/g, '').trim() : 'ice-subnav-btn';
+      orderTabBtn.innerHTML = '📦 অনলাইন অর্ডার <span id="ice-subtab-ord-badge" style="background:#f59e0b; color:#0f172a; padding:1px 6px; border-radius:10px; font-size:11px; font-weight:800; margin-left:3px;">0</span>';
+      orderTabBtn.onclick = function() {
+        openIceOnlineOrdersSubTab();
+      };
+      subNavContainer.appendChild(orderTabBtn);
+    }
+
+    // পেন্ডিং অর্ডার ব্যাজ আপডেট
+    if (typeof window.iceDB !== 'undefined' && Array.isArray(iceDB.shopOrders)) {
+      const pendCnt = iceDB.shopOrders.filter(o => o.status === 'pending_owner').length;
+      const badge = document.getElementById('ice-subtab-ord-badge');
+      if (badge) {
+        badge.innerText = pendCnt;
+        badge.style.display = pendCnt > 0 ? 'inline-block' : 'none';
+      }
+    }
+
+    // ৩. আলাদা ট্যাব কন্টেন্ট কন্টেইনার (#ice-online-orders-tab) তৈরি করে প্যানেলটি তার ভেতরে নেওয়া
+    let tabContentBox = document.getElementById('ice-online-orders-tab');
+    if (!tabContentBox) {
+      tabContentBox = document.createElement('div');
+      tabContentBox.id = 'ice-online-orders-tab';
+      const sampleTab = iceTab.querySelector('.ice-subtab-content') || document.getElementById('ice-pos');
+      tabContentBox.className = sampleTab ? sampleTab.className.replace(/\bactive\b/g, '').trim() : 'ice-subtab-content';
+      tabContentBox.style.display = 'none';
+      iceTab.appendChild(tabContentBox);
+    }
+
+    // ড্রপডাউন মোড়ক থাকলে ভেতরের আসল কন্টেন্ট বের করে নেওয়া এবং প্যানেলটিকে নতুন ট্যাবের ভেতরে বসানো
+    const collapsibleBody = document.getElementById('iom-collapsible-body');
+    const collapsibleBar = document.getElementById('iom-collapsible-bar');
+    if (collapsibleBar) collapsibleBar.remove();
+    if (collapsibleBody) {
+      panel.innerHTML = collapsibleBody.innerHTML;
+    }
+
+    panel.style.padding = '14px';
+    if (panel.parentElement !== tabContentBox) {
+      tabContentBox.appendChild(panel);
+    }
+
+    // মালিক মোডে থাকলে সাব-ট্যাব বাটন দেখাবে, স্টাফ মোডে লুকানো থাকবে
+    if (typeof iceUserRole !== 'undefined' && iceUserRole !== 'owner') {
+      orderTabBtn.style.display = 'none';
+      tabContentBox.style.display = 'none';
+    } else {
+      orderTabBtn.style.display = '';
+    }
+  }
+
+  // ৪. '📦 অনলাইন অর্ডার' ট্যাবে ক্লিক করলে এটি ওপেন হবে এবং অন্য সাব-ট্যাবগুলো হাইড হবে
+  window.openIceOnlineOrdersSubTab = function() {
+    const iceTab = document.getElementById('icecream-tab');
+    if (!iceTab) return;
+
+    // সব সাব-ট্যাব কন্টেন্ট হাইড করা
+    iceTab.querySelectorAll('.ice-subtab-content, #ice-pos, #ice-van, #ice-products, #ice-customers, #ice-reports, #ice-expenses, #ice-settings, #ice-online-orders-tab').forEach(sec => {
+      sec.style.display = 'none';
+      sec.classList.remove('active');
+    });
+
+    // সব সাব-ট্যাব বাটনের active ক্লাস সরানো
+    const subtabsMount = document.getElementById('ice-subtabs-mount');
+    if (subtabsMount) {
+      subtabsMount.querySelectorAll('button').forEach(b => b.classList.remove('active'));
+    }
+
+    // আমাদের নতুন অনলাইন অর্ডার ট্যাবটি দেখানো
+    const targetBox = document.getElementById('ice-online-orders-tab');
+    const targetBtn = document.getElementById('ice-subnav-online-orders');
+    if (targetBox) {
+      targetBox.style.display = 'block';
+      targetBox.classList.add('active');
+    }
+    if (targetBtn) {
+      targetBtn.classList.add('active');
+    }
+
+    if (typeof window.iceRenderOwnerShopOrdersPanel === 'function') {
+      window.iceRenderOwnerShopOrdersPanel();
+      movePanelIntoDedicatedSubTab();
+    }
+  };
+
+  // ৫. অন্য কোনো সাব-ট্যাবে (যেমন POS, ভ্যান, রিপোর্ট, লেজার) ক্লিক করলে অনলাইন অর্ডার ট্যাব বন্ধ করা
+  const prevSwitchSubTab = window.iceSwitchSubTab;
+  window.iceSwitchSubTab = function(tabId, btnEl) {
+    const ordTab = document.getElementById('ice-online-orders-tab');
+    const ordBtn = document.getElementById('ice-subnav-online-orders');
+    if (ordTab) {
+      ordTab.style.display = 'none';
+      ordTab.classList.remove('active');
+    }
+    if (ordBtn) ordBtn.classList.remove('active');
+
+    if (typeof prevSwitchSubTab === 'function') {
+      prevSwitchSubTab(tabId, btnEl);
+    }
+  };
+
+  // রেন্ডার হওয়ার পরপরই ট্যাবের ভেতরে অবস্থান নিশ্চিত করা
+  const prevRenderPanel = window.iceRenderOwnerShopOrdersPanel;
+  window.iceRenderOwnerShopOrdersPanel = function() {
+    if (typeof prevRenderPanel === 'function') prevRenderPanel();
+    movePanelIntoDedicatedSubTab();
+  };
+
+  setTimeout(movePanelIntoDedicatedSubTab, 700);
+  setTimeout(movePanelIntoDedicatedSubTab, 1800);
+})();
+</script>
 
 </body>
 </html>
