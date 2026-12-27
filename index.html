@@ -36259,6 +36259,43 @@ setTimeout(function initIceCreamModuleFinal() {
   setInterval(injectSafeDeleteButtonsIntoPanel, 1200);
 })();
 </script>
+<!-- ==================== '🧹 পুরোনো লগ মুছুন' বাটনের ব্লিঙ্কিং (আসা-যাওয়া) বন্ধ করার স্থায়ী ফিক্স ==================== -->
+<script>
+(function fixCleanButtonBlinking() {
+  function keepCleanButtonRockSolid() {
+    const panel = document.getElementById('ice-owner-shop-orders-panel');
+    if (!panel) return;
+
+    // কুইক-ডেট বার না থাকলে সাথে সাথে বসিয়ে দেওয়া
+    let qBar = document.getElementById('iom-quick-date-bar');
+    if (!qBar && typeof window.setIomQuickDate === 'function') {
+      window.setIomQuickDate(window.iomQuickDateMode || 'today');
+      qBar = document.getElementById('iom-quick-date-bar');
+    }
+
+    // '🧹 পুরোনো লগ মুছুন' বাটনটি না থাকলে বিনা বিলম্বে বসানো
+    if (qBar && !document.getElementById('iom-bulk-clean-btn') && typeof window.iomBulkCleanOldOrders === 'function') {
+      const cleanBtn = document.createElement('button');
+      cleanBtn.id = 'iom-bulk-clean-btn';
+      cleanBtn.type = 'button';
+      cleanBtn.className = 'btn btn-danger btn-sm';
+      cleanBtn.style.cssText = 'padding:4px 9px; font-size:11.5px; font-weight:bold;';
+      cleanBtn.innerHTML = '🧹 পুরোনো লগ মুছুন';
+      cleanBtn.onclick = window.iomBulkCleanOldOrders;
+      qBar.appendChild(cleanBtn);
+    }
+  }
+
+  // মূল প্যানেল রেন্ডার হওয়া মাত্রই ০-মিলিসেকেন্ডে বাটনটি স্থির রাখা (যাতে একবারও গায়েব না হয়)
+  const prevRender = window.iceRenderOwnerShopOrdersPanel;
+  window.iceRenderOwnerShopOrdersPanel = function() {
+    if (typeof prevRender === 'function') prevRender();
+    keepCleanButtonRockSolid();
+  };
+
+  setTimeout(keepCleanButtonRockSolid, 300);
+})();
+</script>
 
 </body>
 </html>
