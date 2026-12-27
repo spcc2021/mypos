@@ -36558,6 +36558,78 @@ setTimeout(function initIceCreamModuleFinal() {
   setTimeout(renderShopkeeperPortalOrderTracker, 1200);
 })();
 </script>
+<!-- ==================== দোকানদার পোর্টালে ব্লিঙ্কিং (Flicker) স্থায়ীভাবে বন্ধের সমাধান ==================== -->
+<script>
+(function stopShopkeeperPortalBlinking() {
+  let lastRenderedPortalHash = '';
+  let isPortalRendering = false;
+
+  // ১. আগের অতিরিক্ত রিফ্রেশ ইন্টারভালগুলো নিষ্ক্রিয় করা
+  const origRenderTracker = window.renderShopkeeperPortalOrderTracker;
+
+  window.renderShopkeeperPortalOrderTracker = function(forceUpdate = false) {
+    if (isPortalRendering) return;
+    const portalApp = document.getElementById('ice-shopkeeper-portal-app');
+    if (!portalApp) return;
+
+    const isPortalActive = portalApp.style.display !== 'none' &&
+      (window.location.search.toLowerCase().includes('shop') || sessionStorage.getItem('ice_shop_portal_cust_id'));
+    if (!isPortalActive) return;
+
+    // বর্তমান অর্ডার ও স্ট্যাটাসের একটি ইউনিক ফিঙ্গারপ্রিন্ট (Hash) তৈরি করা
+    const custId = sessionStorage.getItem('ice_shop_portal_cust_id') || localStorage.getItem('ice_shop_portal_cust_id') || '';
+    const archList = (typeof window.iceDB !== 'undefined' && Array.isArray(iceDB.archivedShopOrders))
+      ? iceDB.archivedShopOrders.slice(0, 10)
+      : [];
+    const cancelList = (typeof window.iceDB !== 'undefined' && Array.isArray(iceDB.cancelledOrderIds))
+      ? iceDB.cancelledOrderIds
+      : [];
+
+    const currentHash = JSON.stringify({
+      c: custId,
+      a: archList.map(o => [o.id || o.orderId, o.status, o.archiveStatus, o.cancelReason, o.isEditedByOwner, o.netTotal, (o.items || []).length]),
+      x: cancelList
+    });
+
+    // ডাটায় কোনো পরিবর্তন না হলে স্ক্রিন একদমই টাচ করবে না (ফলে ব্লিঙ্কিং হবে না)
+    const trackerBox = document.getElementById('shop-portal-live-orders-tracker');
+    if (!forceUpdate && trackerBox && currentHash === lastRenderedPortalHash) {
+      return;
+    }
+
+    isPortalRendering = true;
+    lastRenderedPortalHash = currentHash;
+
+    if (typeof origRenderTracker === 'function') {
+      origRenderTracker();
+    }
+
+    // রিফ্রেশ বাটনে ক্লিক করলে যেন জোরপূর্বক আপডেট হয়
+    const refBtn = document.querySelector('#shop-portal-live-orders-tracker button');
+    if (refBtn && !refBtn.dataset.boundForce) {
+      refBtn.dataset.boundForce = '1';
+      refBtn.onclick = function() {
+        window.renderShopkeeperPortalOrderTracker(true);
+      };
+    }
+
+    isPortalRendering = false;
+  };
+
+  // ২. মূল পোর্টাল অ্যাপের ভেতরে অপ্রয়োজনীয় স্টাইল/অ্যানিমেশন ফ্ল্যাশ বন্ধ করা
+  const antiBlinkStyle = document.createElement('style');
+  antiBlinkStyle.innerHTML = `
+    #ice-shopkeeper-portal-app,
+    #ice-shopkeeper-portal-app *,
+    #shop-portal-live-orders-tracker,
+    #shop-portal-live-orders-tracker * {
+      animation: none !important;
+      transition: none !important;
+    }
+  `;
+  document.head.appendChild(antiBlinkStyle);
+})();
+</script>
 
 </body>
 </html>
