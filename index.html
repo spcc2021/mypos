@@ -39132,6 +39132,22 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
   }
 })();
 </script>
+<style>
+  #pos-customer-order-portal { display: none !important; }
+</style>
+<script>
+setTimeout(function() {
+  // যদি পুরোনো কোড থেকে কোনো ডাবল অনলাইন অর্ডার বাটন তৈরি হয়ে থাকে, তবে সেটি সরিয়ে শুধু নতুনটি রাখবে
+  var navBtns = document.querySelectorAll('#nav-btn-online-orders');
+  if (navBtns.length > 1) {
+    for (var i = 0; i < navBtns.length - 1; i++) navBtns[i].remove();
+  }
+  var tabs = document.querySelectorAll('#online-orders-tab');
+  if (tabs.length > 1) {
+    for (var j = 0; j < tabs.length - 1; j++) tabs[j].remove();
+  }
+}, 1600);
+</script>
 
 </body>
 </html>
