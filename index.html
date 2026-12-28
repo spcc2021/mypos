@@ -38460,10 +38460,14 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
   }, 1200);
 })();
 </script>
-<!-- ==================== কাস্টমার পোর্টালে (?order) ক্যাটাগরি বাটন ফিল্টার ==================== -->
+<!-- ==================== সংশোধিত: কাস্টমার পোর্টালে সব ক্যাটাগরি বাটন ==================== -->
 <script>
-(function initCustomerPortalCategoryButtons() {
+(function initFixedCustomerCategoryButtons() {
   var selectedCoCat = 'ALL';
+
+  function getProdCat(p) {
+    return String(p.category || p.cat || '').trim();
+  }
 
   function renderCoCategoryButtons() {
     var searchInp = document.getElementById('co-prod-search');
@@ -38480,9 +38484,8 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
     var prods = JSON.parse(localStorage.getItem('pos_products')) || [];
     var cats = new Set(['ALL']);
     prods.forEach(function(p) {
-      if ((Number(p.stock) || 0) > 0 && p.cat && p.cat.trim()) {
-        cats.add(p.cat.trim());
-      }
+      var c = getProdCat(p);
+      if ((Number(p.stock) || 0) > 0 && c) cats.add(c);
     });
 
     bar.innerHTML = Array.from(cats).map(function(c) {
@@ -38501,7 +38504,6 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
     window.renderCustomerPortalProductDropdown();
   };
 
-  var origRenderDrop = window.renderCustomerPortalProductDropdown;
   window.renderCustomerPortalProductDropdown = function() {
     renderCoCategoryButtons();
     var sel = document.getElementById('co-prod-select');
@@ -38512,8 +38514,9 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
 
     var filtered = prods.filter(function(p) {
       if ((Number(p.stock) || 0) <= 0) return false;
-      if (selectedCoCat !== 'ALL' && (p.cat || '').trim() !== selectedCoCat) return false;
-      if (q && (p.name || '').toLowerCase().indexOf(q) === -1 && (p.cat || '').toLowerCase().indexOf(q) === -1) return false;
+      var c = getProdCat(p);
+      if (selectedCoCat !== 'ALL' && c !== selectedCoCat) return false;
+      if (q && (p.name || '').toLowerCase().indexOf(q) === -1 && c.toLowerCase().indexOf(q) === -1) return false;
       return true;
     });
 
@@ -38526,7 +38529,7 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
     if (typeof window.coUpdateProductUnitUI === 'function') window.coUpdateProductUnitUI();
   };
 
-  setTimeout(renderCoCategoryButtons, 1200);
+  setTimeout(renderCoCategoryButtons, 1500);
 })();
 </script>
 
