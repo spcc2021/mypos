@@ -38246,6 +38246,220 @@ html.pos-cust-order-mode .navbar,
 html.pos-cust-order-mode .container,
 html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; }
 </style>
+<!-- ==================== সহজ বিকাশ ও নগদ পেমেন্ট + TrxID সিস্টেম (QR কোড ছাড়া) ==================== -->
+<script>
+(function initBkashNagadPaymentInOnlineOrders() {
+  var isOrderPage = window.location.search.toLowerCase().indexOf('order') !== -1 || Boolean(sessionStorage.getItem('pos_co_logged_phone'));
+
+  // ডিফল্ট বিকাশ ও নগদ নম্বর লোড
+  if (!window.posDeliverySettings) {
+    window.posDeliverySettings = JSON.parse(localStorage.getItem('pos_delivery_settings')) || { ratePerKm: 20, minCharge: 30 };
+  }
+  if (window.posDeliverySettings.bkashNum === undefined) window.posDeliverySettings.bkashNum = '';
+  if (window.posDeliverySettings.nagadNum === undefined) window.posDeliverySettings.nagadNum = '';
+
+  // ১. মালিকের '🛵 অনলাইন অর্ডার' সেটিংস বক্সে বিকাশ ও নগদ নম্বর সেভ করার ঘর যুক্ত করা
+  function injectOwnerBkashNagadInputs() {
+    var rateInp = document.getElementById('set-deliv-rate-km');
+    if (!rateInp || document.getElementById('set-deliv-bkash-num')) return;
+
+    var grid = rateInp.closest('div[style*="grid"]');
+    if (!grid) return;
+
+    var cfg = window.posDeliverySettings || {};
+    var bkDiv = document.createElement('div');
+    bkDiv.innerHTML =
+      '<label style="font-size:12.5px; font-weight:bold; color:#db2777;">🟣 বিকাশ নম্বর (Send Money / Payment):</label>' +
+      '<input type="text" id="set-deliv-bkash-num" value="' + (cfg.bkashNum || '') + '" placeholder="যেমন: 01700000000">';
+
+    var ngDiv = document.createElement('div');
+    ngDiv.innerHTML =
+      '<label style="font-size:12.5px; font-weight:bold; color:#ea580c;">🟠 নগদ নম্বর (Send Money / Payment):</label>' +
+      '<input type="text" id="set-deliv-nagad-num" value="' + (cfg.nagadNum || '') + '" placeholder="যেমন: 01700000000">';
+
+    var saveBtnDiv = grid.lastElementChild;
+    grid.insertBefore(bkDiv, saveBtnDiv);
+    grid.insertBefore(ngDiv, saveBtnDiv);
+  }
+
+  var origSaveSettings = window.saveDeliveryChargeSettings;
+  if (typeof origSaveSettings === 'function') {
+    window.saveDeliveryChargeSettings = async function() {
+      window.posDeliverySettings.bkashNum = (document.getElementById('set-deliv-bkash-num')?.value || '').trim();
+      window.posDeliverySettings.nagadNum = (document.getElementById('set-deliv-nagad-num')?.value || '').trim();
+      await origSaveSettings.apply(this, arguments);
+    };
+  }
+
+  // ২. কাস্টমার পোর্টালে পেমেন্ট অপশন (ক্যাশ / বিকাশ / নগদ + TrxID) যুক্ত করা
+  function injectCustomerPaymentSelector() {
+    var submitBtn = document.querySelector('#co-cart-card button[onclick*="coSubmitFinalOrder"]');
+    if (!submitBtn || document.getElementById('co-payment-method-box')) return;
+
+    var box = document.createElement('div');
+    box.id = 'co-payment-method-box';
+    box.style.cssText = 'background:#fdf2f8; border:1.5px solid #f472b6; border-radius:10px; padding:12px; margin-bottom:12px;';
+    box.innerHTML =
+      '<div style="font-size:13.5px; font-weight:bold; color:#831843; margin-bottom:8px;">💳 পেমেন্টের মাধ্যম বেছে নিন:</div>' +
+      '<div style="display:grid; grid-template-columns: repeat(3, 1fr); gap:6px; margin-bottom:8px;">' +
+        '<button type="button" id="pay-opt-cod" class="btn btn-success btn-sm" style="justify-content:center; padding:8px;" onclick="selectCoPaymentMethod(\'COD\')">💵 ক্যাশ</button>' +
+        '<button type="button" id="pay-opt-bkash" class="btn btn-sm" style="justify-content:center; padding:8px; background:#e2e8f0; color:#0f172a;" onclick="selectCoPaymentMethod(\'bKash\')">🟣 বিকাশ</button>' +
+        '<button type="button" id="pay-opt-nagad" class="btn btn-sm" style="justify-content:center; padding:8px; background:#e2e8f0; color:#0f172a;" onclick="selectCoPaymentMethod(\'Nagad\')">🟠 নগদ</button>' +
+      '</div>' +
+      '<div id="co-mobile-banking-details" style="display:none; background:#fff; border:1px dashed #db2777; border-radius:8px; padding:10px;">' +
+        '<div style="display:flex; justify-content:space-between; align-items:center; gap:6px; margin-bottom:8px; flex-wrap:wrap;">' +
+          '<span id="co-target-wallet-label" style="font-size:13px; font-weight:bold; color:#be185d;">নম্বর: </span>' +
+          '<button type="button" class="btn btn-primary btn-sm" style="padding:4px 8px; font-size:11.5px;" onclick="copyOwnerWalletNumber()">📋 নম্বর কপি করুন</button>' +
+        '</div>' +
+        '<div style="display:grid; grid-template-columns: 1fr 1fr; gap:6px;">' +
+          '<input type="tel" id="co-pay-sender-num" placeholder="যে নম্বর থেকে পাঠিয়েছেন *" style="padding:8px; font-size:13px;">' +
+          '<input type="text" id="co-pay-trx-id" placeholder="TrxID (ট্রানজেকশন আইডি) *" style="padding:8px; font-size:13px; text-transform:uppercase;">' +
+        '</div>' +
+      '</div>';
+
+    submitBtn.parentElement.insertBefore(box, submitBtn);
+  }
+
+  window.coSelectedPayMethod = 'COD';
+  window.coCurrentWalletNumber = '';
+
+  window.selectCoPaymentMethod = function(method) {
+    window.coSelectedPayMethod = method;
+    var cfg = window.posDeliverySettings || {};
+
+    var btnCod = document.getElementById('pay-opt-cod');
+    var btnBk = document.getElementById('pay-opt-bkash');
+    var btnNg = document.getElementById('pay-opt-nagad');
+    var panel = document.getElementById('co-mobile-banking-details');
+    var lbl = document.getElementById('co-target-wallet-label');
+
+    [btnCod, btnBk, btnNg].forEach(function(b) {
+      if (b) { b.style.background = '#e2e8f0'; b.style.color = '#0f172a'; }
+    });
+
+    if (method === 'COD') {
+      if (btnCod) { btnCod.style.background = '#16a34a'; btnCod.style.color = '#fff'; }
+      if (panel) panel.style.display = 'none';
+      window.coCurrentWalletNumber = '';
+    } else if (method === 'bKash') {
+      if (btnBk) { btnBk.style.background = '#db2777'; btnBk.style.color = '#fff'; }
+      if (panel) panel.style.display = 'block';
+      window.coCurrentWalletNumber = cfg.bkashNum || 'সেট করা নেই';
+      if (lbl) lbl.innerHTML = '🟣 বিকাশ নম্বর: <b style="font-size:15px;">' + window.coCurrentWalletNumber + '</b>';
+    } else if (method === 'Nagad') {
+      if (btnNg) { btnNg.style.background = '#ea580c'; btnNg.style.color = '#fff'; }
+      if (panel) panel.style.display = 'block';
+      window.coCurrentWalletNumber = cfg.nagadNum || 'সেট করা নেই';
+      if (lbl) lbl.innerHTML = '🟠 নগদ নম্বর: <b style="font-size:15px;">' + window.coCurrentWalletNumber + '</b>';
+    }
+  };
+
+  window.copyOwnerWalletNumber = function() {
+    if (!window.coCurrentWalletNumber || window.coCurrentWalletNumber === 'সেট করা নেই') {
+      return alert('⚠️ দোকানের নম্বরটি এখনো সেট করা হয়নি!');
+    }
+    navigator.clipboard.writeText(window.coCurrentWalletNumber);
+    alert('✅ নম্বর কপি হয়েছে: ' + window.coCurrentWalletNumber);
+  };
+
+  // ৩. অর্ডার সাবমিট করার সময় পেমেন্ট ও TrxID যাচাই এবং সংরক্ষণ
+  var origSubmitOrder = window.coSubmitFinalOrder;
+  if (typeof origSubmitOrder === 'function') {
+    window.coSubmitFinalOrder = async function() {
+      var method = window.coSelectedPayMethod || 'COD';
+      var senderNum = (document.getElementById('co-pay-sender-num')?.value || '').trim();
+      var trxId = (document.getElementById('co-pay-trx-id')?.value || '').trim().toUpperCase();
+
+      if (method !== 'COD') {
+        if (!senderNum || senderNum.length < 10) {
+          return alert('⚠️ অনুগ্রহ করে যে মোবাইল নম্বর থেকে টাকা পাঠিয়েছেন সেটি লিখুন!');
+        }
+        if (!trxId || trxId.length < 4) {
+          return alert('⚠️ অনুগ্রহ করে বিকাশ/নগদের TrxID (ট্রানজেকশন আইডি) লিখুন!');
+        }
+      }
+
+      var beforeLen = (window.posCustomerOnlineOrders || []).length;
+      await origSubmitOrder.apply(this, arguments);
+
+      if ((window.posCustomerOnlineOrders || []).length > beforeLen) {
+        var latestOrd = window.posCustomerOnlineOrders[0];
+        latestOrd.paymentMethod = method;
+        latestOrd.paymentSender = method !== 'COD' ? senderNum : '';
+        latestOrd.paymentTrxId = method !== 'COD' ? trxId : '';
+
+        Storage.prototype.setItem.call(localStorage, 'pos_customer_online_orders', JSON.stringify(window.posCustomerOnlineOrders));
+        if (typeof window.syncOnlineOrdersWithCloud === 'function') {
+          await window.syncOnlineOrdersWithCloud(true);
+        }
+
+        // রিসেট পেমেন্ট ফিল্ড
+        if (document.getElementById('co-pay-sender-num')) document.getElementById('co-pay-sender-num').value = '';
+        if (document.getElementById('co-pay-trx-id')) document.getElementById('co-pay-trx-id').value = '';
+        window.selectCoPaymentMethod('COD');
+      }
+    };
+  }
+
+  // ৪. মালিকের টেবিলে পেমেন্ট তথ্য (ক্যাশ নাকি বিকাশ/নগদ + TrxID) দেখানো
+  function appendPaymentBadgesInOwnerTable() {
+    var tbody = document.getElementById('owner-online-orders-tbody');
+    if (!tbody || !Array.isArray(window.posCustomerOnlineOrders)) return;
+
+    Array.from(tbody.rows).forEach(function(tr) {
+      if (tr.querySelector('.oo-pay-info-badge')) return;
+      var idTxt = tr.cells[0]?.innerText || '';
+      var m = idTxt.match(/#(ORD-\d+)/);
+      if (!m) return;
+
+      var ord = window.posCustomerOnlineOrders.find(function(o) { return String(o.orderId) === m[1]; });
+      if (!ord) return;
+
+      var totalCell = tr.cells[4];
+      if (!totalCell) return;
+
+      var badge = document.createElement('div');
+      badge.className = 'oo-pay-info-badge';
+      badge.style.cssText = 'margin-top:4px; font-size:11.5px; font-weight:bold;';
+
+      if (ord.paymentMethod === 'bKash') {
+        badge.innerHTML = '<span style="background:#fce7f3; color:#be185d; border:1px solid #f472b6; padding:2px 6px; border-radius:4px; display:inline-block;">🟣 বিকাশ (' + (ord.paymentSender || '') + ')<br>TrxID: ' + (ord.paymentTrxId || '-') + '</span>';
+      } else if (ord.paymentMethod === 'Nagad') {
+        badge.innerHTML = '<span style="background:#ffedd5; color:#c2410c; border:1px solid #fb923c; padding:2px 6px; border-radius:4px; display:inline-block;">🟠 নগদ (' + (ord.paymentSender || '') + ')<br>TrxID: ' + (ord.paymentTrxId || '-') + '</span>';
+      } else {
+        badge.innerHTML = '<span style="background:#f1f5f9; color:#334155; padding:1px 6px; border-radius:4px; display:inline-block;">💵 ক্যাশ অন ডেলিভারি</span>';
+      }
+      totalCell.appendChild(badge);
+    });
+  }
+
+  var prevRenderOwnerTable = window.renderOwnerOnlineOrdersTable;
+  if (typeof prevRenderOwnerTable === 'function') {
+    window.renderOwnerOnlineOrdersTable = function() {
+      prevRenderOwnerTable.apply(this, arguments);
+      appendPaymentBadgesInOwnerTable();
+    };
+  }
+
+  // সিঙ্ক হওয়ার সময় মালিকের ইনপুট বক্সে বিকাশ/নগদ নম্বর আপডেট রাখা
+  setInterval(function() {
+    if (isOrderPage) {
+      injectCustomerPaymentSelector();
+    } else {
+      injectOwnerBkashNagadInputs();
+      var bkInp = document.getElementById('set-deliv-bkash-num');
+      var ngInp = document.getElementById('set-deliv-nagad-num');
+      if (bkInp && !bkInp.value && window.posDeliverySettings?.bkashNum && document.activeElement !== bkInp) {
+        bkInp.value = window.posDeliverySettings.bkashNum;
+      }
+      if (ngInp && !ngInp.value && window.posDeliverySettings?.nagadNum && document.activeElement !== ngInp) {
+        ngInp.value = window.posDeliverySettings.nagadNum;
+      }
+      appendPaymentBadgesInOwnerTable();
+    }
+  }, 1200);
+})();
+</script>
 
 </body>
 </html>
