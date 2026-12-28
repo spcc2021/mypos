@@ -36859,6 +36859,419 @@ setInterval(function() {
   });
 }, 400);
 </script>
+<!-- ==================== খোলা ও ওজনযুক্ত পণ্য + কাস্টম গ্রাম প্রাইস স্ল্যাব ও মিক্সড মসলা সিস্টেম ==================== -->
+<script>
+(function initLooseWeightAndCustomTierBilling() {
+  // ১. পণ্য ও স্টক ফর্মে "খোলা/ওজনযুক্ত পণ্য" চেকবক্স এবং কাস্টম ওজন-দাম স্ল্যাব বক্স যুক্ত করা
+  function injectLooseProductFormUI() {
+    var prodForm = document.getElementById('product-form');
+    if (!prodForm || document.getElementById('p-is-loose-weight')) return;
+
+    var wrap = document.createElement('div');
+    wrap.style.cssText = 'grid-column: 1 / -1; background:#f0fdf4; border:1.5px solid #86efac; padding:10px 12px; border-radius:8px; margin-top:4px;';
+    wrap.innerHTML =
+      '<label style="display:inline-flex; align-items:center; gap:8px; cursor:pointer; font-size:13.5px; font-weight:bold; color:#166534;">' +
+        '<input type="checkbox" id="p-is-loose-weight" style="width:16px; height:16px; margin:0; cursor:pointer;" onchange="document.getElementById(\'loose-tiers-config-box\').style.display = this.checked ? \'block\' : \'none\';">' +
+        '⚖️ এটি খোলা / ওজনযুক্ত পণ্য (১ কেজি/লিটারের দাম উপরে দিন; নিচে গ্রাম অনুযায়ী আলাদা খুচরা দাম সেট করতে পারবেন)' +
+      '</label>' +
+      '<div id="loose-tiers-config-box" style="display:none; margin-top:10px; padding-top:8px; border-top:1px dashed #4ade80;">' +
+        '<div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px; flex-wrap:wrap; gap:6px;">' +
+          '<span style="font-size:12px; font-weight:bold; color:#15803d;">📌 কাস্টম ওজন ও খুচরা দাম (যেমন: 250 গ্রাম = 30 টাকা, 5 গ্রাম = 12 টাকা):</span>' +
+          '<button type="button" class="btn btn-primary btn-sm" style="padding:3px 9px; font-size:11.5px;" onclick="addLooseWeightTierRow()">➕ নতুন ওজন-দাম যোগ</button>' +
+        '</div>' +
+        '<div id="loose-tiers-rows-container" style="display:flex; flex-direction:column; gap:6px;"></div>' +
+      '</div>';
+
+    var submitDiv = prodForm.querySelector('button[type="submit"]')?.parentElement;
+    if (submitDiv) prodForm.insertBefore(wrap, submitDiv);
+    else prodForm.appendChild(wrap);
+  }
+
+  window.addLooseWeightTierRow = function(gramsVal, priceVal) {
+    var container = document.getElementById('loose-tiers-rows-container');
+    if (!container) return;
+    var row = document.createElement('div');
+    row.className = 'loose-tier-item-row';
+    row.style.cssText = 'display:grid; grid-template-columns: 1fr 1fr auto; gap:8px; align-items:center; max-width:420px;';
+    row.innerHTML =
+      '<input type="number" class="lt-grams" min="1" step="any" value="' + (gramsVal || '') + '" placeholder="ওজন (গ্রামে, যেমন: 250)" style="padding:5px 8px; font-size:12.5px;">' +
+      '<input type="number" class="lt-price" min="0.1" step="any" value="' + (priceVal || '') + '" placeholder="খুচরা দাম (৳, যেমন: 30)" style="padding:5px 8px; font-size:12.5px;">' +
+      '<button type="button" class="btn btn-danger btn-sm" style="padding:4px 9px;" onclick="this.parentElement.remove()">✕</button>';
+    container.appendChild(row);
+  };
+
+  // ২. পণ্য সেভ ও এডিট করার সময় খোলা পণ্যের তথ্য ও কাস্টম দাম সংরক্ষণ
+  var origSaveProduct = window.saveProduct;
+  if (typeof origSaveProduct === 'function') {
+    window.saveProduct = function(e) {
+      var codeVal = (document.getElementById('p-code')?.value || '').trim();
+      var isLoose = Boolean(document.getElementById('p-is-loose-weight')?.checked);
+      var tiers = [];
+
+      if (isLoose) {
+        document.querySelectorAll('#loose-tiers-rows-container .loose-tier-item-row').forEach(function(r) {
+          var g = parseFloat(r.querySelector('.lt-grams')?.value);
+          var pr = parseFloat(r.querySelector('.lt-price')?.value);
+          if (!isNaN(g) && g > 0 && !isNaN(pr) && pr > 0) {
+            tiers.push({ grams: g, price: pr });
+          }
+        });
+        tiers.sort(function(a, b) { return a.grams - b.grams; });
+      }
+
+      origSaveProduct.apply(this, arguments);
+
+      var savedProd = (typeof products !== 'undefined') ? products.find(function(p) { return p.code === codeVal; }) : null;
+      if (savedProd) {
+        savedProd.isLooseWeight = isLoose;
+        savedProd.weightTiers = tiers;
+        localStorage.setItem('pos_products', JSON.stringify(products));
+        if (typeof renderProductsTable === 'function') renderProductsTable();
+        if (typeof renderPosProducts === 'function') renderPosProducts();
+      }
+
+      // ফর্ম রিসেট
+      var chk = document.getElementById('p-is-loose-weight');
+      var box = document.getElementById('loose-tiers-config-box');
+      var rowsBox = document.getElementById('loose-tiers-rows-container');
+      if (chk) chk.checked = false;
+      if (box) box.style.display = 'none';
+      if (rowsBox) rowsBox.innerHTML = '';
+    };
+  }
+
+  var origEditProduct = window.editProduct;
+  if (typeof origEditProduct === 'function') {
+    window.editProduct = function(idx) {
+      origEditProduct.apply(this, arguments);
+      var p = products[idx];
+      var chk = document.getElementById('p-is-loose-weight');
+      var box = document.getElementById('loose-tiers-config-box');
+      var rowsBox = document.getElementById('loose-tiers-rows-container');
+      if (!chk || !box || !rowsBox) return;
+
+      rowsBox.innerHTML = '';
+      if (p && p.isLooseWeight) {
+        chk.checked = true;
+        box.style.display = 'block';
+        (p.weightTiers || []).forEach(function(t) {
+          addLooseWeightTierRow(t.grams, t.price);
+        });
+      } else {
+        chk.checked = false;
+        box.style.display = 'none';
+      }
+    };
+  }
+
+  // ৩. বিলিং কাউন্টারে খোলা পণ্য ও মিক্সড মসলা পপ-আপ মোডাল তৈরি
+  function ensureLooseBillingModal() {
+    if (document.getElementById('loose-weight-billing-modal')) return;
+    var modal = document.createElement('div');
+    modal.id = 'loose-weight-billing-modal';
+    modal.style.cssText = 'display:none; position:fixed; inset:0; background:rgba(15,23,42,0.75); z-index:999999; align-items:center; justify-content:center; padding:12px;';
+    modal.innerHTML =
+      '<div style="background:#fff; border-radius:12px; width:100%; max-width:460px; padding:18px; box-shadow:0 15px 35px rgba(0,0,0,0.4); border-top:5px solid #16a34a;">' +
+        '<div style="display:flex; justify-content:space-between; align-items:center; border-bottom:1px solid #e2e8f0; padding-bottom:8px; margin-bottom:10px;">' +
+          '<h3 style="margin:0; font-size:17px; color:#15803d;" id="lw-modal-title">⚖️ খোলা পণ্য ওজন ও দাম</h3>' +
+          '<button type="button" onclick="document.getElementById(\'loose-weight-billing-modal\').style.display=\'none\'" style="background:#dc2626; color:#fff; border:none; border-radius:5px; padding:4px 9px; cursor:pointer; font-weight:bold;">✕</button>' +
+        '</div>' +
+        '<div id="lw-modal-rate-info" style="font-size:12.5px; color:#334155; background:#f8fafc; padding:7px 10px; border-radius:6px; margin-bottom:10px; border:1px solid #cbd5e1;"></div>' +
+
+        '<!-- কাস্টম ওজন-দাম বাটন ও সাধারণ কুইক গ্রাম বাটন -->' +
+        '<div style="font-size:11.5px; font-weight:bold; color:#475569; margin-bottom:5px;">⚡ এক-ক্লিক ওজন বাটন (কাস্টম খুচরা দামসহ):</div>' +
+        '<div id="lw-quick-buttons-grid" style="display:flex; flex-wrap:wrap; gap:6px; margin-bottom:12px;"></div>' +
+
+        '<!-- গ্রাম অথবা টাকা লিখে হিসাব -->' +
+        '<div style="display:grid; grid-template-columns: 1fr 1fr; gap:10px; background:#f0fdf4; padding:10px; border-radius:8px; border:1px solid #bbf7d0; margin-bottom:10px;">' +
+          '<div>' +
+            '<label style="font-size:12px; font-weight:bold; color:#166534; display:block; margin-bottom:4px;">ওজন লিখুন (গ্রাম / Gram):</label>' +
+            '<input type="number" id="lw-input-grams" min="1" step="any" placeholder="যেমন: 5, 10, 250" style="font-size:16px; font-weight:bold;" oninput="recalcLooseFromGrams()">' +
+          '</div>' +
+          '<div>' +
+            '<label style="font-size:12px; font-weight:bold; color:#1e40af; display:block; margin-bottom:4px;">অথবা টাকা লিখুন (৳):</label>' +
+            '<input type="number" id="lw-input-taka" min="1" step="any" placeholder="যেমন: 20, 50" style="font-size:16px; font-weight:bold; border-color:#3b82f6;" oninput="recalcLooseFromTaka()">' +
+          '</div>' +
+        '</div>' +
+
+        '<div id="lw-live-result-box" style="background:#eff6ff; border:1px dashed #3b82f6; padding:9px 12px; border-radius:6px; font-size:13.5px; font-weight:bold; color:#1e3a8a; margin-bottom:12px; text-align:center;">' +
+          'উপরে বাটনে ক্লিক করুন অথবা গ্রাম / টাকা লিখুন' +
+        '</div>' +
+
+        '<button type="button" class="btn btn-success" style="width:100%; justify-content:center; padding:11px; font-size:15px;" onclick="confirmAddLooseItemToCart()">✅ বিলে যুক্ত করুন</button>' +
+      '</div>';
+    document.body.appendChild(modal);
+
+    document.getElementById('lw-input-grams').addEventListener('keydown', function(e) {
+      if (e.key === 'Enter') { e.preventDefault(); confirmAddLooseItemToCart(); }
+    });
+    document.getElementById('lw-input-taka').addEventListener('keydown', function(e) {
+      if (e.key === 'Enter') { e.preventDefault(); confirmAddLooseItemToCart(); }
+    });
+  }
+
+  var activeLooseProduct = null;
+  var computedLooseState = { grams: 0, taka: 0, isCustomSlab: false };
+
+  function formatWeightLabel(g) {
+    if (g >= 1000) {
+      var kg = g / 1000;
+      return (Number.isInteger(kg) ? kg : kg.toFixed(2)) + ' কেজি';
+    }
+    return g + ' গ্রাম';
+  }
+
+  window.openLooseProductModal = function(prod) {
+    ensureLooseBillingModal();
+    activeLooseProduct = prod;
+    computedLooseState = { grams: 0, taka: 0, isCustomSlab: false };
+
+    var kgSell = Number(prod.sell) || 0;
+    var stockGrams = Math.round((Number(prod.stock) || 0) * 1000);
+
+    document.getElementById('lw-modal-title').innerText = '⚖️ ' + prod.name;
+    document.getElementById('lw-modal-rate-info').innerHTML =
+      '১ কেজির মূল দর: <b>৳' + kgSell + '</b> | বর্তমান স্টক: <b>' + Number(prod.stock || 0).toFixed(3).replace(/\.?0+$/, '') + ' কেজি</b> (' + stockGrams + ' গ্রাম)';
+
+    var btnGrid = document.getElementById('lw-quick-buttons-grid');
+    btnGrid.innerHTML = '';
+
+    // কাস্টম প্রাইস স্ল্যাব বাটনগুলো আগে বসানো (সবুজ ও হাইলাইট করা)
+    var tiers = Array.isArray(prod.weightTiers) ? prod.weightTiers : [];
+    var usedGrams = new Set();
+
+    tiers.forEach(function(t) {
+      usedGrams.add(Number(t.grams));
+      var b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'btn btn-success btn-sm';
+      b.style.cssText = 'font-size:12.5px; padding:6px 10px;';
+      b.innerHTML = '⭐ ' + formatWeightLabel(t.grams) + ' = <b>৳' + t.price + '</b>';
+      b.onclick = function() {
+        document.getElementById('lw-input-grams').value = t.grams;
+        recalcLooseFromGrams();
+      };
+      btnGrid.appendChild(b);
+    });
+
+    // সাধারণ কুইক ওজন বাটন (যদি কাস্টম স্ল্যাবে না থাকে)
+    var defaultPresets = kgSell >= 500 ? [5, 10, 20, 50, 100] : [100, 250, 500, 1000];
+    defaultPresets.forEach(function(g) {
+      if (usedGrams.has(g)) return;
+      var autoPr = Math.round((kgSell * g) / 1000);
+      var b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'btn btn-sm';
+      b.style.cssText = 'background:#e2e8f0; color:#0f172a; border:1px solid #cbd5e1; font-size:12px; padding:5px 9px;';
+      b.innerHTML = formatWeightLabel(g) + ' (~৳' + autoPr + ')';
+      b.onclick = function() {
+        document.getElementById('lw-input-grams').value = g;
+        recalcLooseFromGrams();
+      };
+      btnGrid.appendChild(b);
+    });
+
+    document.getElementById('lw-input-grams').value = '';
+    document.getElementById('lw-input-taka').value = '';
+    document.getElementById('lw-live-result-box').innerHTML = 'উপরে বাটনে ক্লিক করুন অথবা গ্রাম / টাকা লিখুন';
+    document.getElementById('loose-weight-billing-modal').style.display = 'flex';
+    setTimeout(function() { document.getElementById('lw-input-grams').focus(); }, 100);
+  };
+
+  window.recalcLooseFromGrams = function() {
+    if (!activeLooseProduct) return;
+    var g = parseFloat(document.getElementById('lw-input-grams').value);
+    var resBox = document.getElementById('lw-live-result-box');
+    var takaInp = document.getElementById('lw-input-taka');
+
+    if (isNaN(g) || g <= 0) {
+      computedLooseState = { grams: 0, taka: 0, isCustomSlab: false };
+      takaInp.value = '';
+      resBox.innerHTML = 'সঠিক গ্রাম লিখুন';
+      return;
+    }
+
+    var tiers = Array.isArray(activeLooseProduct.weightTiers) ? activeLooseProduct.weightTiers : [];
+    var matchedTier = tiers.find(function(t) { return Number(t.grams) === g; });
+
+    var finalTaka = 0;
+    var isSlab = false;
+    if (matchedTier) {
+      finalTaka = Number(matchedTier.price);
+      isSlab = true;
+    } else {
+      finalTaka = Math.round(((Number(activeLooseProduct.sell) || 0) * g) / 1000);
+    }
+
+    takaInp.value = finalTaka;
+    computedLooseState = { grams: g, taka: finalTaka, isCustomSlab: isSlab };
+
+    resBox.innerHTML =
+      '📦 ওজন: <span style="color:#15803d;">' + formatWeightLabel(g) + '</span> | বিল: <span style="color:#1e40af; font-size:16px;">৳' + finalTaka + '</span>' +
+      (isSlab ? ' <span style="background:#dcfce7; color:#166534; padding:2px 6px; border-radius:4px; font-size:11px;">⭐ কাস্টম খুচরা দর</span>' : '');
+  };
+
+  window.recalcLooseFromTaka = function() {
+    if (!activeLooseProduct) return;
+    var tk = parseFloat(document.getElementById('lw-input-taka').value);
+    var resBox = document.getElementById('lw-live-result-box');
+    var gramInp = document.getElementById('lw-input-grams');
+
+    if (isNaN(tk) || tk <= 0) {
+      computedLooseState = { grams: 0, taka: 0, isCustomSlab: false };
+      gramInp.value = '';
+      resBox.innerHTML = 'সঠিক টাকার পরিমাণ লিখুন';
+      return;
+    }
+
+    // যদি কাস্টম স্ল্যাবের টাকার সাথে মিলে যায় তবে ওই গ্রাম নেবে, নাহলে কেজি দরে গ্রাম বের করবে
+    var tiers = Array.isArray(activeLooseProduct.weightTiers) ? activeLooseProduct.weightTiers : [];
+    var matchedTier = tiers.find(function(t) { return Number(t.price) === tk; });
+
+    var calcGrams = 0;
+    var isSlab = false;
+    if (matchedTier) {
+      calcGrams = Number(matchedTier.grams);
+      isSlab = true;
+    } else {
+      var kgSell = Number(activeLooseProduct.sell) || 1;
+      calcGrams = Number(((tk * 1000) / kgSell).toFixed(1));
+    }
+
+    gramInp.value = calcGrams;
+    computedLooseState = { grams: calcGrams, taka: Math.round(tk), isCustomSlab: isSlab };
+
+    resBox.innerHTML =
+      '⚖️ কাস্টমারকে মেপে দিন: <span style="color:#b91c1c; font-size:16px;">' + formatWeightLabel(calcGrams) + '</span> | বিল: <span style="color:#1e40af;">৳' + Math.round(tk) + '</span>';
+  };
+
+  window.confirmAddLooseItemToCart = function() {
+    if (!activeLooseProduct) return;
+    var g = computedLooseState.grams;
+    var tk = computedLooseState.taka;
+
+    if (g <= 0 || tk <= 0) {
+      alert('⚠️ অনুগ্রহ করে সঠিক ওজন (গ্রাম) অথবা টাকার পরিমাণ লিখুন!');
+      return;
+    }
+
+    var stockDeductionKg = Number((g / 1000).toFixed(4));
+    if (stockDeductionKg > Number(activeLooseProduct.stock)) {
+      alert('⚠️ পর্যাপ্ত স্টক নেই! বর্তমান স্টক: ' + activeLooseProduct.stock + ' কেজি');
+      return;
+    }
+
+    var kgBuy = Number(activeLooseProduct.buy) || 0;
+    var proportionalBuy = Number(((kgBuy * g) / 1000).toFixed(2));
+    var labelStr = formatWeightLabel(g);
+
+    // কার্টে আলাদা লাইন আইটেম হিসেবে যোগ করা যাতে রিসিটে ওজন পরিষ্কার দেখা যায়
+    cart.push({
+      code: activeLooseProduct.code,
+      name: activeLooseProduct.name + ' (' + labelStr + ')',
+      buy: proportionalBuy,
+      sell: tk,
+      qty: 1,
+      isLooseItem: true,
+      looseStockDeductKg: stockDeductionKg
+    });
+
+    if (typeof playPosTone === 'function') playPosTone('beep');
+    document.getElementById('loose-weight-billing-modal').style.display = 'none';
+    if (typeof renderCart === 'function') renderCart();
+  };
+
+  // ৪. বিলিং কাউন্টারে খোলা পণ্য সিলেক্ট করলে পপ-আপ চালু করা এবং স্টক সঠিক গ্রামে কমানো
+  var origAddToCart = window.addToCart;
+  if (typeof origAddToCart === 'function') {
+    window.addToCart = function(code) {
+      var prod = (typeof products !== 'undefined') ? products.find(function(p) { return p.code === code; }) : null;
+      if (prod && prod.isLooseWeight) {
+        if ((Number(prod.stock) || 0) <= 0) {
+          alert('⚠️ এই পণ্যটির স্টক শেষ!');
+          return;
+        }
+        window.openLooseProductModal(prod);
+        return;
+      }
+      origAddToCart.apply(this, arguments);
+    };
+  }
+
+  // বিল সেভ হওয়ার সময় খোলা পণ্যের স্টক কেজি/গ্রামে সঠিকভাবে সমন্বয় করা
+  var origCompleteSale = window.completeSale;
+  if (typeof origCompleteSale === 'function') {
+    window.completeSale = function(shouldPrint) {
+      var looseDeductions = [];
+      (cart || []).forEach(function(item) {
+        if (item.isLooseItem && item.looseStockDeductKg) {
+          looseDeductions.push({
+            code: item.code,
+            qtySold: Number(item.qty) || 1,
+            actualKg: Number(item.looseStockDeductKg) * (Number(item.qty) || 1)
+          });
+        }
+      });
+
+      var beforeSalesLen = (typeof sales !== 'undefined') ? sales.length : 0;
+      origCompleteSale.apply(this, arguments);
+
+      if (typeof sales !== 'undefined' && sales.length > beforeSalesLen && looseDeductions.length > 0) {
+        // মূল ফাংশন পুরো ১ পিস (১ কেজি) কমিয়ে থাকলে তা ঠিক করে প্রকৃত গ্রাম/কেজি কমানো
+        looseDeductions.forEach(function(d) {
+          var p = products.find(function(x) { return x.code === d.code; });
+          if (p) {
+            p.stock = Number(((Number(p.stock) || 0) + d.qtySold - d.actualKg).toFixed(4));
+            if (p.stock < 0) p.stock = 0;
+          }
+        });
+        localStorage.setItem('pos_products', JSON.stringify(products));
+        if (typeof renderPosProducts === 'function') renderPosProducts();
+        if (typeof renderProductsTable === 'function') renderProductsTable();
+      }
+    };
+  }
+
+  // ৫. বিলিং সার্চ বারের পাশে "🌿 কুইক মিক্সড মসলা" বাটন যুক্ত করা ("২০ টাকার সব মসলা দাও")
+  function injectQuickMixedSpiceButton() {
+    var searchBar = document.querySelector('#pos-tab .search-bar');
+    if (!searchBar || document.getElementById('btn-quick-mixed-spice')) return;
+
+    var btn = document.createElement('button');
+    btn.id = 'btn-quick-mixed-spice';
+    btn.type = 'button';
+    btn.className = 'btn btn-warning';
+    btn.style.cssText = 'white-space:nowrap; background:#0f766e; color:#fff;';
+    btn.innerHTML = '🌿 মিক্সড মসলা';
+    btn.title = '১০, ২০ বা ৩০ টাকার মিক্সড গরম মসলা দ্রুত বিলে যোগ করুন';
+    btn.onclick = function() {
+      var tkStr = prompt('কত টাকার মিক্সড গরম মসলা দিচ্ছেন? (যেমন: 20, 30, 50):', '20');
+      if (tkStr === null) return;
+      var sellTk = parseFloat(tkStr);
+      if (isNaN(sellTk) || sellTk <= 0) return alert('⚠️ সঠিক টাকার পরিমাণ দিন!');
+
+      // আনুমানিক ৭৫% ক্রয়মূল্য ধরে নিট লাভ হিসাব করা
+      var estBuy = Math.round(sellTk * 0.75);
+      cart.push({
+        code: 'MIX-SPICE',
+        name: 'মিক্সড গরম মসলা (' + sellTk + '৳ প্যাক)',
+        buy: estBuy,
+        sell: sellTk,
+        qty: 1,
+        isLooseItem: true
+      });
+      if (typeof playPosTone === 'function') playPosTone('beep');
+      if (typeof renderCart === 'function') renderCart();
+    };
+    searchBar.appendChild(btn);
+  }
+
+  setTimeout(function() {
+    injectLooseProductFormUI();
+    injectQuickMixedSpiceButton();
+  }, 1200);
+})();
+</script>
 
 </body>
 </html>
