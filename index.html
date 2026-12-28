@@ -36838,30 +36838,35 @@ setTimeout(function initIceCreamModuleFinal() {
   }, 1500);
 })();
 </script>
-<!-- ==================== ১০০% কার্যকরী OpenStreetMap এমবেড পপ-আপ ফিক্স ==================== -->
+<!-- ==================== ১০০% আনব্লকড লাইভ GPS ম্যাপ পপ-আপ (URL অবজেক্ট ফিক্স) ==================== -->
 <script>
-(function fixOpenStreetMapEmbedModal() {
-  function renderWorkingOsmMap() {
-    document.querySelectorAll('iframe').forEach(function(frame) {
+(function fixMapIframeWithUrlObject() {
+  function updateMapFrame() {
+    var frames = document.querySelectorAll('iframe');
+    for (var i = 0; i < frames.length; i++) {
+      var frame = frames[i];
       var src = frame.getAttribute('src') || '';
-      if (src.indexOf('google.com') !== -1 || (src.indexOf('openstreetmap.org') !== -1 && src.indexOf('embed.html') === -1)) {
-        var modalText = frame.parentElement ? frame.parentElement.innerText : '';
-        var match = (src + ' ' + modalText).match(/(-?\d+\.\d+)(?:,|%2C)\s*(-?\d+\.\d+)/);
-        if (match) {
-          var lat = parseFloat(match[1]);
-          var lng = parseFloat(match[2]);
-          var delta = 0.005;
-          var bbox = (lng - delta).toFixed(6) + '%2C' + (lat - delta).toFixed(6) + '%2C' + (lng + delta).toFixed(6) + '%2C' + (lat + delta).toFixed(6);
-          var osmUrl = 'https://openstreetmap.org' + bbox + '&layer=mapnik&marker=' + lat + '%2C' + lng;
-          if (frame.getAttribute('src') !== osmUrl) {
-            frame.setAttribute('src', osmUrl);
+      if (src.indexOf('google.com') !== -1 || (src.indexOf('openstreetmap') !== -1 && src.indexOf('embed') === -1)) {
+        var boxText = frame.parentElement ? frame.parentElement.innerText : '';
+        var m = (src + ' ' + boxText).match(/(-?\d+\.\d+)(?:,|%2C)\s*(-?\d+\.\d+)/);
+        if (m) {
+          var lat = parseFloat(m[1]);
+          var lng = parseFloat(m[2]);
+          var d = 0.005;
+          var u = new URL('https://openstreetmap.org');
+          u.pathname = '/export/embed.html';
+          u.searchParams.set('bbox', (lng - d) + ',' + (lat - d) + ',' + (lng + d) + ',' + (lat + d));
+          u.searchParams.set('layer', 'mapnik');
+          u.searchParams.set('marker', lat + ',' + lng);
+          var finalHref = u.toString();
+          if (frame.getAttribute('src') !== finalHref) {
+            frame.setAttribute('src', finalHref);
           }
         }
       }
-    });
+    }
   }
-
-  setInterval(renderWorkingOsmMap, 400);
+  setInterval(updateMapFrame, 400);
 })();
 </script>
 
