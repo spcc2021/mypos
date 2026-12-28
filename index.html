@@ -37272,6 +37272,61 @@ setInterval(function() {
   }, 1200);
 })();
 </script>
+<!-- ==================== সমাধান: প্রিন্ট রিসিটে খোলা পণ্যের সঠিক ওজন (গ্রাম/কেজি) দেখানো ==================== -->
+<script>
+(function fixLooseWeightOnThermalReceipt() {
+  // ১. রিসিট প্রিন্ট হওয়ার সময় খোলা পণ্যের নামের সাথে ওজন (যেমন: ২৫০ গ্রাম) ধরে রাখা
+  var origGetLocName = window.getLocalizedProductName;
+  if (typeof origGetLocName === 'function') {
+    window.getLocalizedProductName = function(itemOrCode) {
+      var baseName = origGetLocName.apply(this, arguments);
+      if (itemOrCode && typeof itemOrCode === 'object' && itemOrCode.isLooseItem && itemOrCode.looseLabel) {
+        if (baseName.indexOf(itemOrCode.looseLabel) === -1) {
+          return baseName + ' (' + itemOrCode.looseLabel + ')';
+        }
+      }
+      return baseName;
+    };
+  }
+
+  // ২. বিলে খোলা পণ্য যোগ করার সময় ওজনের লেবেলটি আলাদাভাবে সংরক্ষণ করা
+  var origConfirmLoose = window.confirmAddLooseItemToCart;
+  if (typeof origConfirmLoose === 'function') {
+    window.confirmAddLooseItemToCart = function() {
+      var prevLen = (typeof cart !== 'undefined') ? cart.length : 0;
+      origConfirmLoose.apply(this, arguments);
+
+      if (typeof cart !== 'undefined' && cart.length > prevLen) {
+        var addedItem = cart[cart.length - 1];
+        var m = String(addedItem.name || '').match(/\(([^)]+)\)/);
+        if (m && m[1]) {
+          addedItem.looseLabel = m[1]; // যেমন: "250 গ্রাম" বা "10 গ্রাম"
+        }
+      }
+    };
+  }
+
+  // ৩. রিসিটের আইটেম লাইনে "1 x 30" এর বদলে "250 গ্রাম = 30 ৳" দেখানো
+  var origPrint58 = window.triggerSinglePrint58mm;
+  if (typeof origPrint58 === 'function') {
+    window.triggerSinglePrint58mm = function(sale) {
+      origPrint58.apply(this, arguments);
+
+      var area = document.getElementById('thermal-receipt-area');
+      if (!area || !sale || !Array.isArray(sale.items)) return;
+
+      sale.items.forEach(function(it) {
+        if (it.isLooseItem && it.looseLabel) {
+          var totalLineTk = Math.round((Number(it.sell) || 0) * (Number(it.qty) || 1));
+          // রিসিটে "1 x 30" লেখাটি বদলে সঠিক ওজন (যেমন: "250 গ্রাম") বসানো
+          var wrongQtyPattern = new RegExp('<td>' + (it.qty || 1) + '\\s*x\\s*' + totalLineTk + '(\\.00)?<\\/td>', 'g');
+          area.innerHTML = area.innerHTML.replace(wrongQtyPattern, '<td>ওজন: <b>' + it.looseLabel + '</b></td>');
+        }
+      });
+    };
+  }
+})();
+</script>
 
 </body>
 </html>
