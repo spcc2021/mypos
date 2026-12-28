@@ -1,6 +1,19 @@
 <!DOCTYPE html>
 <html lang="bn">
 <head>
+<script>
+if (location.search.toLowerCase().includes('order') || sessionStorage.getItem('pos_co_logged_phone')) {
+  document.documentElement.classList.add('pos-cust-order-mode');
+  new MutationObserver(() => {
+    ['#pos-login-gate', '.navbar', '.container', '#ice-shopkeeper-portal-app'].forEach(s => {
+      document.querySelectorAll(s).forEach(el => {
+        if (el.id !== 'pos-customer-order-portal') el.remove();
+      });
+    });
+  }).observe(document.documentElement, { childList: true, subtree: true });
+}
+</script>
+
     <script>
 (function instantZeroDelayModeBlocker() {
   var q = window.location.search.toLowerCase();
