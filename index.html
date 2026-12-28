@@ -36838,6 +36838,215 @@ setTimeout(function initIceCreamModuleFinal() {
   }, 1500);
 })();
 </script>
+<!-- ==================== আধুনিক GPS জিও-ফেন্সিং, ম্যাপ ফিক্স ও ডেলিভারিম্যান লোকেশন ভেরিফিকেশন ==================== -->
+<script>
+(function initAdvancedIceCreamGpsSecurity() {
+  const MAX_ALLOWED_DISTANCE_METERS = 150; // দোকানের ১৫০ মিটারের মধ্যে থাকলে বৈধ ধরবে
+
+  // ১. পপ-আপ ম্যাপের ভাঙা লিংক অটোমেটিক ঠিক করা (যাতে পপ-আপের ভেতরেই ম্যাপ দেখা যায়)
+  function fixBrokenGpsMapIframes() {
+    document.querySelectorAll('iframe').forEach(iframe => {
+      const src = iframe.getAttribute('src') || '';
+      if (src.includes('google.com') && !src.includes('/maps')) {
+        const match = src.match(/(-?\d+\.\d+,\s*-?\d+\.\d+)/);
+        if (match) {
+          const coords = match[1].replace(/\s+/g, '');
+          iframe.src = 'https://google.com' + encodeURIComponent(coords) + '&z=16&output=embed';
+        }
+      }
+    });
+  }
+
+  const mapObserver = new MutationObserver(fixBrokenGpsMapIframes);
+  mapObserver.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['src'] });
+
+  // ২. দুটি GPS স্থানাঙ্কের মধ্যকার দূরত্ব (মিটারে) মাপার Haversine সূত্র
+  function calculateDistanceMeters(lat1, lon1, lat2, lon2) {
+    const R = 6371000; // পৃথিবীর ব্যাসার্ধ (মিটার)
+    const toRad = deg => (deg * Math.PI) / 180;
+    const dLat = toRad(lat2 - lat1);
+    const dLon = toRad(lon2 - lon1);
+    const a = Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+              Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) *
+              Math.sin(dLon / 2) * Math.sin(dLon / 2);
+    const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+    return Math.round(R * c);
+  }
+
+  function formatDistanceLabel(meters) {
+    if (meters < 1000) return `${meters} মিটার`;
+    return `${(meters / 1000).toFixed(2)} কি.মি.`;
+  }
+
+  // ৩. লাইভ GPS লোকেশন সংগ্রহ করা
+  function getCurrentDevicePosition() {
+    return new Promise((resolve, reject) => {
+      if (!navigator.geolocation) {
+        return reject(new Error('আপনার ডিভাইসে GPS সাপোর্ট নেই।'));
+      }
+      navigator.geolocation.getCurrentPosition(
+        pos => resolve({
+          lat: Number(pos.coords.latitude.toFixed(6)),
+          lng: Number(pos.coords.longitude.toFixed(6)),
+          accuracy: Math.round(pos.coords.accuracy || 0)
+        }),
+        err => reject(err),
+        { enableHighAccuracy: true, timeout: 8000, maximumAge: 15000 }
+      );
+    });
+  }
+
+  // ৪. ডেলিভারিম্যান বিল করার আগে GPS বাধ্যতামূলক করা এবং দোকানের স্থায়ী লোকেশনের সাথে দূরত্ব মাপা
+  let isGpsVerifiedPass = false;
+  let lastCapturedGps = null;
+
+  const origCompleteSale = window.iceCompleteSale;
+  if (typeof origCompleteSale === 'function') {
+    window.iceCompleteSale = async function() {
+      const isDeliveryRole = (typeof iceUserRole !== 'undefined' && iceUserRole === 'delivery');
+
+      // যদি ইতিমধ্যে GPS ভেরিফাই হয়ে থাকে, তবে মূল বিল সেভ ফাংশন চালাবে
+      if (isGpsVerifiedPass) {
+        isGpsVerifiedPass = false;
+        const beforeCount = (window.iceDB?.sales || []).length;
+        origCompleteSale.apply(this, arguments);
+
+        const afterSales = window.iceDB?.sales || [];
+        if (afterSales.length > beforeCount && lastCapturedGps) {
+          const latestInv = afterSales[0];
+          processInvoiceGeoVerification(latestInv, lastCapturedGps);
+          lastCapturedGps = null;
+        }
+        return;
+      }
+
+      // ডেলিভারিম্যান মোডে থাকলে GPS চালু থাকা বাধ্যতামূলক
+      if (isDeliveryRole) {
+        try {
+          lastCapturedGps = await getCurrentDevicePosition();
+          isGpsVerifiedPass = true;
+          window.iceCompleteSale.apply(this, arguments);
+        } catch (err) {
+          alert('❌ বিল সেভ বন্ধ করা হয়েছে!\n\nবিল করতে হলে আগে আপনার মোবাইলের Location (GPS) চালু করুন এবং ব্রাউজারে Allow দিন।');
+          return;
+        }
+      } else {
+        // মালিক মোডে থাকলে ব্যাকগ্রাউন্ডে লোকেশন নেওয়ার চেষ্টা করবে, না পেলেও বিল আটকাবে না
+        try {
+          lastCapturedGps = await getCurrentDevicePosition();
+        } catch (e) {
+          lastCapturedGps = null;
+        }
+        isGpsVerifiedPass = true;
+        window.iceCompleteSale.apply(this, arguments);
+      }
+    };
+  }
+
+  // ৫. দোকানের স্থায়ী লোকেশন সেভ ও দূরত্ব যাচাই (Geo-Fencing)
+  function processInvoiceGeoVerification(inv, gps) {
+    if (!inv || !gps || !window.iceDB) return;
+
+    inv.gpsLat = gps.lat;
+    inv.gpsLng = gps.lng;
+    inv.gpsCoords = `${gps.lat}, ${gps.lng}`;
+
+    const isRetail = (typeof iceIsRetailCustomer === 'function')
+      ? iceIsRetailCustomer(inv.customerId)
+      : (inv.customerId == 1 || (inv.customerName || '').includes('খুচরা কাস্টমার'));
+
+    if (!isRetail && Array.isArray(iceDB.customers)) {
+      const cust = iceDB.customers.find(c => Number(c.id) === Number(inv.customerId));
+      if (cust) {
+        // দোকানের স্থায়ী লোকেশন না থাকলে প্রথমবারের লোকেশনটিকে স্থায়ী ঠিকানা হিসেবে সেভ করবে
+        if (!cust.fixedLat || !cust.fixedLng) {
+          cust.fixedLat = gps.lat;
+          cust.fixedLng = gps.lng;
+          inv.geoDistanceMeters = 0;
+          inv.geoStatus = 'FIRST_SET';
+        } else {
+          const dist = calculateDistanceMeters(cust.fixedLat, cust.fixedLng, gps.lat, gps.lng);
+          inv.geoDistanceMeters = dist;
+          inv.geoStatus = dist <= MAX_ALLOWED_DISTANCE_METERS ? 'VERIFIED' : 'FAR_AWAY';
+
+          // যদি ১৫০ মিটারের বেশি দূরে বসে বিল করে তবে মালিকের অডিট লগে লাল অ্যালার্ট যোগ হবে
+          if (inv.geoStatus === 'FAR_AWAY' && Array.isArray(iceDB.staffAuditLogs)) {
+            iceDB.staffAuditLogs.unshift({
+              id: 'GEO-' + Date.now(),
+              time: new Date().toLocaleTimeString(),
+              date: inv.date,
+              staffName: inv.deliveryMan || 'ডেলিভারিম্যান',
+              actionType: 'GEO_ALERT',
+              title: `🚨 দূরে বসে বিল! ইনভয়েস #${inv.id} (${inv.customerName}) — দোকান থেকে ${formatDistanceLabel(dist)} দূরে`,
+              seenByOwner: false
+            });
+          }
+        }
+      }
+    }
+
+    if (typeof window.iceSaveDB === 'function') window.iceSaveDB();
+    if (typeof window.iceRefreshAllUI === 'function') window.iceRefreshAllUI();
+  }
+
+  // ৬. সেল লিস্ট টেবিলে প্রতিটি বিলের পাশে দূরত্বের ব্যাজ (সবুজ টিক বা লাল সতর্কবার্তা) দেখানো
+  function renderGeoBadgesInSalesTable() {
+    const tbody = document.getElementById('ice-sales-history-body');
+    if (!tbody || typeof window.iceDB === 'undefined') return;
+
+    Array.from(tbody.rows).forEach(tr => {
+      const idText = tr.cells[0]?.innerText || '';
+      const match = idText.match(/#([A-Za-z0-9-]+)/);
+      if (!match) return;
+
+      const inv = (iceDB.sales || []).find(s => String(s.id) === String(match[1]));
+      if (!inv || tr.querySelector('.ice-geo-verify-badge')) return;
+
+      const shopCell = tr.cells[2];
+      if (!shopCell) return;
+
+      const badge = document.createElement('div');
+      badge.className = 'ice-geo-verify-badge';
+      badge.style.cssText = 'margin-top:3px; font-size:11px; font-weight:bold;';
+
+      if (inv.geoStatus === 'FAR_AWAY') {
+        badge.innerHTML = `<span style="background:#fee2e2; color:#b91c1c; border:1px solid #f87171; padding:1px 6px; border-radius:4px; display:inline-block;">🚨 দোকান থেকে ${formatDistanceLabel(inv.geoDistanceMeters)} দূরে বিল!</span>`;
+      } else if (inv.geoStatus === 'VERIFIED') {
+        badge.innerHTML = `<span style="background:#dcfce7; color:#15803d; border:1px solid #86efac; padding:1px 6px; border-radius:4px; display:inline-block;">✅ দোকানে উপস্থিত (${formatDistanceLabel(inv.geoDistanceMeters)})</span>`;
+      } else if (inv.geoStatus === 'FIRST_SET') {
+        badge.innerHTML = `<span style="background:#e0f2fe; color:#0369a1; border:1px solid #7dd3fc; padding:1px 6px; border-radius:4px; display:inline-block;">📌 দোকানের স্থায়ী লোকেশন সেট হয়েছে</span>`;
+      } else if (inv.gpsCoords) {
+        badge.innerHTML = `<span style="background:#f1f5f9; color:#475569; padding:1px 6px; border-radius:4px; display:inline-block;">📍 GPS রেকর্ড আছে</span>`;
+      }
+
+      if (badge.innerHTML) shopCell.appendChild(badge);
+    });
+  }
+
+  // ৭. মালিকের জন্য দোকানদারের স্থায়ী GPS লোকেশন রিসেট করার ফাংশন (যদি দোকান স্থান পরিবর্তন করে)
+  window.iceResetShopFixedGps = function(customerId) {
+    const cust = (window.iceDB?.customers || []).find(c => Number(c.id) === Number(customerId));
+    if (!cust) return;
+    if (confirm(`আপনি কি "${cust.name}"-এর আগের সেভ করা স্থায়ী GPS লোকেশন মুছে ফেলতে চান? (পরবর্তী বিলের সময় নতুন লোকেশন সেভ হবে)`)) {
+      delete cust.fixedLat;
+      delete cust.fixedLng;
+      if (typeof window.iceSaveDB === 'function') window.iceSaveDB();
+      alert('✅ দোকানের স্থায়ী GPS লোকেশন রিসেট হয়েছে।');
+    }
+  };
+
+  const prevRefresh = window.iceRefreshAllUI;
+  window.iceRefreshAllUI = function() {
+    if (typeof prevRefresh === 'function') prevRefresh();
+    setTimeout(renderGeoBadgesInSalesTable, 150);
+  };
+
+  setTimeout(() => {
+    fixBrokenGpsMapIframes();
+    renderGeoBadgesInSalesTable();
+  }, 1500);
+})();
+</script>
 
 </body>
 </html>
