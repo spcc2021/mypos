@@ -38005,6 +38005,44 @@ setInterval(function() {
   }
 })();
 </script>
+<!-- ==================== সমাধান: অনলাইন অর্ডার বিলে লোড করলে লয়্যালটি পয়েন্ট, ডিসকাউন্ট ও কম্বো অফার চালু ==================== -->
+<script>
+(function fixOnlineOrderLoyaltyAndDiscounts() {
+  var origLoadOrder = window.loadCustomerOrderToPOSBilling;
+  if (typeof origLoadOrder !== 'function') return;
+
+  window.loadCustomerOrderToPOSBilling = async function(idx) {
+    await origLoadOrder.apply(this, arguments);
+
+    // ১. ডেলিভারি চার্জ আইটেমটি যেন কাস্টমার পার্সেন্ট ডিসকাউন্টের আওতায় না পড়ে তা নিশ্চিত করা
+    if (Array.isArray(cart)) {
+      cart.forEach(function(item) {
+        if (item.code === 'DELIV-FEE') {
+          item.noPercentDiscount = true;
+        }
+      });
+    }
+
+    // ২. কাস্টমারের নাম ও মোবাইল নম্বর ইনপুট বক্সে ইভেন্ট ট্রিগার করা যাতে লয়্যালটি পয়েন্ট ও ডিসকাউন্ট অটো চালু হয়
+    var nameInp = document.getElementById('cust-name');
+    var phoneInp = document.getElementById('cust-phone');
+
+    if (nameInp) {
+      nameInp.dispatchEvent(new Event('input', { bubbles: true }));
+      nameInp.dispatchEvent(new Event('change', { bubbles: true }));
+    }
+    if (phoneInp) {
+      phoneInp.dispatchEvent(new Event('input', { bubbles: true }));
+      phoneInp.dispatchEvent(new Event('change', { bubbles: true }));
+    }
+
+    // ৩. লয়্যালটি পয়েন্ট বার, কম্বো অফার এবং মোট ডিসকাউন্ট পুনরায় হিসাব করা
+    if (typeof updateLoyaltyBarDisplay === 'function') updateLoyaltyBarDisplay();
+    if (typeof renderCart === 'function') renderCart();
+    if (typeof calculateTotals === 'function') calculateTotals();
+  };
+})();
+</script>
 
 </body>
 </html>
