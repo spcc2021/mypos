@@ -38460,6 +38460,75 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
   }, 1200);
 })();
 </script>
+<!-- ==================== কাস্টমার পোর্টালে (?order) ক্যাটাগরি বাটন ফিল্টার ==================== -->
+<script>
+(function initCustomerPortalCategoryButtons() {
+  var selectedCoCat = 'ALL';
+
+  function renderCoCategoryButtons() {
+    var searchInp = document.getElementById('co-prod-search');
+    if (!searchInp) return;
+
+    var bar = document.getElementById('co-cat-filter-buttons');
+    if (!bar) {
+      bar = document.createElement('div');
+      bar.id = 'co-cat-filter-buttons';
+      bar.style.cssText = 'display:flex; flex-wrap:wrap; gap:6px; margin-bottom:10px;';
+      searchInp.parentElement.insertBefore(bar, searchInp.nextSibling);
+    }
+
+    var prods = JSON.parse(localStorage.getItem('pos_products')) || [];
+    var cats = new Set(['ALL']);
+    prods.forEach(function(p) {
+      if ((Number(p.stock) || 0) > 0 && p.cat && p.cat.trim()) {
+        cats.add(p.cat.trim());
+      }
+    });
+
+    bar.innerHTML = Array.from(cats).map(function(c) {
+      var isActive = selectedCoCat === c;
+      var label = c === 'ALL' ? '🏠 সব পণ্য' : c;
+      var style = isActive
+        ? 'background:#16a34a; color:#fff; border:1px solid #16a34a; padding:5px 11px; border-radius:16px; font-size:12px; font-weight:bold; cursor:pointer;'
+        : 'background:#f1f5f9; color:#1e293b; border:1px solid #cbd5e1; padding:5px 11px; border-radius:16px; font-size:12px; font-weight:bold; cursor:pointer;';
+      return '<button type="button" style="' + style + '" onclick="selectCoCategory(\'' + c.replace(/'/g, "\\'") + '\')">' + label + '</button>';
+    }).join('');
+  }
+
+  window.selectCoCategory = function(catName) {
+    selectedCoCat = catName;
+    renderCoCategoryButtons();
+    window.renderCustomerPortalProductDropdown();
+  };
+
+  var origRenderDrop = window.renderCustomerPortalProductDropdown;
+  window.renderCustomerPortalProductDropdown = function() {
+    renderCoCategoryButtons();
+    var sel = document.getElementById('co-prod-select');
+    if (!sel) return;
+
+    var q = (document.getElementById('co-prod-search')?.value || '').toLowerCase().trim();
+    var prods = JSON.parse(localStorage.getItem('pos_products')) || [];
+
+    var filtered = prods.filter(function(p) {
+      if ((Number(p.stock) || 0) <= 0) return false;
+      if (selectedCoCat !== 'ALL' && (p.cat || '').trim() !== selectedCoCat) return false;
+      if (q && (p.name || '').toLowerCase().indexOf(q) === -1 && (p.cat || '').toLowerCase().indexOf(q) === -1) return false;
+      return true;
+    });
+
+    var prev = sel.value;
+    sel.innerHTML = filtered.map(function(p) {
+      return '<option value="' + p.code + '">' + p.name + ' — ৳' + p.sell + ' (' + (p.isLooseWeight ? 'প্রতি কেজি' : 'প্রতি পিস') + ')</option>';
+    }).join('') || '<option value="">এই ক্যাটাগরিতে পণ্য নেই</option>';
+
+    if (prev && filtered.some(function(p) { return p.code === prev; })) sel.value = prev;
+    if (typeof window.coUpdateProductUnitUI === 'function') window.coUpdateProductUnitUI();
+  };
+
+  setTimeout(renderCoCategoryButtons, 1200);
+})();
+</script>
 
 </body>
 </html>
