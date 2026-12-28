@@ -38043,6 +38043,185 @@ setInterval(function() {
   };
 })();
 </script>
+<!-- ==================== সমাধান: অনলাইন অর্ডার স্থায়ী ডিলিট ও তারিখ ফিল্টার (আজ, গতকাল, ১ সপ্তাহ, নির্দিষ্ট তারিখ) ==================== -->
+<script>
+(function enhanceOnlineOrderDeleteAndDateFilter() {
+  var activeOrderDateFilter = 'all'; // 'all' | 'today' | 'yesterday' | 'week' | 'custom'
+  var customFilterDateStr = '';
+
+  // ১. তারিখ ফিল্টার বার যুক্ত করা
+  function injectOnlineOrderFilterBar() {
+    var tbody = document.getElementById('owner-online-orders-tbody');
+    if (!tbody || document.getElementById('online-order-date-filter-bar')) return;
+
+    var tableWrap = tbody.closest('div[style*="overflow-x"]') || tbody.closest('table');
+    if (!tableWrap) return;
+
+    var bar = document.createElement('div');
+    bar.id = 'online-order-date-filter-bar';
+    bar.style.cssText = 'display:flex; flex-wrap:wrap; gap:6px; align-items:center; justify-content:space-between; background:#f8fafc; border:1px solid #cbd5e1; padding:8px 10px; border-radius:8px; margin-bottom:10px;';
+    bar.innerHTML =
+      '<div style="display:flex; flex-wrap:wrap; gap:5px; align-items:center;">' +
+        '<span style="font-size:12px; font-weight:bold; color:#334155;">📅 ফিল্টার:</span>' +
+        '<button type="button" class="btn btn-primary btn-sm oo-flt-btn" data-flt="all" onclick="setOnlineOrderFilter(\'all\')">সব অর্ডার</button>' +
+        '<button type="button" class="btn btn-sm oo-flt-btn" data-flt="today" style="background:#e2e8f0; color:#0f172a;" onclick="setOnlineOrderFilter(\'today\')">আজ</button>' +
+        '<button type="button" class="btn btn-sm oo-flt-btn" data-flt="yesterday" style="background:#e2e8f0; color:#0f172a;" onclick="setOnlineOrderFilter(\'yesterday\')">গতকাল</button>' +
+        '<button type="button" class="btn btn-sm oo-flt-btn" data-flt="week" style="background:#e2e8f0; color:#0f172a;" onclick="setOnlineOrderFilter(\'week\')">গত ১ সপ্তাহ</button>' +
+        '<input type="date" id="oo-custom-date-picker" style="padding:4px 8px; font-size:12px; width:auto;" onchange="setOnlineOrderFilter(\'custom\', this.value)">' +
+      '</div>' +
+      '<div id="oo-filter-summary-badge" style="font-size:12px; font-weight:bold; color:#0369a1; background:#e0f2fe; padding:4px 10px; border-radius:6px;">মোট: ০টি অর্ডার</div>';
+
+    tableWrap.parentElement.insertBefore(bar, tableWrap);
+  }
+
+  window.setOnlineOrderFilter = function(mode, dateVal) {
+    activeOrderDateFilter = mode;
+    if (mode === 'custom') {
+      customFilterDateStr = dateVal || '';
+    } else {
+      var picker = document.getElementById('oo-custom-date-picker');
+      if (picker) picker.value = '';
+    }
+
+    document.querySelectorAll('.oo-flt-btn').forEach(function(b) {
+      if (b.getAttribute('data-flt') === mode) {
+        b.style.background = '#2563eb';
+        b.style.color = '#ffffff';
+      } else {
+        b.style.background = '#e2e8f0';
+        b.style.color = '#0f172a';
+      }
+    });
+
+    if (typeof window.renderOwnerOnlineOrdersTable === 'function') {
+      window.renderOwnerOnlineOrdersTable();
+    }
+  };
+
+  function getStartOfDayTs(offsetDays) {
+    var d = new Date();
+    d.setHours(0, 0, 0, 0);
+    d.setDate(d.getDate() - offsetDays);
+    return d.getTime();
+  }
+
+  function isOrderMatchingFilter(ord) {
+    if (activeOrderDateFilter === 'all') return true;
+
+    var ts = Number(ord.createdAt) || 0;
+    if (!ts) return true;
+
+    var todayStart = getStartOfDayTs(0);
+    var tomorrowStart = getStartOfDayTs(-1);
+    var yesterdayStart = getStartOfDayTs(1);
+    var weekStart = getStartOfDayTs(6);
+
+    if (activeOrderDateFilter === 'today') {
+      return ts >= todayStart && ts < tomorrowStart;
+    }
+    if (activeOrderDateFilter === 'yesterday') {
+      return ts >= yesterdayStart && ts < todayStart;
+    }
+    if (activeOrderDateFilter === 'week') {
+      return ts >= weekStart && ts < tomorrowStart;
+    }
+    if (activeOrderDateFilter === 'custom' && customFilterDateStr) {
+      var parts = customFilterDateStr.split('-');
+      if (parts.length === 3) {
+        var cStart = new Date(Number(parts[0]), Number(parts[1]) - 1, Number(parts[2]), 0, 0, 0, 0).getTime();
+        var cEnd = cStart + 86400000;
+        return ts >= cStart && ts < cEnd;
+      }
+    }
+    return true;
+  }
+
+  // ২. স্থায়ী ডিলিট ফাংশন (orderId দিয়ে ডিলিট করবে যাতে ফিল্টার করা অবস্থাতেও সঠিক অর্ডারই ডিলিট হয়)
+  window.deleteCustomerOnlineOrderById = async function(orderId) {
+    if (!confirm('আপনি কি নিশ্চিত এই অর্ডারটি স্থায়ীভাবে ডিলিট করতে চান?')) return;
+
+    var cleanId = String(orderId);
+    window.posCustomerOnlineOrders = (window.posCustomerOnlineOrders || []).filter(function(o) {
+      return String(o.orderId) !== cleanId;
+    });
+
+    Storage.prototype.setItem.call(localStorage, 'pos_customer_online_orders', JSON.stringify(window.posCustomerOnlineOrders));
+    window.renderOwnerOnlineOrdersTable();
+
+    // সরাসরি ক্লাউডে আপডেট পাঠানো যাতে পুরোনো অর্ডার আর ফিরে না আসে
+    var FB_URL = 'https://' + ['mysupershoppos', '-default-rtdb', '.firebaseio.com'].join('') + '/pos_online_orders_live.json';
+    try {
+      await fetch(FB_URL, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          orders: window.posCustomerOnlineOrders,
+          settings: window.posDeliverySettings || {},
+          updatedAt: Date.now()
+        })
+      });
+    } catch (e) {}
+  };
+
+  // ৩. ফিল্টার অনুযায়ী অর্ডার টেবিল রেন্ডার করা
+  var prevRenderTable = window.renderOwnerOnlineOrdersTable;
+  window.renderOwnerOnlineOrdersTable = function() {
+    injectOnlineOrderFilterBar();
+    var tbody = document.getElementById('owner-online-orders-tbody');
+    if (!tbody) return;
+
+    var allOrders = window.posCustomerOnlineOrders || [];
+    var filtered = allOrders.filter(isOrderMatchingFilter);
+
+    var sumBadge = document.getElementById('oo-filter-summary-badge');
+    if (sumBadge) {
+      var totalAmt = filtered.reduce(function(s, o) { return s + (Number(o.grandTotal) || 0); }, 0);
+      sumBadge.innerText = 'ফিল্টার ফলাফল: ' + filtered.length + 'টি অর্ডার (৳' + totalAmt + ')';
+    }
+
+    if (filtered.length === 0) {
+      tbody.innerHTML = '<tr><td colspan="7" style="text-align:center; padding:16px; color:#64748b;">এই তারিখে কোনো অনলাইন অর্ডার পাওয়া যায়নি।</td></tr>';
+      return;
+    }
+
+    tbody.innerHTML = filtered.map(function(o) {
+      var realIdx = allOrders.findIndex(function(x) { return String(x.orderId) === String(o.orderId); });
+      var modeTxt = o.deliveryMode === 'home'
+        ? '<span style="background:#e0f2fe; color:#0369a1; padding:2px 6px; border-radius:4px; font-weight:bold; font-size:11.5px;">🛵 হোম (' + o.distanceKm + ' কি.মি.)</span>'
+        : '<span style="background:#dcfce7; color:#15803d; padding:2px 6px; border-radius:4px; font-weight:bold; font-size:11.5px;">🏪 দোকান পিকআপ (০৳)</span>';
+      var itemsTxt = (o.items || []).map(function(i) {
+        return '• ' + i.name + ' (' + i.displayQty + ') = ৳' + i.lineTotal;
+      }).join('<br>');
+
+      return '<tr style="' + (o.status === 'pending' ? 'background:#fffbeb;' : '') + '">' +
+        '<td><b>#' + o.orderId + '</b><br><small>' + o.date + '<br>' + o.time + '</small></td>' +
+        '<td><b>' + o.customerName + '</b><br><small>📞 ' + o.customerPhone + '</small><br><small>' + o.address + '</small></td>' +
+        '<td>' + modeTxt + '</td>' +
+        '<td style="font-size:12px;">' + itemsTxt + '</td>' +
+        '<td>পণ্য: ৳' + o.itemsTotal + '<br>ডেলিভারি: <b>৳' + o.deliveryCharge + '</b> <button type="button" class="btn btn-warning btn-sm" style="padding:1px 5px; font-size:10px;" onclick="editOnlineOrderDeliveryFee(' + realIdx + ')" title="ডেলিভারি চার্জ পরিবর্তন করুন">✏️</button><br><strong style="color:#1e40af;">মোট: ৳' + o.grandTotal + '</strong></td>' +
+        '<td>' +
+          '<select style="padding:4px; font-size:12px;" onchange="updateOnlineOrderStatus(' + realIdx + ', this.value)">' +
+            '<option value="pending" ' + (o.status === 'pending' ? 'selected' : '') + '>⏳ অপেক্ষমাণ</option>' +
+            '<option value="packing" ' + (o.status === 'packing' ? 'selected' : '') + '>📦 প্যাকিং</option>' +
+            '<option value="out_for_delivery" ' + (o.status === 'out_for_delivery' ? 'selected' : '') + '>🛵 ডেলিভারিতে</option>' +
+            '<option value="completed" ' + (o.status === 'completed' ? 'selected' : '') + '>✅ সম্পন্ন</option>' +
+            '<option value="cancelled" ' + (o.status === 'cancelled' ? 'selected' : '') + '>❌ বাতিল</option>' +
+          '</select>' +
+        '</td>' +
+        '<td style="white-space:nowrap;">' +
+          '<button type="button" class="btn btn-success btn-sm" onclick="loadCustomerOrderToPOSBilling(' + realIdx + ')">🧾 বিলে লোড</button> ' +
+          '<button type="button" class="btn btn-danger btn-sm" onclick="deleteCustomerOnlineOrderById(\'' + o.orderId + '\')">🗑️</button>' +
+        '</td>' +
+      '</tr>';
+    }).join('');
+  };
+
+  setTimeout(function() {
+    injectOnlineOrderFilterBar();
+    if (typeof window.renderOwnerOnlineOrdersTable === 'function') window.renderOwnerOnlineOrdersTable();
+  }, 1500);
+})();
+</script>
 
 </body>
 </html>
