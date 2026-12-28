@@ -37327,6 +37327,684 @@ setInterval(function() {
   }
 })();
 </script>
+<!-- ==================== সহজ কাস্টমার অনলাইন অর্ডার (?order) — GPS ছাড়া, কিলোমিটার রেট ভিত্তিক ডেলিভারি চার্জ ==================== -->
+<style>
+  html.pos-cust-order-mode #pos-login-gate,
+  html.pos-cust-order-mode .navbar,
+  html.pos-cust-order-mode .container,
+  html.pos-cust-order-mode #ice-shopkeeper-portal-app {
+    display: none !important;
+  }
+  #pos-customer-order-portal {
+    display: none;
+    max-width: 620px;
+    margin: 0 auto;
+    padding: 12px 10px 50px 10px;
+    font-family: 'Segoe UI', Tahoma, sans-serif;
+  }
+  html.pos-cust-order-mode #pos-customer-order-portal {
+    display: block !important;
+  }
+  #pos-customer-order-portal .co-card {
+    background: #ffffff;
+    border-radius: 12px;
+    padding: 15px;
+    margin-bottom: 14px;
+    box-shadow: 0 2px 10px rgba(0,0,0,0.08);
+    border: 1px solid #e2e8f0;
+  }
+  #pos-customer-order-portal input,
+  #pos-customer-order-portal select {
+    padding: 10px 12px;
+    font-size: 15px;
+    border-radius: 8px;
+    border: 1.5px solid #94a3b8;
+    width: 100%;
+    box-sizing: border-box;
+  }
+</style>
+
+<script>
+(function initSimpleKmRateCustomerOrderPortal() {
+  var isOrderPortal = window.location.search.toLowerCase().indexOf('order') !== -1 || Boolean(sessionStorage.getItem('pos_co_logged_phone'));
+  if (isOrderPortal) {
+    document.documentElement.classList.add('pos-cust-order-mode');
+  }
+
+  var FB_PROJECT = ['mysupershoppos', '-default-rtdb', '.firebaseio.com'].join('');
+  var FB_BASE = 'https://' + FB_PROJECT;
+  var MAIN_BACKUP_URL = FB_BASE + '/pos_backup_live.json';
+  var ONLINE_ORDERS_URL = FB_BASE + '/pos_online_orders_live.json';
+
+  window.posDeliverySettings = JSON.parse(localStorage.getItem('pos_delivery_settings')) || {
+    ratePerKm: 20,
+    minCharge: 30
+  };
+  window.posCustomerOnlineOrders = JSON.parse(localStorage.getItem('pos_customer_online_orders')) || [];
+
+  var bnToEn = { '০':'0','১':'1','২':'2','৩':'3','৪':'4','৫':'5','৬':'6','৭':'7','৮':'8','৯':'9' };
+  function cleanPhone(ph) {
+    return String(ph || '').replace(/[০-৯]/g, function(d) { return bnToEn[d]; }).replace(/[^0-9]/g, '').trim();
+  }
+
+  function calculateDeliveryFeeByKm(km) {
+    var cfg = window.posDeliverySettings;
+    var dist = Math.max(0, parseFloat(km) || 0);
+    if (dist <= 0) return Number(cfg.minCharge) || 0;
+    var rawFee = Math.round(dist * (Number(cfg.ratePerKm) || 0));
+    return Math.max(Number(cfg.minCharge) || 0, rawFee);
+  }
+
+  var initialLoadDone = false;
+  var lastPendingCount = 0;
+
+  window.syncOnlineOrdersWithCloud = async function(forcePush) {
+    if (!navigator.onLine) return;
+    try {
+      if (isOrderPortal) {
+        var mRes = await fetch(MAIN_BACKUP_URL + '?t=' + Date.now());
+        var mData = await mRes.json();
+        if (mData && typeof mData === 'object') {
+          if (mData.pos_products) Storage.prototype.setItem.call(localStorage, 'pos_products', mData.pos_products);
+          if (mData.pos_saved_customers) Storage.prototype.setItem.call(localStorage, 'pos_saved_customers', mData.pos_saved_customers);
+          if (mData.pos_settings) Storage.prototype.setItem.call(localStorage, 'pos_settings', mData.pos_settings);
+        }
+      }
+
+      var res = await fetch(ONLINE_ORDERS_URL + '?t=' + Date.now());
+      var cloudData = await res.json();
+
+      var localOrders = JSON.parse(localStorage.getItem('pos_customer_online_orders')) || [];
+      var cloudOrders = (cloudData && Array.isArray(cloudData.orders)) ? cloudData.orders : [];
+
+      var orderMap = new Map();
+      cloudOrders.forEach(function(o) { orderMap.set(String(o.orderId), o); });
+      localOrders.forEach(function(o) {
+        var ex = orderMap.get(String(o.orderId));
+        if (!ex || (o.updatedAt || 0) >= (ex.updatedAt || 0)) {
+          orderMap.set(String(o.orderId), o);
+        }
+      });
+
+      var mergedOrders = Array.from(orderMap.values()).sort(function(a, b) {
+        return (b.createdAt || 0) - (a.createdAt || 0);
+      });
+
+      window.posCustomerOnlineOrders = mergedOrders;
+      Storage.prototype.setItem.call(localStorage, 'pos_customer_online_orders', JSON.stringify(mergedOrders));
+
+      if (cloudData && cloudData.settings && !forcePush) {
+        window.posDeliverySettings = cloudData.settings;
+        Storage.prototype.setItem.call(localStorage, 'pos_delivery_settings', JSON.stringify(cloudData.settings));
+        var rateInp = document.getElementById('set-deliv-rate-km');
+        var minInp = document.getElementById('set-deliv-min-charge');
+        if (rateInp && document.activeElement !== rateInp) rateInp.value = cloudData.settings.ratePerKm;
+        if (minInp && document.activeElement !== minInp) minInp.value = cloudData.settings.minCharge;
+      }
+
+      if (isOrderPortal) {
+        renderCustomerPortalProductDropdown();
+        renderCustomerMyOrdersList();
+        coRecalcTotals();
+      } else {
+        var currentPending = mergedOrders.filter(function(o) { return o.status === 'pending'; }).length;
+        if (initialLoadDone && currentPending > lastPendingCount) {
+          var newest = mergedOrders.find(function(o) { return o.status === 'pending'; });
+          showOwnerNewOrderToast(newest);
+        }
+        initialLoadDone = true;
+        lastPendingCount = currentPending;
+
+        updateOnlineOrderNavBadge();
+        renderOwnerOnlineOrdersTable();
+      }
+
+      if (forcePush) {
+        await fetch(ONLINE_ORDERS_URL, {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            orders: mergedOrders,
+            settings: window.posDeliverySettings,
+            updatedAt: Date.now()
+          })
+        });
+      }
+    } catch (err) {}
+  };
+
+  function showOwnerNewOrderToast(ord) {
+    if (!ord) return;
+    if (typeof playPosTone === 'function') playPosTone('beep');
+    var toast = document.getElementById('owner-new-online-order-toast');
+    if (!toast) {
+      toast = document.createElement('div');
+      toast.id = 'owner-new-online-order-toast';
+      toast.className = 'no-print';
+      toast.style.cssText = 'position:fixed; bottom:20px; right:20px; z-index:999999; background:#0f172a; color:#fff; border:3px solid #f59e0b; border-radius:12px; padding:14px 16px; width:330px; box-shadow:0 12px 30px rgba(0,0,0,0.55);';
+      document.body.appendChild(toast);
+    }
+    toast.style.display = 'block';
+    toast.innerHTML =
+      '<div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;">' +
+        '<strong style="color:#fbbf24; font-size:15px;">🔔 নতুন অনলাইন অর্ডার (#' + ord.orderId + ')!</strong>' +
+        '<button type="button" onclick="this.parentElement.parentElement.style.display=\'none\'" style="background:#dc2626; color:#fff; border:none; border-radius:4px; padding:2px 7px; cursor:pointer; font-weight:bold;">✕</button>' +
+      '</div>' +
+      '<div style="font-size:13px; color:#e2e8f0; margin-bottom:10px;">' +
+        'কাস্টমার: <b>' + ord.customerName + '</b> (' + ord.customerPhone + ')<br>' +
+        'মোট বিল: <b>৳' + ord.grandTotal + '</b> (' + (ord.deliveryMode === 'home' ? '🛵 হোম ডেলিভারি ' + ord.distanceKm + ' কি.মি.' : '🏪 দোকান পিকআপ') + ')' +
+      '</div>' +
+      '<button type="button" class="btn btn-success btn-sm" style="width:100%; justify-content:center; padding:8px;" onclick="document.getElementById(\'nav-btn-online-orders\').click(); document.getElementById(\'owner-new-online-order-toast\').style.display=\'none\';">👀 অর্ডারটি দেখুন ও বিল করুন</button>';
+  }
+
+  // =========================================================================
+  // কাস্টমার মোবাইল অর্ডার পোর্টাল (?order)
+  // =========================================================================
+  var activeOrderCustomer = null;
+  var customerOrderCart = [];
+  var selectedDeliveryMode = 'pickup';
+
+  function buildCustomerOrderPortalDOM() {
+    if (document.getElementById('pos-customer-order-portal')) return;
+    var shopInfo = JSON.parse(localStorage.getItem('pos_settings')) || { name: 'বেকিং কর্ণার সুপারশপ' };
+
+    var portal = document.createElement('div');
+    portal.id = 'pos-customer-order-portal';
+    portal.innerHTML =
+      '<div id="co-login-box" class="co-card" style="margin-top:30px; text-align:center; border-top:5px solid #1e40af;">' +
+        '<div style="font-size:44px; margin-bottom:6px;">🛒🏠</div>' +
+        '<h2 style="margin:0 0 6px 0; color:#1e3a8a; font-size:21px;">' + shopInfo.name + '</h2>' +
+        '<p style="margin:0 0 16px 0; color:#64748b; font-size:13.5px;">অনলাইনে অর্ডার করতে আপনার সেভ করা মোবাইল নম্বর দিন</p>' +
+        '<input type="tel" id="co-login-phone" placeholder="যেমন: 01711000000" style="text-align:center; font-size:18px; font-weight:bold; margin-bottom:12px;" onkeydown="if(event.key===\'Enter\') coCustomerLogin()">' +
+        '<button type="button" class="btn btn-primary" style="width:100%; justify-content:center; padding:12px; font-size:16px;" onclick="coCustomerLogin()">🔓 প্রবেশ করুন</button>' +
+        '<div id="co-login-err" style="color:#dc2626; font-size:13px; font-weight:bold; margin-top:10px;"></div>' +
+      '</div>' +
+
+      '<div id="co-main-box" style="display:none;">' +
+        '<div style="background:#1e3a8a; color:#fff; padding:14px; border-radius:12px; margin-bottom:12px; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">' +
+          '<div>' +
+            '<div style="font-size:11px; color:#93c5fd; font-weight:bold;">' + shopInfo.name + ' — অনলাইন অর্ডার</div>' +
+            '<h3 style="margin:2px 0; font-size:17px;" id="co-cust-title">স্বাগতম</h3>' +
+            '<div style="font-size:12px; color:#dbeafe;" id="co-cust-sub">মোবাইল নম্বর</div>' +
+          '</div>' +
+          '<button type="button" class="btn btn-danger btn-sm" onclick="coCustomerLogout()">🚪 লগআউট</button>' +
+        '</div>' +
+
+        '<div class="co-card" style="border-top:4px solid #16a34a;">' +
+          '<h3 style="margin:0 0 10px 0; color:#15803d; font-size:16px;">🛍️ পণ্য নির্বাচন করুন</h3>' +
+          '<div style="margin-bottom:8px;"><input type="text" id="co-prod-search" placeholder="🔍 পণ্যের নাম লিখে খুঁজুন..." oninput="renderCustomerPortalProductDropdown()"></div>' +
+          '<div style="margin-bottom:10px;"><select id="co-prod-select" onchange="coUpdateProductUnitUI()"></select></div>' +
+          '<div style="display:grid; grid-template-columns: 1fr 1fr; gap:8px; margin-bottom:10px;">' +
+            '<div><label style="font-size:12px; font-weight:bold;" id="co-qty-label">পরিমাণ (পিস):</label><input type="number" id="co-qty-val" value="1" min="1" step="any" oninput="coPreviewItemPrice()"></div>' +
+            '<div style="background:#f8fafc; border:1px solid #cbd5e1; border-radius:8px; padding:8px; display:flex; flex-direction:column; justify-content:center;">' +
+              '<span style="font-size:11px; color:#64748b;">আনুমানিক দাম:</span>' +
+              '<strong style="font-size:16px; color:#1e40af;" id="co-item-price-preview">৳ 0</strong>' +
+            '</div>' +
+          '</div>' +
+          '<div id="co-loose-quick-btns" style="display:none; flex-wrap:wrap; gap:6px; margin-bottom:10px;"></div>' +
+          '<button type="button" class="btn btn-primary" style="width:100%; justify-content:center; padding:11px; font-size:15px;" onclick="coAddProductToOrderCart()">➕ অর্ডার তালিকায় যোগ করুন</button>' +
+        '</div>' +
+
+        '<div id="co-cart-card" class="co-card" style="display:none; border-top:4px solid #0284c7;">' +
+          '<h3 style="margin:0 0 8px 0; color:#0369a1; font-size:16px;">📋 আপনার নির্বাচিত পণ্যসমূহ</h3>' +
+          '<table style="width:100%; border-collapse:collapse; font-size:13px; margin-bottom:12px;">' +
+            '<thead><tr style="background:#f8fafc;"><th style="padding:6px; text-align:left;">পণ্য</th><th style="padding:6px; text-align:center;">পরিমাণ</th><th style="padding:6px; text-align:right;">দাম</th><th></th></tr></thead>' +
+            '<tbody id="co-cart-tbody"></tbody>' +
+          '</table>' +
+
+          '<div style="background:#f8fafc; border:1.5px solid #cbd5e1; border-radius:10px; padding:12px; margin-bottom:12px;">' +
+            '<div style="font-size:13.5px; font-weight:bold; color:#0f172a; margin-bottom:8px;">🚚 ডেলিভারির ধরন বেছে নিন:</div>' +
+            '<div style="display:grid; grid-template-columns: 1fr 1fr; gap:8px;">' +
+              '<button type="button" id="btn-mode-pickup" class="btn btn-success" style="justify-content:center; padding:10px; font-size:13px;" onclick="coSelectDeliveryMode(\'pickup\')">🏪 দোকান পিকআপ (ফ্রি)</button>' +
+              '<button type="button" id="btn-mode-home" class="btn" style="justify-content:center; padding:10px; font-size:13px; background:#e2e8f0; color:#0f172a;" onclick="coSelectDeliveryMode(\'home\')">🛵 হোম ডেলিভারি</button>' +
+            '</div>' +
+
+            '<div id="co-home-delivery-panel" style="display:none; margin-top:12px; padding-top:10px; border-top:1px dashed #94a3b8;">' +
+              '<div style="margin-bottom:8px;">' +
+                '<label style="font-size:12.5px; font-weight:bold; color:#1e40af; display:block; margin-bottom:4px;">📏 দোকান থেকে আপনার বাসার দূরত্ব (কিলোমিটারে লিখুন) *:</label>' +
+                '<input type="number" id="co-distance-km-input" value="1" min="0.5" step="0.5" placeholder="যেমন: 1, 2.5, 4" style="font-size:16px; font-weight:bold; border-color:#0284c7;" oninput="coRecalcTotals()">' +
+                '<div id="co-km-rate-hint" style="font-size:12px; color:#0369a1; margin-top:4px; font-weight:bold;"></div>' +
+              '</div>' +
+              '<div>' +
+                '<label style="font-size:12.5px; font-weight:bold; color:#334155; display:block; margin-bottom:4px;">🏠 বাসার বিস্তারিত ঠিকানা লিখুন *:</label>' +
+                '<input type="text" id="co-house-address-text" placeholder="রোড নং, বাসা নং, বাজার বা এলাকার নাম">' +
+              '</div>' +
+            '</div>' +
+          '</div>' +
+
+          '<div style="background:#eff6ff; border:1.5px solid #3b82f6; border-radius:10px; padding:12px; margin-bottom:12px;">' +
+            '<div style="display:flex; justify-content:space-between; font-size:14px; margin-bottom:5px;"><span>পণ্যের মোট মূল্য:</span><strong id="co-sum-items">৳ 0</strong></div>' +
+            '<div style="display:flex; justify-content:space-between; font-size:14px; margin-bottom:6px; color:#0369a1;"><span id="co-sum-deliv-label">ডেলিভারি চার্জ:</span><strong id="co-sum-deliv">৳ 0</strong></div>' +
+            '<div style="display:flex; justify-content:space-between; font-size:18px; font-weight:800; color:#1e3a8a; border-top:1px dashed #93c5fd; padding-top:8px;"><span>সর্বমোট বিল:</span><span id="co-sum-grand">৳ 0</span></div>' +
+          '</div>' +
+
+          '<button type="button" class="btn btn-success" style="width:100%; justify-content:center; padding:13px; font-size:16px; font-weight:800;" onclick="coSubmitFinalOrder()">🚀 অর্ডার কনফার্ম করুন</button>' +
+        '</div>' +
+
+        '<div class="co-card" style="border-top:4px solid #7c3aed;">' +
+          '<h3 style="margin:0 0 10px 0; color:#5b21b6; font-size:16px;">📦 আমার অর্ডারের লাইভ অবস্থা</h3>' +
+          '<div id="co-my-orders-container"></div>' +
+        '</div>' +
+      '</div>';
+    document.body.appendChild(portal);
+  }
+
+  window.coCustomerLogin = async function() {
+    var ph = cleanPhone(document.getElementById('co-login-phone')?.value || '');
+    var err = document.getElementById('co-login-err');
+    if (ph.length < 10) { if (err) err.innerText = '⚠️ সঠিক ১১ ডিজিটের মোবাইল নম্বর দিন!'; return; }
+
+    await window.syncOnlineOrdersWithCloud(false);
+    var savedCusts = JSON.parse(localStorage.getItem('pos_saved_customers')) || [];
+    var found = savedCusts.find(function(c) { return cleanPhone(c.phone) === ph; });
+
+    if (!found) {
+      if (err) err.innerText = '❌ দুঃখিত! আপনার নম্বরটি সেভ করা কাস্টমার তালিকায় নেই।';
+      return;
+    }
+
+    activeOrderCustomer = found;
+    sessionStorage.setItem('pos_co_logged_phone', ph);
+    if (err) err.innerText = '';
+    document.getElementById('co-login-box').style.display = 'none';
+    document.getElementById('co-main-box').style.display = 'block';
+    document.getElementById('co-cust-title').innerText = '👤 ' + found.name;
+    document.getElementById('co-cust-sub').innerText = 'মোবাইল: ' + found.phone;
+    if (found.addr) document.getElementById('co-house-address-text').value = found.addr;
+
+    renderCustomerPortalProductDropdown();
+    renderCustomerMyOrdersList();
+  };
+
+  window.coCustomerLogout = function() {
+    activeOrderCustomer = null;
+    customerOrderCart = [];
+    sessionStorage.removeItem('pos_co_logged_phone');
+    document.getElementById('co-main-box').style.display = 'none';
+    document.getElementById('co-login-box').style.display = 'block';
+  };
+
+  function renderCustomerPortalProductDropdown() {
+    var sel = document.getElementById('co-prod-select');
+    if (!sel) return;
+    var q = (document.getElementById('co-prod-search')?.value || '').toLowerCase().trim();
+    var prods = JSON.parse(localStorage.getItem('pos_products')) || [];
+    var filtered = prods.filter(function(p) {
+      return (Number(p.stock) || 0) > 0 && (!q || (p.name && p.name.toLowerCase().indexOf(q) !== -1));
+    });
+    var prev = sel.value;
+    sel.innerHTML = filtered.map(function(p) {
+      return '<option value="' + p.code + '">' + p.name + ' — ৳' + p.sell + ' (' + (p.isLooseWeight ? 'প্রতি কেজি' : 'প্রতি পিস') + ')</option>';
+    }).join('') || '<option value="">পণ্য পাওয়া যায়নি</option>';
+    if (prev && filtered.some(function(p) { return p.code === prev; })) sel.value = prev;
+    coUpdateProductUnitUI();
+  }
+
+  window.coUpdateProductUnitUI = function() {
+    var code = document.getElementById('co-prod-select')?.value;
+    var prods = JSON.parse(localStorage.getItem('pos_products')) || [];
+    var prod = prods.find(function(p) { return p.code === code; });
+    var label = document.getElementById('co-qty-label');
+    var qtyInp = document.getElementById('co-qty-val');
+    var quickWrap = document.getElementById('co-loose-quick-btns');
+    if (!prod || !label || !qtyInp || !quickWrap) return;
+
+    if (prod.isLooseWeight) {
+      label.innerText = 'ওজন (গ্রামে):';
+      qtyInp.value = 250;
+      quickWrap.style.display = 'flex';
+      quickWrap.innerHTML = '';
+      (prod.weightTiers || []).forEach(function(t) {
+        quickWrap.innerHTML += '<button type="button" class="btn btn-success btn-sm" onclick="document.getElementById(\'co-qty-val\').value=' + t.grams + '; coPreviewItemPrice();">' + t.grams + 'g (৳' + t.price + ')</button>';
+      });
+      [100, 250, 500, 1000].forEach(function(g) {
+        quickWrap.innerHTML += '<button type="button" class="btn btn-sm" style="background:#e2e8f0; color:#0f172a;" onclick="document.getElementById(\'co-qty-val\').value=' + g + '; coPreviewItemPrice();">' + (g >= 1000 ? '1 কেজি' : g + 'g') + '</button>';
+      });
+    } else {
+      label.innerText = 'পরিমাণ (পিস):';
+      qtyInp.value = 1;
+      quickWrap.style.display = 'none';
+    }
+    coPreviewItemPrice();
+  };
+
+  function getCalcItem(prod, rawQty) {
+    if (!prod || rawQty <= 0) return { price: 0, label: '' };
+    if (prod.isLooseWeight) {
+      var slab = (prod.weightTiers || []).find(function(t) { return Number(t.grams) === Number(rawQty); });
+      var price = slab ? Number(slab.price) : Math.round(((Number(prod.sell) || 0) * rawQty) / 1000);
+      return { price: price, label: rawQty >= 1000 ? (rawQty / 1000) + ' কেজি' : rawQty + ' গ্রাম', stockKg: Number((rawQty / 1000).toFixed(4)) };
+    }
+    return { price: Math.round((Number(prod.sell) || 0) * rawQty), label: rawQty + ' টি', stockKg: rawQty };
+  }
+
+  window.coPreviewItemPrice = function() {
+    var prods = JSON.parse(localStorage.getItem('pos_products')) || [];
+    var prod = prods.find(function(p) { return p.code === document.getElementById('co-prod-select')?.value; });
+    var res = getCalcItem(prod, parseFloat(document.getElementById('co-qty-val')?.value) || 0);
+    var el = document.getElementById('co-item-price-preview');
+    if (el) el.innerText = '৳ ' + res.price;
+  };
+
+  window.coAddProductToOrderCart = function() {
+    var prods = JSON.parse(localStorage.getItem('pos_products')) || [];
+    var prod = prods.find(function(p) { return p.code === document.getElementById('co-prod-select')?.value; });
+    var rawQty = parseFloat(document.getElementById('co-qty-val')?.value) || 0;
+    var res = getCalcItem(prod, rawQty);
+    if (!prod || res.price <= 0) return alert('⚠️ সঠিক পণ্য ও পরিমাণ দিন!');
+
+    customerOrderCart.push({
+      code: prod.code,
+      name: prod.isLooseWeight ? (prod.name + ' (' + res.label + ')') : prod.name,
+      buy: prod.isLooseWeight ? Number(((Number(prod.buy) || 0) * rawQty / 1000).toFixed(2)) : (Number(prod.buy) || 0),
+      sell: prod.isLooseWeight ? res.price : (Number(prod.sell) || 0),
+      qty: prod.isLooseWeight ? 1 : rawQty,
+      lineTotal: res.price,
+      displayQty: res.label,
+      isLooseItem: Boolean(prod.isLooseWeight),
+      looseLabel: prod.isLooseWeight ? res.label : '',
+      looseStockDeductKg: prod.isLooseWeight ? res.stockKg : 0
+    });
+    renderCustomerOrderCart();
+  };
+
+  window.coRemoveCartItem = function(idx) {
+    customerOrderCart.splice(idx, 1);
+    renderCustomerOrderCart();
+  };
+
+  function renderCustomerOrderCart() {
+    var card = document.getElementById('co-cart-card');
+    var tbody = document.getElementById('co-cart-tbody');
+    if (!card || !tbody) return;
+    if (customerOrderCart.length === 0) { card.style.display = 'none'; return; }
+    card.style.display = 'block';
+    tbody.innerHTML = customerOrderCart.map(function(it, idx) {
+      return '<tr style="border-bottom:1px solid #e2e8f0;"><td style="padding:7px;"><b>' + it.name + '</b></td><td style="padding:7px; text-align:center;">' + it.displayQty + '</td><td style="padding:7px; text-align:right;"><b>৳' + it.lineTotal + '</b></td><td><button type="button" class="btn btn-danger btn-sm" onclick="coRemoveCartItem(' + idx + ')">✕</button></td></tr>';
+    }).join('');
+    coRecalcTotals();
+  }
+
+  window.coSelectDeliveryMode = function(mode) {
+    selectedDeliveryMode = mode;
+    document.getElementById('btn-mode-pickup').style.background = mode === 'pickup' ? '#16a34a' : '#e2e8f0';
+    document.getElementById('btn-mode-pickup').style.color = mode === 'pickup' ? '#fff' : '#0f172a';
+    document.getElementById('btn-mode-home').style.background = mode === 'home' ? '#0284c7' : '#e2e8f0';
+    document.getElementById('btn-mode-home').style.color = mode === 'home' ? '#fff' : '#0f172a';
+    document.getElementById('co-home-delivery-panel').style.display = mode === 'home' ? 'block' : 'none';
+    coRecalcTotals();
+  };
+
+  window.coRecalcTotals = function() {
+    var itemsSum = customerOrderCart.reduce(function(s, it) { return s + (Number(it.lineTotal) || 0); }, 0);
+    var cfg = window.posDeliverySettings;
+    var km = parseFloat(document.getElementById('co-distance-km-input')?.value) || 0;
+    var deliv = (selectedDeliveryMode === 'home') ? calculateDeliveryFeeByKm(km) : 0;
+
+    var hint = document.getElementById('co-km-rate-hint');
+    if (hint) {
+      hint.innerText = 'প্রতি কি.মি. ৳' + cfg.ratePerKm + ' (সর্বনিম্ন ৳' + cfg.minCharge + ') হিসাবে ' + km + ' কি.মি. চার্জ = ৳' + deliv;
+    }
+
+    var sumItemsEl = document.getElementById('co-sum-items');
+    var sumDelivLbl = document.getElementById('co-sum-deliv-label');
+    var sumDelivEl = document.getElementById('co-sum-deliv');
+    var sumGrandEl = document.getElementById('co-sum-grand');
+
+    if (sumItemsEl) sumItemsEl.innerText = '৳ ' + itemsSum;
+    if (sumDelivLbl) sumDelivLbl.innerText = selectedDeliveryMode === 'home' ? ('ডেলিভারি চার্জ (' + km + ' কি.মি.):') : 'ডেলিভারি চার্জ (দোকান পিকআপ):';
+    if (sumDelivEl) sumDelivEl.innerText = '৳ ' + deliv;
+    if (sumGrandEl) sumGrandEl.innerText = '৳ ' + (itemsSum + deliv);
+  };
+
+  window.coSubmitFinalOrder = async function() {
+    if (!activeOrderCustomer || customerOrderCart.length === 0) return;
+    var addr = (document.getElementById('co-house-address-text')?.value || '').trim();
+    var km = parseFloat(document.getElementById('co-distance-km-input')?.value) || 0;
+
+    if (selectedDeliveryMode === 'home') {
+      if (km <= 0) return alert('⚠️ অনুগ্রহ করে দোকান থেকে বাসার দূরত্ব (কিলোমিটার) লিখুন!');
+      if (!addr) return alert('⚠️ অনুগ্রহ করে বাসার বিস্তারিত ঠিকানা লিখুন!');
+    }
+
+    var itemsTotal = customerOrderCart.reduce(function(s, it) { return s + (Number(it.lineTotal) || 0); }, 0);
+    var delivCharge = (selectedDeliveryMode === 'home') ? calculateDeliveryFeeByKm(km) : 0;
+
+    var newOrder = {
+      orderId: 'ORD-' + Date.now().toString().slice(-6),
+      createdAt: Date.now(),
+      updatedAt: Date.now(),
+      date: new Date().toLocaleDateString('bn-BD'),
+      time: new Date().toLocaleTimeString('bn-BD', { hour: '2-digit', minute: '2-digit' }),
+      customerName: activeOrderCustomer.name,
+      customerPhone: activeOrderCustomer.phone,
+      deliveryMode: selectedDeliveryMode,
+      distanceKm: selectedDeliveryMode === 'home' ? km : 0,
+      deliveryCharge: delivCharge,
+      address: selectedDeliveryMode === 'home' ? addr : 'দোকান থেকে পিকআপ',
+      items: JSON.parse(JSON.stringify(customerOrderCart)),
+      itemsTotal: itemsTotal,
+      grandTotal: itemsTotal + delivCharge,
+      status: 'pending'
+    };
+
+    window.posCustomerOnlineOrders.unshift(newOrder);
+    Storage.prototype.setItem.call(localStorage, 'pos_customer_online_orders', JSON.stringify(window.posCustomerOnlineOrders));
+    customerOrderCart = [];
+    renderCustomerOrderCart();
+    renderCustomerMyOrdersList();
+
+    await window.syncOnlineOrdersWithCloud(true);
+    alert('✅ আপনার অর্ডার (#' + newOrder.orderId + ') দোকানে পাঠানো হয়েছে! মোট বিল: ৳' + newOrder.grandTotal);
+  };
+
+  function renderCustomerMyOrdersList() {
+    var box = document.getElementById('co-my-orders-container');
+    if (!box || !activeOrderCustomer) return;
+    var myPh = cleanPhone(activeOrderCustomer.phone);
+    var list = (window.posCustomerOnlineOrders || []).filter(function(o) { return cleanPhone(o.customerPhone) === myPh; }).slice(0, 8);
+    var stMap = {
+      pending: '⏳ অপেক্ষমাণ',
+      packing: '📦 প্যাকিং হচ্ছে',
+      out_for_delivery: '🛵 ডেলিভারিতে বের হয়েছে',
+      completed: '✅ সম্পন্ন',
+      cancelled: '❌ বাতিল'
+    };
+    box.innerHTML = list.map(function(o) {
+      return '<div style="border:1px solid #cbd5e1; border-radius:8px; padding:10px; margin-bottom:8px; background:#f8fafc;">' +
+        '<b>#' + o.orderId + '</b> (' + o.date + ' ' + o.time + ') — <span style="color:#1e40af; font-weight:bold;">৳' + o.grandTotal + '</span> ' +
+        '<span style="background:#e0f2fe; color:#0369a1; padding:2px 6px; border-radius:4px; font-size:11.5px; font-weight:bold;">' + (stMap[o.status] || o.status) + '</span>' +
+      '</div>';
+    }).join('') || 'অর্ডার নেই।';
+  }
+
+  // =========================================================================
+  // মালিকের ট্যাব (🛵 অনলাইন অর্ডার) — প্রতি কিলোমিটার চার্জ সেটিংসসহ
+  // =========================================================================
+  function injectOwnerOnlineOrdersTab() {
+    var navTabs = document.querySelector('.navbar .nav-tabs');
+    var container = document.querySelector('.container');
+    if (!navTabs || !container || document.getElementById('online-orders-tab')) return;
+
+    var btn = document.createElement('button');
+    btn.id = 'nav-btn-online-orders';
+    btn.type = 'button';
+    btn.className = 'nav-btn';
+    btn.setAttribute('data-keep', '1');
+    btn.innerHTML = '🛵 অনলাইন অর্ডার <span id="online-order-nav-badge" style="display:none; background:#dc2626; color:#fff; font-size:11px; padding:1px 6px; border-radius:10px; margin-left:4px;">0</span>';
+    btn.onclick = function() {
+      if (typeof switchTab === 'function') switchTab('online-orders-tab', this);
+      renderOwnerOnlineOrdersTable();
+    };
+    navTabs.insertBefore(btn, navTabs.children[1] || null);
+
+    var link = window.location.href.split('?')[0].split('#')[0] + '?order';
+    var cfg = window.posDeliverySettings;
+
+    var tab = document.createElement('div');
+    tab.id = 'online-orders-tab';
+    tab.className = 'tab-content';
+    tab.innerHTML =
+      '<div class="card" style="margin-bottom:16px; border-top:4px solid #0284c7; background:#f0f9ff;">' +
+        '<div class="card-header">' +
+          '<h2 style="color:#0369a1;">⚙️ কাস্টমার অনলাইন অর্ডার ও কিলোমিটার ভিত্তিক ডেলিভারি চার্জ সেটিংস</h2>' +
+          '<div style="display:flex; gap:6px; align-items:center; flex-wrap:wrap;">' +
+            '<input type="text" value="' + link + '" readonly style="width:240px; padding:5px 8px; font-size:12px; background:#fff; font-weight:bold; color:#0369a1;">' +
+            '<button type="button" class="btn btn-primary btn-sm" onclick="navigator.clipboard.writeText(\'' + link + '\'); alert(\'✅ কাস্টমার অর্ডার লিংক কপি হয়েছে!\');">📋 অর্ডার লিংক কপি</button>' +
+          '</div>' +
+        '</div>' +
+        '<div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap:12px; align-items:end;">' +
+          '<div>' +
+            '<label style="font-size:12.5px; font-weight:bold; color:#0369a1;">প্রতি কিলোমিটার ডেলিভারি চার্জ (৳):</label>' +
+            '<input type="number" id="set-deliv-rate-km" value="' + cfg.ratePerKm + '" min="0" placeholder="যেমন: 20">' +
+          '</div>' +
+          '<div>' +
+            '<label style="font-size:12.5px; font-weight:bold; color:#0369a1;">সর্বনিম্ন ডেলিভারি চার্জ (৳):</label>' +
+            '<input type="number" id="set-deliv-min-charge" value="' + cfg.minCharge + '" min="0" placeholder="যেমন: 30">' +
+          '</div>' +
+          '<div>' +
+            '<button type="button" class="btn btn-success" style="width:100%; justify-content:center; padding:9px;" onclick="saveDeliveryChargeSettings()">💾 ডেলিভারি রেট সেভ করুন</button>' +
+          '</div>' +
+        '</div>' +
+      '</div>' +
+
+      '<div class="card" style="border-top:4px solid #16a34a;">' +
+        '<div class="card-header">' +
+          '<h2>🛵 কাস্টমার অনলাইন অর্ডার তালিকা</h2>' +
+          '<button type="button" class="btn btn-primary btn-sm" onclick="syncOnlineOrdersWithCloud(false)">🔄 রিফ্রেশ করুন</button>' +
+        '</div>' +
+        '<div style="overflow-x:auto;">' +
+          '<table>' +
+            '<thead><tr><th>অর্ডার ও সময়</th><th>কাস্টমার ও ঠিকানা</th><th>ডেলিভারি ধরন ও দূরত্ব</th><th>অর্ডারকৃত পণ্যসমূহ</th><th>পণ্য + ডেলিভারি = মোট</th><th>স্ট্যাটাস</th><th>অ্যাকশন</th></tr></thead>' +
+            '<tbody id="owner-online-orders-tbody"></tbody>' +
+          '</table>' +
+        '</div>' +
+      '</div>';
+    container.appendChild(tab);
+  }
+
+  window.saveDeliveryChargeSettings = async function() {
+    window.posDeliverySettings.ratePerKm = parseFloat(document.getElementById('set-deliv-rate-km')?.value) || 0;
+    window.posDeliverySettings.minCharge = parseFloat(document.getElementById('set-deliv-min-charge')?.value) || 0;
+    localStorage.setItem('pos_delivery_settings', JSON.stringify(window.posDeliverySettings));
+    await window.syncOnlineOrdersWithCloud(true);
+    alert('✅ প্রতি কিলোমিটার ডেলিভারি চার্জ সেভ হয়েছে!');
+  };
+
+  function updateOnlineOrderNavBadge() {
+    var badge = document.getElementById('online-order-nav-badge');
+    if (!badge) return;
+    var cnt = (window.posCustomerOnlineOrders || []).filter(function(o) { return o.status === 'pending'; }).length;
+    badge.style.display = cnt > 0 ? 'inline-block' : 'none';
+    badge.innerText = cnt;
+  }
+
+  window.renderOwnerOnlineOrdersTable = function() {
+    var tbody = document.getElementById('owner-online-orders-tbody');
+    if (!tbody) return;
+    updateOnlineOrderNavBadge();
+    var list = window.posCustomerOnlineOrders || [];
+    tbody.innerHTML = list.map(function(o, idx) {
+      var modeTxt = o.deliveryMode === 'home'
+        ? ('<span style="background:#e0f2fe; color:#0369a1; padding:2px 6px; border-radius:4px; font-weight:bold; font-size:11.5px;">🛵 হোম (' + o.distanceKm + ' কি.মি.)</span>')
+        : '<span style="background:#dcfce7; color:#15803d; padding:2px 6px; border-radius:4px; font-weight:bold; font-size:11.5px;">🏪 দোকান পিকআপ (০৳)</span>';
+      var itemsTxt = (o.items || []).map(function(i) { return '• ' + i.name + ' (' + i.displayQty + ') = ৳' + i.lineTotal; }).join('<br>');
+      return '<tr style="' + (o.status === 'pending' ? 'background:#fffbeb;' : '') + '">' +
+        '<td><b>#' + o.orderId + '</b><br><small>' + o.date + '<br>' + o.time + '</small></td>' +
+        '<td><b>' + o.customerName + '</b><br><small>📞 ' + o.customerPhone + '</small><br><small>' + o.address + '</small></td>' +
+        '<td>' + modeTxt + '</td>' +
+        '<td style="font-size:12px;">' + itemsTxt + '</td>' +
+        '<td>পণ্য: ৳' + o.itemsTotal + '<br>ডেলিভারি: <b>৳' + o.deliveryCharge + '</b> <button type="button" class="btn btn-warning btn-sm" style="padding:1px 5px; font-size:10px;" onclick="editOnlineOrderDeliveryFee(' + idx + ')" title="ডেলিভারি চার্জ পরিবর্তন করুন">✏️</button><br><strong style="color:#1e40af;">মোট: ৳' + o.grandTotal + '</strong></td>' +
+        '<td>' +
+          '<select style="padding:4px; font-size:12px;" onchange="updateOnlineOrderStatus(' + idx + ', this.value)">' +
+            '<option value="pending" ' + (o.status === 'pending' ? 'selected' : '') + '>⏳ অপেক্ষমাণ</option>' +
+            '<option value="packing" ' + (o.status === 'packing' ? 'selected' : '') + '>📦 প্যাকিং</option>' +
+            '<option value="out_for_delivery" ' + (o.status === 'out_for_delivery' ? 'selected' : '') + '>🛵 ডেলিভারিতে</option>' +
+            '<option value="completed" ' + (o.status === 'completed' ? 'selected' : '') + '>✅ সম্পন্ন</option>' +
+            '<option value="cancelled" ' + (o.status === 'cancelled' ? 'selected' : '') + '>❌ বাতিল</option>' +
+          '</select>' +
+        '</td>' +
+        '<td style="white-space:nowrap;">' +
+          '<button type="button" class="btn btn-success btn-sm" onclick="loadCustomerOrderToPOSBilling(' + idx + ')">🧾 বিলে লোড</button> ' +
+          '<button type="button" class="btn btn-danger btn-sm" onclick="deleteCustomerOnlineOrder(' + idx + ')">🗑️</button>' +
+        '</td>' +
+      '</tr>';
+    }).join('') || '<tr><td colspan="7" style="text-align:center; padding:14px;">এখনো কোনো কাস্টমার অনলাইন অর্ডার আসেনি।</td></tr>';
+  };
+
+  window.editOnlineOrderDeliveryFee = async function(idx) {
+    var ord = window.posCustomerOnlineOrders[idx];
+    if (!ord) return;
+    var newFeeStr = prompt('"' + ord.customerName + '" (#' + ord.orderId + ')-এর নতুন ডেলিভারি চার্জ (৳) লিখুন:', ord.deliveryCharge);
+    if (newFeeStr === null) return;
+    var newFee = Math.max(0, parseFloat(newFeeStr) || 0);
+    ord.deliveryCharge = newFee;
+    ord.grandTotal = Number(ord.itemsTotal) + newFee;
+    ord.updatedAt = Date.now();
+    localStorage.setItem('pos_customer_online_orders', JSON.stringify(window.posCustomerOnlineOrders));
+    renderOwnerOnlineOrdersTable();
+    await window.syncOnlineOrdersWithCloud(true);
+  };
+
+  window.updateOnlineOrderStatus = async function(idx, st) {
+    window.posCustomerOnlineOrders[idx].status = st;
+    window.posCustomerOnlineOrders[idx].updatedAt = Date.now();
+    localStorage.setItem('pos_customer_online_orders', JSON.stringify(window.posCustomerOnlineOrders));
+    updateOnlineOrderNavBadge();
+    await window.syncOnlineOrdersWithCloud(true);
+  };
+
+  window.deleteCustomerOnlineOrder = async function(idx) {
+    if (!confirm('মুছে ফেলবেন?')) return;
+    window.posCustomerOnlineOrders.splice(idx, 1);
+    localStorage.setItem('pos_customer_online_orders', JSON.stringify(window.posCustomerOnlineOrders));
+    renderOwnerOnlineOrdersTable();
+    await window.syncOnlineOrdersWithCloud(true);
+  };
+
+  window.loadCustomerOrderToPOSBilling = async function(idx) {
+    var ord = window.posCustomerOnlineOrders[idx];
+    if (!ord) return;
+    cart = (ord.items || []).map(function(it) {
+      return {
+        code: it.code, name: it.name, buy: Number(it.buy) || 0, sell: Number(it.sell) || 0,
+        qty: Number(it.qty) || 1, isLooseItem: Boolean(it.isLooseItem), looseLabel: it.looseLabel || '', looseStockDeductKg: Number(it.looseStockDeductKg) || 0
+      };
+    });
+    if (Number(ord.deliveryCharge) > 0) {
+      cart.push({
+        code: 'DELIV-FEE', name: 'হোম ডেলিভারি চার্জ (' + ord.distanceKm + ' কি.মি.)',
+        buy: 0, sell: Number(ord.deliveryCharge), qty: 1, isLooseItem: true, looseLabel: ord.distanceKm + ' কি.মি.'
+      });
+    }
+    if (document.getElementById('cust-name')) document.getElementById('cust-name').value = ord.customerName;
+    if (document.getElementById('cust-phone')) document.getElementById('cust-phone').value = ord.customerPhone;
+    ord.status = 'completed';
+    ord.updatedAt = Date.now();
+    localStorage.setItem('pos_customer_online_orders', JSON.stringify(window.posCustomerOnlineOrders));
+    window.syncOnlineOrdersWithCloud(true);
+    if (typeof switchTab === 'function') switchTab('pos-tab', document.querySelector('.navbar .nav-btn'));
+    if (typeof renderCart === 'function') renderCart();
+    if (typeof calculateTotals === 'function') calculateTotals();
+  };
+
+  if (isOrderPortal) {
+    buildCustomerOrderPortalDOM();
+    var savedPh = sessionStorage.getItem('pos_co_logged_phone');
+    if (savedPh) {
+      document.getElementById('co-login-phone').value = savedPh;
+      setTimeout(function() { window.coCustomerLogin(); }, 400);
+    }
+    setInterval(function() { window.syncOnlineOrdersWithCloud(false); }, 4000);
+  } else {
+    setTimeout(function() {
+      injectOwnerOnlineOrdersTab();
+      window.syncOnlineOrdersWithCloud(false);
+    }, 1200);
+    setInterval(function() { window.syncOnlineOrdersWithCloud(false); }, 4000);
+  }
+})();
+</script>
 
 </body>
 </html>
