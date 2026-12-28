@@ -38460,11 +38460,12 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
   }, 1200);
 })();
 </script>
-<!-- ==================== ১০০% কার্যকরী: মূল POS-এর ক্যাটাগরি অনুযায়ী পণ্য ফিল্টার ==================== -->
+<!-- ==================== ১০০% স্থায়ী সমাধান: সিলেক্ট করা ক্যাটাগরি ফিল্টার লক (আর রিসেট হবে না) ==================== -->
 <script>
-(function initWorkingMainPosCategoryFilter() {
+(function initLockedCustomerCategoryFilter() {
   var selectedCoCatKey = 'ALL';
   var selectedCoCatLabel = 'ALL';
+  var isApplyingFilter = false;
   var FB_MAIN_URL = 'https://' + ['mysupershoppos', '-default-rtdb', '.firebaseio.com'].join('') + '/pos_backup_live.json';
 
   async function syncCategoriesAndProducts() {
@@ -38482,7 +38483,6 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
     } catch (e) {}
   }
 
-  // মূল POS থেকে ক্যাটাগরির নাম ও ID দুটোই বের করা
   function getMainPosCategoriesList() {
     var raw = JSON.parse(localStorage.getItem('pos_categories') || '[]');
     var list = [];
@@ -38534,11 +38534,8 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
 
   function doesProductMatchSelectedCategory(p) {
     if (selectedCoCatKey === 'ALL') return true;
-
     var targetKey = String(selectedCoCatKey).toLowerCase().trim();
     var targetLbl = String(selectedCoCatLabel).toLowerCase().trim();
-
-    // পণ্যের ভেতরে থাকা সম্ভাব্য সব ক্যাটাগরি ফিল্ড পরীক্ষা করা
     var pFields = [
       p.cat, p.category, p.catName, p.categoryName,
       p.catId, p.categoryId, p.group
@@ -38550,38 +38547,69 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
   }
 
   function applyFilterAndRenderDropdown() {
-    renderCategoryBar();
-    var sel = document.getElementById('co-prod-select');
-    if (!sel) return;
+    if (isApplyingFilter) return;
+    isApplyingFilter = true;
+    try {
+      renderCategoryBar();
+      var sel = document.getElementById('co-prod-select');
+      if (!sel) return;
 
-    var q = (document.getElementById('co-prod-search')?.value || '').toLowerCase().trim();
-    var prods = JSON.parse(localStorage.getItem('pos_products')) || [];
+      var q = (document.getElementById('co-prod-search')?.value || '').toLowerCase().trim();
+      var prods = JSON.parse(localStorage.getItem('pos_products')) || [];
 
-    var filtered = prods.filter(function(p) {
-      if ((Number(p.stock) || 0) <= 0) return false;
-      if (!doesProductMatchSelectedCategory(p)) return false;
-      if (q && (p.name || '').toLowerCase().indexOf(q) === -1) return false;
-      return true;
-    });
+      var filtered = prods.filter(function(p) {
+        if ((Number(p.stock) || 0) <= 0) return false;
+        if (!doesProductMatchSelectedCategory(p)) return false;
+        if (q && (p.name || '').toLowerCase().indexOf(q) === -1) return false;
+        return true;
+      });
 
-    var prev = sel.value;
-    sel.innerHTML = filtered.map(function(p) {
-      return '<option value="' + p.code + '">' + p.name + ' — ৳' + p.sell + ' (' + (p.isLooseWeight ? 'প্রতি কেজি' : 'প্রতি পিস') + ')</option>';
-    }).join('') || '<option value="">এই ক্যাটাগরিতে কোনো পণ্য নেই</option>';
+      var prev = sel.value;
+      var newHtml = filtered.map(function(p) {
+        return '<option value="' + p.code + '">' + p.name + ' — ৳' + p.sell + ' (' + (p.isLooseWeight ? 'প্রতি কেজি' : 'প্রতি পিস') + ')</option>';
+      }).join('') || '<option value="">এই ক্যাটাগরিতে কোনো পণ্য নেই</option>';
 
-    if (prev && filtered.some(function(p) { return p.code === prev; })) sel.value = prev;
-    if (typeof window.coUpdateProductUnitUI === 'function') window.coUpdateProductUnitUI();
+      if (sel.innerHTML !== newHtml) {
+        sel.innerHTML = newHtml;
+        if (prev && filtered.some(function(p) { return p.code === prev; })) {
+          sel.value = prev;
+        }
+        if (typeof window.coUpdateProductUnitUI === 'function') {
+          window.coUpdateProductUnitUI();
+        }
+      }
+    } finally {
+      setTimeout(function() { isApplyingFilter = false; }, 50);
+    }
   }
 
-  // মূল কাস্টমার পোর্টাল সিঙ্ক হলেও যেন আমাদের ফিল্টার বজায় থাকে
+  function attachSelectGuard() {
+    var sel = document.getElementById('co-prod-select');
+    if (!sel || sel._catGuardAttached) return;
+    sel._catGuardAttached = true;
+
+    var obs = new MutationObserver(function() {
+      if (!isApplyingFilter && selectedCoCatKey !== 'ALL') {
+        applyFilterAndRenderDropdown();
+      }
+    });
+    obs.observe(sel, { childList: true });
+  }
+
   window.renderCustomerPortalProductDropdown = applyFilterAndRenderDropdown;
+
+  setInterval(function() {
+    renderCategoryBar();
+    attachSelectGuard();
+  }, 600);
 
   setTimeout(function() {
     applyFilterAndRenderDropdown();
     syncCategoriesAndProducts();
-  }, 1200);
+  }, 1000);
 })();
 </script>
+
 
 </body>
 </html>
