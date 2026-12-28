@@ -38222,6 +38222,17 @@ setInterval(function() {
   }, 1500);
 })();
 </script>
+<script>
+if (window.location.search.toLowerCase().indexOf('order') !== -1 || sessionStorage.getItem('pos_co_logged_phone')) {
+  document.documentElement.classList.add('pos-cust-order-mode');
+}
+</script>
+<style>
+html.pos-cust-order-mode #pos-login-gate,
+html.pos-cust-order-mode .navbar,
+html.pos-cust-order-mode .container,
+html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; }
+</style>
 
 </body>
 </html>
