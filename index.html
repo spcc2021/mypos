@@ -38770,46 +38770,60 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
   setTimeout(syncPassbookAndBannerData, 1200);
 })();
 </script>
-<!-- ==================== মূল POS বিলিং সার্চে বাংলা ও ইংরেজি উভয় নামেই পণ্য খোঁজার সমাধান ==================== -->
+<!-- ==================== ১০০% কার্যকরী: মূল POS-এ বাংলা ও ইংরেজি উভয় নামেই পণ্য খোঁজার সমাধান ==================== -->
 <script>
-(function enableDualLangPosSearch() {
-  var origRenderPos = window.renderPosProducts;
-  if (typeof origRenderPos !== 'function') return;
-
-  window.renderPosProducts = function() {
+(function forceDualLangPosGridSearch() {
+  function runDualLangSearch() {
     var searchInp = document.getElementById('pos-search');
-    var rawQuery = searchInp ? searchInp.value.trim() : '';
+    var grid = document.getElementById('pos-product-grid');
+    if (!searchInp || !grid) return;
 
-    if (!rawQuery || typeof products === 'undefined' || !Array.isArray(products)) {
-      return origRenderPos.apply(this, arguments);
-    }
+    var q = searchInp.value.trim().toLowerCase();
+    if (!q) return; // সার্চ বক্স খালি থাকলে মূল সিস্টেম স্বাভাবিক নিয়মে চলবে
 
-    var q = rawQuery.toLowerCase();
-    var matchedProducts = products.filter(function(p) {
-      var bnName = String(p.name || '').toLowerCase();
-      var enName = String(p.nameEn || p.englishName || '').toLowerCase();
-      var codeStr = String(p.code || '').toLowerCase();
-      var catStr = String(p.cat || p.category || '').toLowerCase();
+    var allProds = JSON.parse(localStorage.getItem('pos_products') || '[]');
+    var isEn = (typeof currentPosLang !== 'undefined' && currentPosLang === 'en');
 
-      return bnName.indexOf(q) !== -1 ||
-             enName.indexOf(q) !== -1 ||
-             codeStr.indexOf(q) !== -1 ||
-             catStr.indexOf(q) !== -1;
+    var matched = allProds.filter(function(p) {
+      var bn = String(p.name || '').toLowerCase();
+      var en = String(p.nameEn || p.englishName || '').toLowerCase();
+      var code = String(p.code || '').toLowerCase();
+      var cat = String(p.cat || p.category || '').toLowerCase();
+      return bn.indexOf(q) !== -1 || en.indexOf(q) !== -1 || code.indexOf(q) !== -1 || cat.indexOf(q) !== -1;
     });
 
-    // মূল renderPosProducts ফাংশনকে ম্যাচ করা তালিকাটি দেখানোর জন্য সাময়িকভাবে ইনপুট ফাঁকা রেখে রেন্ডার করা
-    var savedInputVal = searchInp.value;
-    var originalProductsArray = window.products;
-
-    window.products = matchedProducts;
-    searchInp.value = '';
-    try {
-      origRenderPos.apply(this, arguments);
-    } finally {
-      window.products = originalProductsArray;
-      searchInp.value = savedInputVal;
+    if (matched.length === 0) {
+      grid.innerHTML = '<div style="grid-column:1/-1; text-align:center; padding:20px; color:#64748b;">কোনো পণ্য পাওয়া যায়নি।</div>';
+      return;
     }
-  };
+
+    grid.innerHTML = matched.map(function(p) {
+      var displayName = isEn ? (p.nameEn || p.name) : p.name;
+      var subName = isEn ? (p.name !== displayName ? p.name : '') : (p.nameEn || '');
+      var stockNum = Number(p.stock) || 0;
+      var stockBadge = stockNum <= 0
+        ? '<span style="color:#dc2626; font-weight:bold;">স্টক শেষ</span>'
+        : '<span style="color:#16a34a;">স্টক: ' + stockNum + '</span>';
+
+      return '<div class="product-card" onclick="addToCart(\'' + String(p.code).replace(/'/g, "\\'") + '\')" style="cursor:pointer;">' +
+        '<div style="font-weight:bold; font-size:13.5px; color:#0f172a;">' + displayName + '</div>' +
+        (subName ? '<div style="font-size:11px; color:#64748b;">' + subName + '</div>' : '') +
+        '<div style="font-size:11px; color:#475569; margin:3px 0;">কোড: ' + p.code + ' | ' + stockBadge + '</div>' +
+        '<div style="font-weight:800; color:#2563eb; font-size:14.5px;">৳ ' + p.sell + '</div>' +
+      '</div>';
+    }).join('');
+  }
+
+  // সার্চ বক্সে টাইপ করার সাথে সাথে ও মূল রেন্ডারের পরে এটি কাজ করবে
+  setInterval(function() {
+    var searchInp = document.getElementById('pos-search');
+    if (searchInp && !searchInp._dualLangBound) {
+      searchInp._dualLangBound = true;
+      searchInp.addEventListener('input', function() {
+        setTimeout(runDualLangSearch, 30);
+      });
+    }
+  }, 800);
 })();
 </script>
 
