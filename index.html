@@ -38609,7 +38609,167 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
   }, 1000);
 })();
 </script>
+<!-- ==================== কাস্টমার পোর্টালে (?order) জমানো পয়েন্ট, বাকি ব্যালেন্স ও আজকের অফার ব্যানার ==================== -->
+<script>
+(function initCustomerPassbookAndOfferBanner() {
+  var isOrderPage = window.location.search.toLowerCase().indexOf('order') !== -1 || Boolean(sessionStorage.getItem('pos_co_logged_phone'));
+  var FB_BASE = 'https://' + ['mysupershoppos', '-default-rtdb', '.firebaseio.com'].join('');
+  var MAIN_URL = FB_BASE + '/pos_backup_live.json';
+  var ORDERS_URL = FB_BASE + '/pos_online_orders_live.json';
 
+  var bnToEn = { '০':'0','১':'1','২':'2','৩':'3','৪':'4','৫':'5','৬':'6','৭':'7','৮':'8','৯':'9' };
+  function cleanPh(p) {
+    return String(p || '').replace(/[০-৯]/g, function(d) { return bnToEn[d]; }).replace(/[^0-9]/g, '').trim();
+  }
+
+  // ১. মালিকের '🛵 অনলাইন অর্ডার' সেটিংসে আজকের অফার লেখার ঘর যুক্ত করা
+  function injectOwnerOfferBannerInput() {
+    var settingsCard = document.querySelector('#online-orders-tab .card');
+    if (!settingsCard || document.getElementById('set-co-promo-banner-text')) return;
+
+    var cfg = window.posDeliverySettings || JSON.parse(localStorage.getItem('pos_delivery_settings')) || {};
+    var offerRow = document.createElement('div');
+    offerRow.style.cssText = 'margin-top:12px; padding-top:10px; border-top:1px dashed #7dd3fc; display:flex; gap:8px; flex-wrap:wrap; align-items:center;';
+    offerRow.innerHTML =
+      '<div style="flex:1; min-width:240px;">' +
+        '<label style="font-size:12px; font-weight:bold; color:#b45309; display:block; margin-bottom:3px;">📢 কাস্টমার পোর্টালের জন্য আজকের স্পেশাল অফার / নোটিশ (খালি রাখলে দেখাবে না):</label>' +
+        '<input type="text" id="set-co-promo-banner-text" value="' + (cfg.promoBanner || '').replace(/"/g, '&quot;') + '" placeholder="যেমন: 🎉 আজ ১,০০০ টাকার বাজারে হোম ডেলিভারি একদম ফ্রি!" style="padding:7px 10px; border:1.5px solid #f59e0b; background:#fffbeb;">' +
+      '</div>' +
+      '<button type="button" class="btn btn-warning btn-sm" style="padding:9px 14px; align-self:flex-end;" onclick="saveCustomerPromoBanner()">📢 অফার সেভ করুন</button>';
+
+    settingsCard.appendChild(offerRow);
+  }
+
+  window.saveCustomerPromoBanner = async function() {
+    if (!window.posDeliverySettings) {
+      window.posDeliverySettings = JSON.parse(localStorage.getItem('pos_delivery_settings')) || { ratePerKm: 20, minCharge: 30 };
+    }
+    window.posDeliverySettings.promoBanner = (document.getElementById('set-co-promo-banner-text')?.value || '').trim();
+    localStorage.setItem('pos_delivery_settings', JSON.stringify(window.posDeliverySettings));
+
+    if (typeof window.syncOnlineOrdersWithCloud === 'function') {
+      await window.syncOnlineOrdersWithCloud(true);
+    } else if (navigator.onLine) {
+      await fetch(ORDERS_URL, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          orders: window.posCustomerOnlineOrders || [],
+          settings: window.posDeliverySettings,
+          updatedAt: Date.now()
+        })
+      });
+    }
+    alert('✅ আজকের অফার ব্যানার সেভ হয়েছে! এখন কাস্টমার পোর্টালে এটি দেখা যাবে।');
+  };
+
+  // ২. কাস্টমার পোর্টালে (?order) অফার ব্যানার এবং জমানো পয়েন্ট ও বাকি ব্যালেন্স দেখানো
+  function renderCustomerOfferAndPassbook() {
+    if (!isOrderPage) return;
+    var mainBox = document.getElementById('co-main-box');
+    if (!mainBox || mainBox.style.display === 'none') return;
+
+    var headerDiv = mainBox.firstElementChild;
+    if (!headerDiv) return;
+
+    // ক. স্পেশাল অফার ব্যানার
+    var cfg = window.posDeliverySettings || JSON.parse(localStorage.getItem('pos_delivery_settings')) || {};
+    var bannerText = (cfg.promoBanner || '').trim();
+    var bannerEl = document.getElementById('co-live-promo-banner');
+
+    if (bannerText) {
+      if (!bannerEl) {
+        bannerEl = document.createElement('div');
+        bannerEl.id = 'co-live-promo-banner';
+        bannerEl.style.cssText = 'background:linear-gradient(135deg, #fef3c7 0%, #fde68a 100%); border:1.5px solid #f59e0b; color:#92400e; padding:10px 14px; border-radius:10px; margin-bottom:12px; font-size:13.5px; font-weight:bold; text-align:center; box-shadow:0 2px 6px rgba(245,158,11,0.18);';
+        headerDiv.parentElement.insertBefore(bannerEl, headerDiv.nextSibling);
+      }
+      if (bannerEl.innerText !== bannerText) {
+        bannerEl.innerText = bannerText;
+      }
+    } else if (bannerEl) {
+      bannerEl.remove();
+    }
+
+    // খ. জমানো পয়েন্ট ও দোকানে বাকি ব্যালেন্স কার্ড
+    var savedPh = sessionStorage.getItem('pos_co_logged_phone');
+    if (!savedPh) return;
+
+    var custs = JSON.parse(localStorage.getItem('pos_saved_customers')) || [];
+    var cust = custs.find(function(c) { return cleanPh(c.phone) === savedPh; });
+    if (!cust) return;
+
+    var points = Number(cust.points) || 0;
+    var dueAmt = Number(cust.due || cust.totalDue || 0);
+
+    var passbookEl = document.getElementById('co-live-passbook-cards');
+    if (!passbookEl) {
+      passbookEl = document.createElement('div');
+      passbookEl.id = 'co-live-passbook-cards';
+      passbookEl.style.cssText = 'display:grid; grid-template-columns: 1fr 1fr; gap:10px; margin-bottom:12px;';
+      var insertRef = bannerEl ? bannerEl.nextSibling : headerDiv.nextSibling;
+      headerDiv.parentElement.insertBefore(passbookEl, insertRef);
+    }
+
+    var dueColor = dueAmt > 0 ? '#dc2626' : '#16a34a';
+    var dueBg = dueAmt > 0 ? '#fef2f2' : '#f0fdf4';
+    var dueBorder = dueAmt > 0 ? '#fca5a5' : '#86efac';
+    var dueLabel = dueAmt > 0 ? 'দোকানে বর্তমান বাকি' : 'বকেয়া অবস্থা';
+    var dueValueTxt = dueAmt > 0 ? ('৳ ' + dueAmt) : 'কোনো বাকি নেই (৳ ০)';
+
+    var newHtml =
+      '<div style="background:#fffbeb; border:1.5px solid #fcd34d; border-radius:10px; padding:10px 12px; text-align:center;">' +
+        '<div style="font-size:11.5px; color:#92400e; font-weight:bold;">⭐ জমানো লয়্যালটি পয়েন্ট</div>' +
+        '<div style="font-size:18px; font-weight:800; color:#b45309; margin-top:2px;">' + points + ' পয়েন্ট</div>' +
+      '</div>' +
+      '<div style="background:' + dueBg + '; border:1.5px solid ' + dueBorder + '; border-radius:10px; padding:10px 12px; text-align:center;">' +
+        '<div style="font-size:11.5px; color:#334155; font-weight:bold;">📕 ' + dueLabel + '</div>' +
+        '<div style="font-size:17px; font-weight:800; color:' + dueColor + '; margin-top:2px;">' + dueValueTxt + '</div>' +
+      '</div>';
+
+    if (passbookEl.innerHTML !== newHtml) {
+      passbookEl.innerHTML = newHtml;
+    }
+  }
+
+  // ৩. ক্লাউড থেকে কাস্টমারের সর্বশেষ পয়েন্ট ও বাকি আপডেট আনা
+  async function syncPassbookAndBannerData() {
+    if (!navigator.onLine) return;
+    try {
+      if (isOrderPage) {
+        var [mRes, oRes] = await Promise.all([
+          fetch(MAIN_URL + '?t=' + Date.now()),
+          fetch(ORDERS_URL + '?t=' + Date.now())
+        ]);
+        var mData = await mRes.json();
+        var oData = await oRes.json();
+        if (mData && mData.pos_saved_customers) {
+          Storage.prototype.setItem.call(localStorage, 'pos_saved_customers', mData.pos_saved_customers);
+        }
+        if (oData && oData.settings) {
+          window.posDeliverySettings = oData.settings;
+          Storage.prototype.setItem.call(localStorage, 'pos_delivery_settings', JSON.stringify(oData.settings));
+        }
+        renderCustomerOfferAndPassbook();
+      } else {
+        injectOwnerOfferBannerInput();
+        var inp = document.getElementById('set-co-promo-banner-text');
+        if (inp && !inp.value && window.posDeliverySettings?.promoBanner && document.activeElement !== inp) {
+          inp.value = window.posDeliverySettings.promoBanner;
+        }
+      }
+    } catch (e) {}
+  }
+
+  setInterval(function() {
+    if (isOrderPage) renderCustomerOfferAndPassbook();
+    else injectOwnerOfferBannerInput();
+  }, 800);
+
+  setInterval(syncPassbookAndBannerData, 6000);
+  setTimeout(syncPassbookAndBannerData, 1200);
+})();
+</script>
 
 </body>
 </html>
