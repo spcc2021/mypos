@@ -38460,6 +38460,161 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
   }, 1200);
 })();
 </script>
+<!-- ==================== অল-ইন-ওয়ান দ্বিভাষিক (বাংলা <-> ইংরেজি) ও অক্ষর-মিসিং স্মার্ট প্রোডাক্ট সার্চ ==================== -->
+<script>
+(function initBilingualAndFuzzyProductSearch() {
+  // বাংলা ও ইংরেজি সমার্থক ও ধ্বনিগত (Phonetic) অভিধান
+  var BILINGUAL_SYNONYMS = [
+    ['চাল', 'চাউল', 'chal', 'chaul', 'rice', 'miniket', 'মিনিকেট', 'নাজিরশাইল', 'najirshail', 'পোলাও', 'polao', 'chinigura', 'চিনিগুড়া'],
+    ['ডাল', 'ডাইল', 'dal', 'dail', 'lentil', 'মসুর', 'মশুর', 'mosur', 'মুগ', 'mug', 'খেসারি', 'khesari', 'ছোলা', 'chola', 'বুট', 'but'],
+    ['চিনি', 'চনী', 'chini', 'sugar', 'গুড়', 'gur', 'jaggery', 'মিছরি', 'misri'],
+    ['তেল', 'তৈল', 'tel', 'oil', 'সয়াবিন', 'soyabin', 'soyabean', 'সরিষা', 'sorisha', 'mustard', 'রাইস ব্রান', 'rice bran', 'পাম', 'palm'],
+    ['লবণ', 'নুন', 'lobon', 'nun', 'salt', 'আয়োডিন', 'iodine'],
+    ['আটা', 'ময়দা', 'সুজি', 'ata', 'atta', 'moyda', 'maida', 'suji', 'semolina', 'flour'],
+    ['মসলা', 'মশলা', 'mosla', 'moshla', 'spice', 'জিরা', 'jira', 'cumin', 'এলাচ', 'elach', 'cardamom', 'দারুচিনি', 'darchini', 'cinnamon', 'লবঙ্গ', 'lobongo', 'clove', 'হলুদ', 'holud', 'turmeric', 'মরিচ', 'morich', 'chili', 'ধনিয়া', 'dhoniya', 'coriander', 'তেজপাতা', 'tejpata', 'bay leaf', 'গোলমরিচ', 'golmorich', 'pepper'],
+    ['পেঁয়াজ', 'পিয়াজ', 'peyaj', 'piyaj', 'onion', 'রসুন', 'rosun', 'garlic', 'আদা', 'ada', 'ginger', 'আলু', 'alu', 'potato'],
+    ['দুধ', 'মিল্ক', 'dudh', 'milk', 'গুঁড়া দুধ', 'powder milk', 'ডানো', 'dano', 'মার্কস', 'marks', 'ডিম', 'dim', 'egg'],
+    ['চা', 'চাপাতা', 'cha', 'tea', 'কফি', 'coffee', 'চিনি'],
+    ['বিস্কুট', 'বিস্কিট', 'biscuit', 'biskut', 'cookies', 'কেক', 'cake', 'পাউরুটি', 'bread', 'রুটি', 'টোস্ট', 'toast', 'নুডলস', 'noodles', 'সেমাই', 'semai', 'চিপস', 'chips', 'চকলেট', 'chocolate'],
+    ['আইসক্রিম', 'আইস', 'icecream', 'ice cream', 'ice', 'চকোবার', 'chocobar', 'ভ্যানিলা', 'vanilla', 'ম্যাংগো', 'mango', 'কাপ', 'cup', 'কোন', 'cone', 'বক্স', 'box', 'লিটার', 'liter'],
+    ['সাবান', 'saban', 'soap', 'শ্যাম্পু', 'shampoo', 'ডিটারজেন্ট', 'detergent', 'সার্ফ', 'surf', 'রিন', 'rin', 'হুইল', 'wheel', 'টুথপেস্ট', 'toothpaste', 'পেস্ট', 'paste', 'ব্রাশ', 'brush', 'টিস্যু', 'tissue'],
+    ['মশার কয়েল', 'কয়েল', 'coil', 'অ্যারোসল', 'aerosol', 'হারপিক', 'harpic', 'ফিনাইল', 'phenyle', 'হ্যান্ডওয়াশ', 'handwash']
+  ];
+
+  // বাংলা বর্ণের কাছাকাছি উচ্চারণ একীভূত করা
+  function normalizePhonetic(text) {
+    if (!text) return '';
+    return String(text)
+      .toLowerCase()
+      .replace(/[শষ]/g, 'স')
+      .replace(/ী/g, 'ি')
+      .replace(/ূ/g, 'ু')
+      .replace(/ণ/g, 'ন')
+      .replace(/ড়|ঢ়/g, 'র')
+      .replace(/ৎ/g, 'ত')
+      .replace(/ং/g, 'ঙ')
+      .replace(/য়/g, 'য')
+      .replace(/্য/g, '')
+      .replace(/ৃ/g, 'রি')
+      .trim();
+  }
+
+  // সার্চ বা পণ্যের লেখার সাথে বাংলা-ইংরেজি সমার্থক শব্দ যোগ করা
+  function expandBilingualKeywords(rawText) {
+    var base = normalizePhonetic(rawText);
+    if (!base) return '';
+    var expanded = base;
+
+    for (var i = 0; i < BILINGUAL_SYNONYMS.length; i++) {
+      var group = BILINGUAL_SYNONYMS[i];
+      var foundInGroup = false;
+      for (var j = 0; j < group.length; j++) {
+        var kw = normalizePhonetic(group[j]);
+        if (kw && base.indexOf(kw) !== -1) {
+          foundInGroup = true;
+          break;
+        }
+      }
+      if (foundInGroup) {
+        expanded += ' ' + group.map(normalizePhonetic).join(' ');
+      }
+    }
+    return expanded;
+  }
+
+  // অক্ষর মিসিং থাকলেও ক্রম অনুযায়ী মিল খুঁজে বের করা (Subsequence Match)
+  function isSubsequenceMatch(word, target) {
+    if (word.length < 2) return false;
+    var wi = 0;
+    for (var ti = 0; ti < target.length && wi < word.length; ti++) {
+      if (target[ti] === word[wi]) wi++;
+    }
+    return wi === word.length;
+  }
+
+  // মূল স্মার্ট ম্যাচিং ফাংশন
+  window.isSmartBilingualProductMatch = function(product, query) {
+    if (!query || !query.trim()) return true;
+
+    var qNorm = normalizePhonetic(query);
+    var rawTarget = [
+      product.name || '',
+      product.nameEn || '',
+      product.cat || '',
+      product.code || ''
+    ].join(' ');
+
+    var targetExpanded = expandBilingualKeywords(rawTarget);
+    var targetPlain = normalizePhonetic(rawTarget);
+
+    // ১. সরাসরি মিললে
+    if (targetExpanded.indexOf(qNorm) !== -1) return true;
+
+    // ২. কাস্টমারের লেখা শব্দের প্রতিটির সমার্থক শব্দ বা অক্ষর-মিসিং মিল যাচাই
+    var qWords = qNorm.split(/\s+/).filter(Boolean);
+    return qWords.every(function(w) {
+      if (targetExpanded.indexOf(w) !== -1) return true;
+
+      // কাস্টমারের লেখা শব্দের সমার্থক গ্রুপের যেকোনো শব্দ পণ্যের নামের সাথে মিললে
+      var wExpanded = expandBilingualKeywords(w).split(/\s+/).filter(Boolean);
+      for (var k = 0; k < wExpanded.length; k++) {
+        if (wExpanded[k].length >= 2 && targetPlain.indexOf(wExpanded[k]) !== -1) {
+          return true;
+        }
+      }
+
+      // অক্ষর বাদ পড়লেও ক্রম মিললে (যেমন: "চনি" -> "চিনি", "sgr" -> "sugar")
+      if (isSubsequenceMatch(w, targetPlain)) return true;
+
+      return false;
+    });
+  };
+
+  // ১. কাস্টমার অনলাইন অর্ডার পোর্টালের (?order) সার্চ বক্সে যুক্ত করা
+  window.renderCustomerPortalProductDropdown = function() {
+    var sel = document.getElementById('co-prod-select');
+    if (!sel) return;
+    var q = (document.getElementById('co-prod-search')?.value || '').trim();
+    var prods = JSON.parse(localStorage.getItem('pos_products')) || [];
+
+    var filtered = prods.filter(function(p) {
+      return (Number(p.stock) || 0) > 0 && window.isSmartBilingualProductMatch(p, q);
+    });
+
+    var prev = sel.value;
+    sel.innerHTML = filtered.map(function(p) {
+      return '<option value="' + p.code + '">' + p.name + ' — ৳' + p.sell + ' (' + (p.isLooseWeight ? 'প্রতি কেজি' : 'প্রতি পিস') + ')</option>';
+    }).join('') || '<option value="">কোনো পণ্য পাওয়া যায়নি (অন্য নামে খুঁজুন)</option>';
+
+    if (prev && filtered.some(function(p) { return p.code === prev; })) sel.value = prev;
+    if (typeof window.coUpdateProductUnitUI === 'function') window.coUpdateProductUnitUI();
+  };
+
+  // ২. মূল সুপারশপ বিলিং কাউন্টারের সার্চ বারেও যুক্ত করা
+  var origRenderPosProducts = window.renderPosProducts;
+  if (typeof origRenderPosProducts === 'function') {
+    window.renderPosProducts = function() {
+      var searchInp = document.getElementById('pos-search');
+      var q = searchInp ? searchInp.value.trim() : '';
+      if (!q || typeof products === 'undefined') {
+        return origRenderPosProducts.apply(this, arguments);
+      }
+
+      var matched = products.filter(function(p) {
+        return window.isSmartBilingualProductMatch(p, q);
+      });
+
+      var savedVal = searchInp.value;
+      var origList = window.products;
+      window.products = matched;
+      searchInp.value = '';
+      origRenderPosProducts.apply(this, arguments);
+      window.products = origList;
+      searchInp.value = savedVal;
+    };
+  }
+})();
+</script>
 
 </body>
 </html>
