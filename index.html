@@ -36838,26 +36838,30 @@ setTimeout(function initIceCreamModuleFinal() {
   }, 1500);
 })();
 </script>
-<!-- ==================== আনব্লকড লাইভ GPS ম্যাপ পপ-আপ (OpenStreetMap + Google Maps) ==================== -->
+<!-- ==================== ১০০% কার্যকরী OpenStreetMap এমবেড পপ-আপ ফিক্স ==================== -->
 <script>
-(function fixBlockedMapWithOpenStreetMap() {
-  function renderWorkingMapInModal() {
+(function fixOpenStreetMapEmbedModal() {
+  function renderWorkingOsmMap() {
     document.querySelectorAll('iframe').forEach(function(frame) {
       var src = frame.getAttribute('src') || '';
-      if (src.indexOf('google.com') !== -1 && src.indexOf('output=embed') !== -1) {
-        var match = src.match(/(-?\d+\.\d+)(?:,|%2C)\s*(-?\d+\.\d+)/);
+      if (src.indexOf('google.com') !== -1 || (src.indexOf('openstreetmap.org') !== -1 && src.indexOf('embed.html') === -1)) {
+        var modalText = frame.parentElement ? frame.parentElement.innerText : '';
+        var match = (src + ' ' + modalText).match(/(-?\d+\.\d+)(?:,|%2C)\s*(-?\d+\.\d+)/);
         if (match) {
           var lat = parseFloat(match[1]);
           var lng = parseFloat(match[2]);
           var delta = 0.005;
-          var bbox = (lng - delta) + ',' + (lat - delta) + ',' + (lng + delta) + ',' + (lat + delta);
-          frame.setAttribute('src', 'https://openstreetmap.org' + bbox + '&layer=mapnik&marker=' + lat + ',' + lng);
+          var bbox = (lng - delta).toFixed(6) + '%2C' + (lat - delta).toFixed(6) + '%2C' + (lng + delta).toFixed(6) + '%2C' + (lat + delta).toFixed(6);
+          var osmUrl = 'https://openstreetmap.org' + bbox + '&layer=mapnik&marker=' + lat + '%2C' + lng;
+          if (frame.getAttribute('src') !== osmUrl) {
+            frame.setAttribute('src', osmUrl);
+          }
         }
       }
     });
   }
 
-  setInterval(renderWorkingMapInModal, 400);
+  setInterval(renderWorkingOsmMap, 400);
 })();
 </script>
 
