@@ -36859,6 +36859,276 @@ setInterval(function() {
   });
 }, 400);
 </script>
+<!-- ==================== ৪টি আধুনিক GPS সুবিধা: লক, জিও-ফেন্সিং, রিসেট ও দৈনিক রুট টাইমলাইন ==================== -->
+<script>
+(function initFourSmartGpsFeatures() {
+  var ALLOWED_RADIUS_METERS = 150; // দোকানের ১৫০ মিটারের মধ্যে থাকলে বৈধ
+
+  function calcMeters(lat1, lon1, lat2, lon2) {
+    var R = 6371000;
+    var toRad = function(d) { return (d * Math.PI) / 180; };
+    var dLat = toRad(lat2 - lat1);
+    var dLon = toRad(lon2 - lon1);
+    var a = Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+            Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) *
+            Math.sin(dLon / 2) * Math.sin(dLon / 2);
+    return Math.round(R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a)));
+  }
+
+  function formatDist(m) {
+    return m < 1000 ? (m + ' মিটার') : ((m / 1000).toFixed(2) + ' কি.মি.');
+  }
+
+  function getGpsNow() {
+    return new Promise(function(resolve, reject) {
+      if (!navigator.geolocation) return reject(new Error('GPS নেই'));
+      navigator.geolocation.getCurrentPosition(
+        function(pos) {
+          resolve({
+            lat: Number(pos.coords.latitude.toFixed(6)),
+            lng: Number(pos.coords.longitude.toFixed(6))
+          });
+        },
+        function(err) { reject(err); },
+        { enableHighAccuracy: true, timeout: 8000, maximumAge: 10000 }
+      );
+    });
+  }
+
+  // ১. ডেলিভারিম্যানের জন্য GPS বাধ্যতামূলক লক ও লোকেশন যাচাই
+  var gpsVerified = false;
+  var tempGps = null;
+  var baseCompleteSale = window.iceCompleteSale;
+
+  if (typeof baseCompleteSale === 'function') {
+    window.iceCompleteSale = async function() {
+      var isStaff = (typeof iceUserRole !== 'undefined' && iceUserRole === 'staff');
+
+      if (gpsVerified) {
+        gpsVerified = false;
+        var beforeLen = (window.iceDB && window.iceDB.sales) ? window.iceDB.sales.length : 0;
+        baseCompleteSale.apply(this, arguments);
+
+        var salesList = (window.iceDB && window.iceDB.sales) ? window.iceDB.sales : [];
+        if (salesList.length > beforeLen && tempGps) {
+          applyGeoCheckToInvoice(salesList[0], tempGps);
+          tempGps = null;
+        }
+        return;
+      }
+
+      if (isStaff) {
+        try {
+          tempGps = await getGpsNow();
+          gpsVerified = true;
+          window.iceCompleteSale.apply(this, arguments);
+        } catch (err) {
+          alert('❌ বিল সেভ বন্ধ করা হয়েছে!\n\nবিল করতে হলে আগে আপনার মোবাইলের Location (GPS) চালু করুন এবং ব্রাউজারে Allow দিন।');
+        }
+      } else {
+        try { tempGps = await getGpsNow(); } catch (e) { tempGps = null; }
+        gpsVerified = true;
+        window.iceCompleteSale.apply(this, arguments);
+      }
+    };
+  }
+
+  // ২ ও ৩. দোকানের স্থায়ী লোকেশন সেভ ও দূরে বসে বিল করলে লাল সতর্কবার্তা
+  function applyGeoCheckToInvoice(inv, gps) {
+    if (!inv || !gps || !window.iceDB) return;
+
+    inv.gpsLocation = { lat: gps.lat, lng: gps.lng };
+    inv.gpsTime = new Date().toLocaleTimeString('bn-BD', { hour: '2-digit', minute: '2-digit' });
+
+    var isRetail = (typeof iceIsRetailCustomer === 'function')
+      ? iceIsRetailCustomer(inv.customerId)
+      : (inv.customerId == 1 || (inv.customerName || '').indexOf('খুচরা কাস্টমার') !== -1);
+
+    if (!isRetail && Array.isArray(iceDB.customers)) {
+      var cust = iceDB.customers.find(function(c) { return Number(c.id) === Number(inv.customerId); });
+      if (cust) {
+        if (!cust.fixedLat || !cust.fixedLng) {
+          cust.fixedLat = gps.lat;
+          cust.fixedLng = gps.lng;
+          inv.geoDistanceMeters = 0;
+          inv.geoStatus = 'FIRST_SET';
+        } else {
+          var dist = calcMeters(cust.fixedLat, cust.fixedLng, gps.lat, gps.lng);
+          inv.geoDistanceMeters = dist;
+          inv.geoStatus = dist <= ALLOWED_RADIUS_METERS ? 'VERIFIED' : 'FAR_AWAY';
+
+          if (inv.geoStatus === 'FAR_AWAY' && Array.isArray(iceDB.staffAuditLogs)) {
+            iceDB.staffAuditLogs.unshift({
+              id: 'GEO-' + Date.now(),
+              date: inv.date,
+              time: inv.gpsTime,
+              staffName: inv.deliveryMan || 'ডেলিভারিম্যান',
+              actionType: 'GEO_ALERT',
+              title: '🚨 দূরে বসে বিল! ইনভয়েস #' + inv.id + ' (' + inv.customerName + ') — দোকান থেকে ' + formatDist(dist) + ' দূরে',
+              detail: 'দোকানের স্থায়ী লোকেশন থেকে ' + formatDist(dist) + ' দূরে বসে বিল করা হয়েছে।',
+              isAlert: true,
+              seenByOwner: false
+            });
+          }
+        }
+      }
+    }
+
+    if (typeof window.iceSaveDB === 'function') window.iceSaveDB();
+    if (typeof window.iceRefreshAllUI === 'function') window.iceRefreshAllUI();
+  }
+
+  // ৩খ. মালিকের জন্য দোকানদারের স্থায়ী GPS লোকেশন রিসেট করার ফাংশন ও বাটন
+  window.iceResetCustomerFixedGps = function(custId) {
+    var cust = (window.iceDB && window.iceDB.customers || []).find(function(c) { return Number(c.id) === Number(custId); });
+    if (!cust) return;
+    if (confirm('আপনি কি "' + cust.name + '"-এর সেভ করা স্থায়ী GPS লোকেশন মুছে ফেলতে চান? (পরবর্তী বিলের সময় নতুন লোকেশন সেভ হবে)')) {
+      delete cust.fixedLat;
+      delete cust.fixedLng;
+      if (typeof window.iceSaveDB === 'function') window.iceSaveDB();
+      alert('✅ "' + cust.name + '"-এর স্থায়ী GPS লোকেশন রিসেট হয়েছে।');
+    }
+  };
+
+  function injectCustomerGpsResetButtons() {
+    var tbody = document.getElementById('ice-customer-list-body');
+    if (!tbody || typeof window.iceDB === 'undefined' || iceUserRole !== 'owner') return;
+
+    Array.from(tbody.rows).forEach(function(tr) {
+      if (tr.querySelector('.ice-cust-gps-reset-btn')) return;
+      var editBtn = tr.querySelector('button[onclick*="iceEditCustomer"]');
+      if (!editBtn) return;
+
+      var match = (editBtn.getAttribute('onclick') || '').match(/(\d+)/);
+      if (!match) return;
+      var custId = Number(match[1]);
+      var cust = (iceDB.customers || []).find(function(c) { return Number(c.id) === custId; });
+
+      if (cust && cust.fixedLat && cust.fixedLng) {
+        var resetBtn = document.createElement('button');
+        resetBtn.type = 'button';
+        resetBtn.className = 'btn btn-sm ice-cust-gps-reset-btn';
+        resetBtn.style.cssText = 'background:#0284c7; color:#fff; margin-left:4px;';
+        resetBtn.innerHTML = '📍 GPS রিসেট';
+        resetBtn.title = 'দোকানের স্থায়ী লোকেশন পরিবর্তন করতে রিসেট করুন';
+        resetBtn.onclick = function() { window.iceResetCustomerFixedGps(custId); };
+        editBtn.parentElement.appendChild(resetBtn);
+      }
+    });
+  }
+
+  // সেল লিস্টে দূরত্বের ব্যাজ দেখানো
+  function injectSalesTableGeoBadges() {
+    var tbody = document.getElementById('ice-sales-history-body');
+    if (!tbody || typeof window.iceDB === 'undefined') return;
+
+    Array.from(tbody.rows).forEach(function(tr) {
+      if (tr.querySelector('.ice-geo-status-pill')) return;
+      var idText = tr.cells[0] ? tr.cells[0].innerText : '';
+      var match = idText.match(/#([A-Za-z0-9-]+)/);
+      if (!match) return;
+
+      var inv = (iceDB.sales || []).find(function(s) { return String(s.id) === String(match[1]); });
+      if (!inv || !inv.geoStatus) return;
+
+      var shopCell = tr.cells[2];
+      if (!shopCell) return;
+
+      var pill = document.createElement('div');
+      pill.className = 'ice-geo-status-pill';
+      pill.style.cssText = 'margin-top:3px; font-size:11px; font-weight:bold;';
+
+      if (inv.geoStatus === 'FAR_AWAY') {
+        pill.innerHTML = '<span style="background:#fee2e2; color:#b91c1c; padding:1px 6px; border-radius:4px;">🚨 দোকান থেকে ' + formatDist(inv.geoDistanceMeters) + ' দূরে বিল!</span>';
+      } else if (inv.geoStatus === 'VERIFIED') {
+        pill.innerHTML = '<span style="background:#dcfce7; color:#15803d; padding:1px 6px; border-radius:4px;">✅ দোকানে উপস্থিত (' + formatDist(inv.geoDistanceMeters) + ')</span>';
+      } else if (inv.geoStatus === 'FIRST_SET') {
+        pill.innerHTML = '<span style="background:#e0f2fe; color:#0369a1; padding:1px 6px; border-radius:4px;">📌 স্থায়ী লোকেশন সেট</span>';
+      }
+      shopCell.appendChild(pill);
+    });
+  }
+
+  // ৪. ডেলিভারিম্যানের দৈনিক রুট ও সময় রিপোর্ট কার্ড তৈরি (রিপোর্ট ট্যাবে)
+  window.iceRenderDailyRouteTimelineCard = function() {
+    var reportsTab = document.getElementById('ice-reports');
+    if (!reportsTab || typeof window.iceDB === 'undefined') return;
+
+    var card = document.getElementById('ice-daily-route-timeline-card');
+    if (!card) {
+      card = document.createElement('div');
+      card.id = 'ice-daily-route-timeline-card';
+      card.className = 'card';
+      card.style.cssText = 'margin-top:14px; border-top:4px solid #0284c7;';
+      var todayStr = new Date().toISOString().split('T')[0];
+      card.innerHTML =
+        '<div class="card-header">' +
+          '<h2>🗺️ ডেলিভারিম্যানের দৈনিক রুট ও সময় ভেরিফিকেশন রিপোর্ট</h2>' +
+          '<input type="date" id="ice-route-timeline-date" value="' + todayStr + '" style="max-width:155px;" onchange="iceRenderDailyRouteTimelineCard()">' +
+        '</div>' +
+        '<div style="overflow-x:auto;">' +
+          '<table>' +
+            '<thead><tr><th>সময়</th><th>ডেলিভারিম্যান</th><th>দোকান ও রুট</th><th>মোট বিল</th><th>লোকেশন যাচাই</th><th>ম্যাপ</th></tr></thead>' +
+            '<tbody id="ice-route-timeline-tbody"></tbody>' +
+          '</table>' +
+        '</div>';
+      reportsTab.appendChild(card);
+    }
+
+    var targetDate = document.getElementById('ice-route-timeline-date').value || new Date().toISOString().split('T')[0];
+    var tbody = document.getElementById('ice-route-timeline-tbody');
+    if (!tbody) return;
+
+    var daySales = (iceDB.sales || []).filter(function(s) { return s.date === targetDate; }).slice().reverse();
+    if (daySales.length === 0) {
+      tbody.innerHTML = '<tr><td colspan="6" style="text-align:center; color:#64748b; padding:12px;">এই তারিখে কোনো ডেলিভারি রেকর্ড নেই।</td></tr>';
+      return;
+    }
+
+    tbody.innerHTML = daySales.map(function(s) {
+      var statusHtml = '<span style="color:#64748b;">GPS নেই</span>';
+      if (s.geoStatus === 'FAR_AWAY') {
+        statusHtml = '<span class="ice-badge ib-red">🚨 ' + formatDist(s.geoDistanceMeters) + ' দূরে!</span>';
+      } else if (s.geoStatus === 'VERIFIED') {
+        statusHtml = '<span class="ice-badge ib-green">✅ সঠিক (' + formatDist(s.geoDistanceMeters) + ')</span>';
+      } else if (s.geoStatus === 'FIRST_SET') {
+        statusHtml = '<span class="ice-badge ib-blue">📌 প্রথম লোকেশন সেভ</span>';
+      } else if (s.gpsLocation) {
+        statusHtml = '<span class="ice-badge ib-blue">📍 লোকেশন রেকর্ড আছে</span>';
+      }
+
+      var mapBtn = (s.gpsLocation && s.gpsLocation.lat)
+        ? '<button type="button" class="btn btn-primary btn-sm" onclick="iceOpenSaleLocationMap(' + s.gpsLocation.lat + ', ' + s.gpsLocation.lng + ', \'ইনভয়েস #' + s.id + ' - ' + s.customerName + '\')">🗺️ Map</button>'
+        : '-';
+
+      return '<tr>' +
+        '<td><strong>' + (s.gpsTime || '-') + '</strong></td>' +
+        '<td>🚐 ' + (s.deliveryMan || '-') + '</td>' +
+        '<td><strong>' + s.customerName + '</strong> <small>(' + (s.customerRoute || '') + ')</small></td>' +
+        '<td><strong>৳' + s.netTotal + '</strong></td>' +
+        '<td>' + statusHtml + '</td>' +
+        '<td>' + mapBtn + '</td>' +
+      '</tr>';
+    }).join('');
+  };
+
+  var prevRefreshAll = window.iceRefreshAllUI;
+  window.iceRefreshAllUI = function() {
+    if (typeof prevRefreshAll === 'function') prevRefreshAll();
+    setTimeout(function() {
+      injectSalesTableGeoBadges();
+      injectCustomerGpsResetButtons();
+      window.iceRenderDailyRouteTimelineCard();
+    }, 150);
+  };
+
+  setTimeout(function() {
+    injectSalesTableGeoBadges();
+    injectCustomerGpsResetButtons();
+    window.iceRenderDailyRouteTimelineCard();
+  }, 1500);
+})();
+</script>
 
 </body>
 </html>
