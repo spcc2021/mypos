@@ -41809,6 +41809,198 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
   }, 600);
 })();
 </script>
+<!-- ==================== আজকের স্পেশাল অফার নোটিশ + পোর্টাল স্বাগতম ব্যানার কাস্টমাইজেশন ==================== -->
+<script>
+(function initNoticeAndHeroBannerCustomizer() {
+  const FB_HOST = "mysupershoppos-default-rtdb." + "firebaseio.com";
+  const ONLINE_ORDERS_URL = "https://" + FB_HOST + "/pos_online_orders_live.json";
+  const isOrderMode = window.location.search.toLowerCase().includes('order') || window.location.hash.toLowerCase().includes('order');
+
+  // ডিফল্ট ব্যানার লেখা
+  const DEFAULT_BANNER = {
+    title: 'স্বাগতম বেকিং কর্ণার সুপার শপ-এ!',
+    subtitle: 'তাজা বেকিং, জন্মদিনের কেক, আইসক্রিম ও নিত্যপ্রয়োজনীয় সব পণ্য এখন ঘরে বসেই অর্ডার করুন।',
+    badge: 'দ্রুত হোম\nডেলিভারি 🛵'
+  };
+
+  // =========================================================================
+  // ১. মূল POS সাইট (?order না থাকলে): নোটিশ সিঙ্ক + স্বাগতম ব্যানার এডিটর বক্স
+  // =========================================================================
+  if (!isOrderMode) {
+    // মূল সাইটে থাকা বিদ্যমান নোটিশ ইনপুট বা সেভ বাটনের সাথে ক্লাউড সিঙ্ক যুক্ত করা
+    function hookExistingNoticeInput() {
+      const allInputs = Array.from(document.querySelectorAll('input[type="text"], textarea'));
+      const noticeInp = allInputs.find(el => {
+        const ph = (el.placeholder || '') + ' ' + (el.id || '');
+        const prevText = (el.parentElement?.innerText || '');
+        return ph.includes('নোটিশ') || ph.includes('অফার') || prevText.includes('আজকের স্পেশাল অফার / নোটিশ');
+      });
+
+      if (noticeInp && !noticeInp.dataset.cloudNoticeBound) {
+        noticeInp.dataset.cloudNoticeBound = '1';
+        const container = noticeInp.closest('div') || noticeInp.parentElement;
+        const saveBtn = container ? container.querySelector('button') : null;
+
+        const pushNoticeNow = async () => {
+          const txt = (noticeInp.value || '').trim();
+          localStorage.setItem('pos_portal_notice', txt);
+          try {
+            const res = await fetch(ONLINE_ORDERS_URL + '?t=' + Date.now());
+            const data = (await res.json()) || {};
+            data.notice = txt;
+            await fetch(ONLINE_ORDERS_URL, {
+              method: 'PUT',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify(data)
+            });
+          } catch (e) {}
+        };
+
+        if (saveBtn) {
+          saveBtn.addEventListener('click', () => setTimeout(pushNoticeNow, 150));
+        }
+        noticeInp.addEventListener('change', pushNoticeNow);
+      }
+    }
+
+    // অনলাইন অর্ডার প্যানেলে "🎨 পোর্টাল স্বাগতম ব্যানার এডিটর" কার্ড যুক্ত করা
+    function injectBannerEditorBox() {
+      if (document.getElementById('pos-portal-banner-editor-card')) return;
+
+      const onlinePanel =
+        document.getElementById('online-orders-tab') ||
+        document.getElementById('pos-online-orders-panel') ||
+        Array.from(document.querySelectorAll('h2, h3, .card-header')).find(el => {
+          const t = (el.textContent || '').trim();
+          return (t.includes('অনলাইন অর্ডার') || t.includes('Online Order')) && !el.closest('nav') && !el.closest('#all-functions-grid');
+        })?.closest('.tab-content, .card, section, div[id*="order"]');
+
+      if (!onlinePanel) return;
+
+      const savedBanner = JSON.parse(localStorage.getItem('pos_portal_hero_banner') || 'null') || DEFAULT_BANNER;
+
+      const card = document.createElement('div');
+      card.id = 'pos-portal-banner-editor-card';
+      card.className = 'card';
+      card.style.cssText = 'margin:12px 0; border-top:4px solid #dc2626; background:#fff;';
+      card.innerHTML = `
+        <div class="card-header">
+          <h2 style="color:#b91c1c;">🎨 কাস্টমার পোর্টালের স্বাগতম ব্যানার পরিবর্তন করুন</h2>
+        </div>
+        <div style="display:grid; grid-template-columns: 1fr 1fr; gap:8px; margin-bottom:8px;">
+          <div>
+            <label style="font-size:11.5px; font-weight:bold;">ব্যানারের প্রধান শিরোনাম (বড় লেখা):</label>
+            <input type="text" id="edit-shw-banner-title" value="${savedBanner.title.replace(/"/g, '&quot;')}">
+          </div>
+          <div>
+            <label style="font-size:11.5px; font-weight:bold;">ডানপাশের হলুদ ব্যাজ লেখা:</label>
+            <input type="text" id="edit-shw-banner-badge" value="${savedBanner.badge.replace(/\n/g, ' ').replace(/"/g, '&quot;')}">
+          </div>
+        </div>
+        <div style="margin-bottom:8px;">
+          <label style="font-size:11.5px; font-weight:bold;">নিচের বিস্তারিত ঘোষণা / স্বাগতম বার্তা:</label>
+          <input type="text" id="edit-shw-banner-sub" value="${savedBanner.subtitle.replace(/"/g, '&quot;')}">
+        </div>
+        <button type="button" class="btn btn-danger btn-sm" onclick="savePortalHeroBannerSettings()">💾 ব্যানার আপডেট ও সেভ করুন</button>
+      `;
+
+      const zoneCard = document.getElementById('online-order-delivery-zones-box') || document.getElementById('pos-admin-zone-manager-card');
+      if (zoneCard) {
+        zoneCard.insertAdjacentElement('afterend', card);
+      } else {
+        onlinePanel.insertBefore(card, onlinePanel.firstChild);
+      }
+    }
+
+    window.savePortalHeroBannerSettings = async function() {
+      const title = (document.getElementById('edit-shw-banner-title')?.value || '').trim() || DEFAULT_BANNER.title;
+      const subtitle = (document.getElementById('edit-shw-banner-sub')?.value || '').trim() || DEFAULT_BANNER.subtitle;
+      const badge = (document.getElementById('edit-shw-banner-badge')?.value || '').trim() || DEFAULT_BANNER.badge;
+
+      const bannerObj = { title, subtitle, badge };
+      localStorage.setItem('pos_portal_hero_banner', JSON.stringify(bannerObj));
+
+      try {
+        const res = await fetch(ONLINE_ORDERS_URL + '?t=' + Date.now());
+        const data = (await res.json()) || {};
+        data.heroBanner = bannerObj;
+        await fetch(ONLINE_ORDERS_URL, {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(data)
+        });
+      } catch (e) {}
+
+      alert('✅ কাস্টমার পোর্টালের স্বাগতম ব্যানার সফলভাবে আপডেট হয়েছে!');
+    };
+
+    setInterval(() => {
+      hookExistingNoticeInput();
+      injectBannerEditorBox();
+    }, 900);
+    return;
+  }
+
+  // =========================================================================
+  // ২. কাস্টমার পোর্টাল (?order): লাইভ নোটিশ ব্যানার ও কাস্টম স্বাগতম ব্যানার দেখানো
+  // =========================================================================
+  let liveNotice = (localStorage.getItem('pos_portal_notice') || '').trim();
+  let liveBanner = JSON.parse(localStorage.getItem('pos_portal_hero_banner') || 'null') || DEFAULT_BANNER;
+
+  async function fetchNoticeAndBannerOnce() {
+    try {
+      const res = await fetch(ONLINE_ORDERS_URL + '?t=' + Date.now());
+      const data = await res.json();
+      if (data && typeof data === 'object') {
+        if (data.notice !== undefined) {
+          liveNotice = String(data.notice || '').trim();
+          localStorage.setItem('pos_portal_notice', liveNotice);
+        }
+        if (data.heroBanner && typeof data.heroBanner === 'object') {
+          liveBanner = data.heroBanner;
+          localStorage.setItem('pos_portal_hero_banner', JSON.stringify(liveBanner));
+        }
+      }
+      applyNoticeAndBannerToPortal();
+    } catch (e) {}
+  }
+
+  function applyNoticeAndBannerToPortal() {
+    const portal = document.getElementById('shwapno-style-portal');
+    if (!portal) return;
+
+    // ১. আজকের স্পেশাল অফার / নোটিশ ব্যানার (খালি থাকলে দেখাবে না)
+    const subnav = portal.querySelector('.shw-subnav');
+    let noticeEl = document.getElementById('shw-special-offer-notice-bar');
+
+    if (!liveNotice) {
+      if (noticeEl) noticeEl.remove();
+    } else if (subnav) {
+      if (!noticeEl) {
+        noticeEl = document.createElement('div');
+        noticeEl.id = 'shw-special-offer-notice-bar';
+        noticeEl.style.cssText = 'background:linear-gradient(90deg, #fef08a 0%, #fde047 50%, #fef08a 100%); color:#991b1b; border-bottom:1.5px solid #facc15; padding:9px 16px; font-size:14px; font-weight:800; text-align:center; box-shadow:0 2px 6px rgba(0,0,0,0.06);';
+        subnav.insertAdjacentElement('afterend', noticeEl);
+      }
+      noticeEl.innerHTML = `📢 <span style="background:#dc2626; color:#fff; padding:2px 8px; border-radius:4px; font-size:11.5px; margin-right:6px;">আজকের স্পেশাল অফার</span> ${liveNotice}`;
+    }
+
+    // ২. লাল স্বাগতম ব্যানার (Hero Banner) আপডেট
+    const heroBox = portal.querySelector('.shw-banner');
+    if (heroBox && liveBanner) {
+      const h1 = heroBox.querySelector('h1');
+      const p = heroBox.querySelector('p');
+      const badge = heroBox.querySelector('.shw-banner-badge');
+      if (h1 && liveBanner.title) h1.innerText = liveBanner.title;
+      if (p && liveBanner.subtitle) p.innerText = liveBanner.subtitle;
+      if (badge && liveBanner.badge) badge.innerHTML = liveBanner.badge.replace(/\n/g, '<br>');
+    }
+  }
+
+  fetchNoticeAndBannerOnce();
+  setInterval(applyNoticeAndBannerToPortal, 700);
+})();
+</script>
 
 </body>
 </html>
