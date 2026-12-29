@@ -41442,6 +41442,197 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
   };
 })();
 </script>
+<!-- ==================== কাস্টমার পোর্টালে (?order) লয়্যালটি পয়েন্ট ও বাকির বিস্তারিত বিবরণ ==================== -->
+<script>
+(function showCustomerPointsAndDueDetailsOnPortal() {
+  // শুধুমাত্র কাস্টমার অর্ডার পোর্টালে (?order) চলবে, মূল POS সাইটে কোনো প্রভাব ফেলবে না
+  if (!window.location.search.toLowerCase().includes('order') && !window.location.hash.toLowerCase().includes('order')) return;
+
+  const FB_HOST = "mysupershoppos-default-rtdb." + "firebaseio.com";
+  const BACKUP_LIVE_URL = "https://" + FB_HOST + "/pos_backup_live.json";
+
+  let cachedPointsMap = JSON.parse(localStorage.getItem('pos_customer_points') || '{}');
+  let cachedSalesList = JSON.parse(localStorage.getItem('pos_sales') || '[]');
+  let dataLoadedOnce = false;
+
+  function cleanDigits(str) {
+    const bn = { '০':'0','১':'1','২':'2','৩':'3','৪':'4','৫':'5','৬':'6','৭':'7','৮':'8','৯':'9' };
+    return String(str || '').replace(/[০-৯]/g, d => bn[d]).replace(/[^0-9]/g, '');
+  }
+
+  // একবার ক্লাউড ব্যাকআপ থেকে পয়েন্ট ও বিক্রয়ের হিসাব নিয়ে আসা
+  async function loadPointsAndSalesOnce() {
+    try {
+      const res = await fetch(BACKUP_LIVE_URL + '?t=' + Date.now());
+      const bData = await res.json();
+      if (bData && typeof bData === 'object') {
+        if (bData.pos_customer_points) {
+          cachedPointsMap = typeof bData.pos_customer_points === 'string'
+            ? JSON.parse(bData.pos_customer_points)
+            : bData.pos_customer_points;
+        }
+        if (bData.pos_sales) {
+          cachedSalesList = typeof bData.pos_sales === 'string'
+            ? JSON.parse(bData.pos_sales)
+            : bData.pos_sales;
+        }
+      }
+      dataLoadedOnce = true;
+      renderCustomerAccountCard();
+    } catch (e) {}
+  }
+
+  // কাস্টমারের পয়েন্ট ও বাকির তালিকা বের করা
+  function getCustomerLedgerData(phone, name) {
+    const clean = cleanDigits(phone);
+    const last10 = clean.length >= 10 ? clean.slice(-10) : '';
+    const cleanName = (name || '').trim().toLowerCase();
+
+    // ১. লয়্যালটি পয়েন্ট খোঁজা
+    let points = 0;
+    if (cachedPointsMap && typeof cachedPointsMap === 'object') {
+      for (const [k, v] of Object.entries(cachedPointsMap)) {
+        const kDigits = cleanDigits(k);
+        if ((last10 && kDigits.endsWith(last10)) || (cleanName && k.toLowerCase().includes(cleanName))) {
+          points = Math.max(points, Number(v) || 0);
+        }
+      }
+    }
+
+    // ২. বিক্রয় খাতা (pos_sales) থেকে ওই কাস্টমারের সব বকেয়া ইনভয়েস বের করা
+    const dueInvoices = [];
+    let totalDue = 0;
+
+    (Array.isArray(cachedSalesList) ? cachedSalesList : []).forEach(s => {
+      if (!s) return;
+      const sPh = cleanDigits(s.custPhone || s.customerPhone || '');
+      const sName = (s.custName || s.customerName || '').trim().toLowerCase();
+      const matchPhone = last10 && sPh.length >= 10 && sPh.endsWith(last10);
+      const matchName = !sPh && cleanName && sName === cleanName;
+
+      if (matchPhone || matchName) {
+        const dueAmt = Number(s.due) || 0;
+        if (dueAmt > 0) {
+          totalDue += dueAmt;
+          dueInvoices.push({
+            inv: s.invNo || s.invoiceNo || s.id || '-',
+            date: s.date || '-',
+            total: Number(s.total || s.grandTotal || 0),
+            paid: Number(s.paid || 0),
+            due: dueAmt
+          });
+        }
+      }
+    });
+
+    window._currentPortalCustomerDueInvoices = dueInvoices;
+    return { points, totalDue: Math.round(totalDue), dueInvoices };
+  }
+
+  // পোর্টালের উপরে লয়্যালটি পয়েন্ট ও বকেয়া কার্ড দেখানো
+  window.renderCustomerAccountCard = function() {
+    const profile = JSON.parse(localStorage.getItem('shw_portal_customer') || 'null');
+    const mainCol = document.querySelector('#shwapno-style-portal main');
+    if (!mainCol) return;
+
+    let card = document.getElementById('shw-customer-points-due-card');
+    if (!profile || !profile.phone || cleanDigits(profile.phone).length < 10) {
+      if (card) card.remove();
+      return;
+    }
+
+    const ledger = getCustomerLedgerData(profile.phone, profile.name);
+
+    if (!card) {
+      card = document.createElement('div');
+      card.id = 'shw-customer-points-due-card';
+      card.style.cssText = 'background:#ffffff; border:1.5px solid #93c5fd; border-left:5px solid #2563eb; border-radius:8px; padding:12px 14px; margin-bottom:14px; box-shadow:0 2px 8px rgba(37,99,235,0.08);';
+      mainCol.insertBefore(card, mainCol.firstChild);
+    }
+
+    card.innerHTML = `
+      <div style="display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:10px;">
+        <div>
+          <div style="font-size:14.5px; font-weight:800; color:#1e3a8a;">👋 স্বাগতম, ${profile.name || 'সম্মানিত কাস্টমার'}</div>
+          <div style="font-size:12px; color:#475569; margin-top:2px;">📱 ${profile.phone}${profile.address ? ' | 📍 ' + profile.address : ''}</div>
+        </div>
+
+        <div style="display:flex; flex-wrap:wrap; align-items:center; gap:8px;">
+          <div style="background:#fef3c7; border:1px solid #f59e0b; padding:6px 12px; border-radius:8px; text-align:center;">
+            <div style="font-size:11px; color:#92400e; font-weight:700;">🎁 লয়্যালটি পয়েন্ট</div>
+            <div style="font-size:16px; font-weight:900; color:#b45309;">${ledger.points} পয়েন্ট</div>
+          </div>
+
+          <div style="background:${ledger.totalDue > 0 ? '#fee2e2' : '#dcfce7'}; border:1px solid ${ledger.totalDue > 0 ? '#ef4444' : '#22c55e'}; padding:6px 12px; border-radius:8px; text-align:center;">
+            <div style="font-size:11px; color:${ledger.totalDue > 0 ? '#991b1b' : '#166534'}; font-weight:700;">💳 মোট বাকি (Due)</div>
+            <div style="font-size:16px; font-weight:900; color:${ledger.totalDue > 0 ? '#dc2626' : '#15803d'};">৳${ledger.totalDue}</div>
+          </div>
+
+          <button type="button" onclick="shwOpenDueDetailsModal()" style="background:#1e3a8a; color:#fff; border:none; padding:9px 12px; border-radius:8px; font-size:12px; font-weight:700; cursor:pointer;">
+            📜 বাকির বিবরণ দেখুন
+          </button>
+        </div>
+      </div>
+    `;
+  };
+
+  // বাকির বিস্তারিত বিবরণ দেখানোর পপ-আপ মডাল
+  window.shwOpenDueDetailsModal = function() {
+    let modal = document.getElementById('shw-due-details-modal');
+    if (!modal) {
+      modal = document.createElement('div');
+      modal.id = 'shw-due-details-modal';
+      modal.className = 'shw-modal-overlay';
+      modal.style.zIndex = '1000005';
+      document.body.appendChild(modal);
+    }
+
+    const list = window._currentPortalCustomerDueInvoices || [];
+    const profile = JSON.parse(localStorage.getItem('shw_portal_customer') || '{}');
+
+    modal.innerHTML = `
+      <div class="shw-modal-box" style="max-width:480px; text-align:left;">
+        <button type="button" onclick="document.getElementById('shw-due-details-modal').style.display='none'" style="position:absolute; right:12px; top:10px; border:none; background:none; font-size:20px; cursor:pointer;">✕</button>
+        <h3 style="margin:0 0 6px; color:#dc2626; font-size:17px;">📜 বাকির বিস্তারিত বিবরণ</h3>
+        <div style="font-size:12.5px; color:#475569; margin-bottom:10px;">কাস্টমার: <b>${profile.name || ''}</b> (${profile.phone || ''})</div>
+
+        ${list.length === 0 ? `
+          <div style="background:#dcfce7; color:#166534; padding:14px; border-radius:8px; font-weight:700; text-align:center;">
+            ✅ আপনার কোনো বকেয়া বিল নেই!
+          </div>
+        ` : `
+          <div style="max-height:280px; overflow-y:auto; border:1px solid #e2e8f0; border-radius:8px;">
+            <table style="width:100%; border-collapse:collapse; font-size:12.5px;">
+              <thead>
+                <tr style="background:#f1f5f9; border-bottom:1px solid #cbd5e1;">
+                  <th style="padding:7px; text-align:left;">তারিখ ও বিল নং</th>
+                  <th style="padding:7px; text-align:right;">মোট বিল</th>
+                  <th style="padding:7px; text-align:right;">জমা</th>
+                  <th style="padding:7px; text-align:right; color:#dc2626;">বাকি</th>
+                </tr>
+              </thead>
+              <tbody>
+                ${list.map(it => `
+                  <tr style="border-bottom:1px solid #f1f5f9;">
+                    <td style="padding:7px;"><b>${it.inv}</b><br><span style="font-size:11px; color:#64748b;">${it.date}</span></td>
+                    <td style="padding:7px; text-align:right;">৳${it.total}</td>
+                    <td style="padding:7px; text-align:right; color:#16a34a;">৳${it.paid}</td>
+                    <td style="padding:7px; text-align:right; font-weight:800; color:#dc2626;">৳${it.due}</td>
+                  </tr>
+                `).join('')}
+              </tbody>
+            </table>
+          </div>
+        `}
+      </div>
+    `;
+    modal.style.display = 'flex';
+  };
+
+  loadPointsAndSalesOnce();
+  setInterval(window.renderCustomerAccountCard, 800);
+})();
+</script>
 
 </body>
 </html>
