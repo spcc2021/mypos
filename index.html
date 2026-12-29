@@ -41633,6 +41633,182 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
   setInterval(window.renderCustomerAccountCard, 800);
 })();
 </script>
+<!-- ==================== নির্বাচিত কাস্টমারদের জন্য লয়্যালটি পয়েন্ট চালু/বন্ধ করার সিস্টেম ==================== -->
+<script>
+(function initSelectiveCustomerLoyaltyPoints() {
+  const isOrderMode = window.location.search.toLowerCase().includes('order') || window.location.hash.toLowerCase().includes('order');
+
+  function cleanDigits(str) {
+    const bn = { '০':'0','১':'1','২':'2','৩':'3','৪':'4','৫':'5','৬':'6','৭':'7','৮':'8','৯':'9' };
+    return String(str || '').replace(/[০-৯]/g, d => bn[d]).replace(/[^0-9]/g, '');
+  }
+
+  // কাস্টমারের লয়্যালটি পয়েন্ট চালু আছে কি না তা যাচাই করার ফাংশন
+  window.isCustomerLoyaltyAllowed = function(phone, name) {
+    const list = (typeof savedCustomers !== 'undefined' && Array.isArray(savedCustomers))
+      ? savedCustomers
+      : JSON.parse(localStorage.getItem('pos_saved_customers') || '[]');
+
+    const cleanPh = cleanDigits(phone || '');
+    const last10 = cleanPh.length >= 10 ? cleanPh.slice(-10) : '';
+    const cleanName = (name || '').trim().toLowerCase();
+
+    const found = list.find(c => {
+      if (!c) return false;
+      const cPh = cleanDigits(c.phone || '');
+      if (last10 && cPh.length >= 10 && cPh.endsWith(last10)) return true;
+      if (!last10 && cleanName && (c.name || '').trim().toLowerCase() === cleanName) return true;
+      return false;
+    });
+
+    // শুধুমাত্র যাদের loyaltyEnabled === true সেভ করা আছে তারাই পয়েন্ট পাবে
+    return Boolean(found && found.loyaltyEnabled === true);
+  };
+
+  // =========================================================================
+  // ১. মূল POS সাইট (?order না থাকলে): ফর্মে টিক বক্স + এডিট + বিলিং পয়েন্ট ফিল্টার
+  // =========================================================================
+  if (!isOrderMode) {
+    // ক. "কাস্টমার যোগ ও তালিকা" ফর্মে লয়্যালটি পয়েন্ট টিক বক্স বসানো
+    function injectLoyaltyCheckboxInCustomerForm() {
+      const saveBtn = document.querySelector('button[onclick*="addSavedCustomer"]');
+      if (!saveBtn || document.getElementById('cust-loyalty-opt-box')) return;
+
+      const wrap = document.createElement('div');
+      wrap.id = 'cust-loyalty-opt-box';
+      wrap.style.cssText = 'grid-column: 1 / -1; background:#fefce8; border:1px solid #facc15; padding:8px 11px; border-radius:7px;';
+      wrap.innerHTML = `
+        <label style="display:flex; align-items:center; gap:8px; cursor:pointer; font-size:13px; font-weight:bold; color:#854d0e; user-select:none;">
+          <input type="checkbox" id="chk-cust-enable-loyalty" style="width:16px; height:16px; margin:0; cursor:pointer;">
+          🎁 এই কাস্টমারকে লয়্যালটি পয়েন্ট দিন (Loyalty Points Enabled)
+        </label>
+      `;
+
+      // অনলাইন ডেলিভারি এলাকা বক্স থাকলে তার নিচে, না থাকলে সেভ বাটনের ঠিক উপরে বসানো
+      const zoneBox = document.getElementById('cust-online-zone-opt-box');
+      if (zoneBox) {
+        zoneBox.insertAdjacentElement('afterend', wrap);
+      } else {
+        saveBtn.insertAdjacentElement('beforebegin', wrap);
+      }
+    }
+
+    // খ. কাস্টমার সেভ বা আপডেট করার সময় loyaltyEnabled স্ট্যাটাস সেভ করা
+    const prevAddCust = window.addSavedCustomer;
+    if (typeof prevAddCust === 'function' && !prevAddCust._loyaltyWrapped) {
+      window.addSavedCustomer = function() {
+        const chk = document.getElementById('chk-cust-enable-loyalty');
+        const isChecked = chk ? chk.checked : false;
+        const editId = window.editingSavedCustomerId || null;
+        const typedPhone = cleanDigits(document.getElementById('new-cust-phone')?.value || '');
+        const typedName = (document.getElementById('new-cust-name')?.value || '').trim();
+
+        prevAddCust.apply(this, arguments);
+
+        if (typeof savedCustomers !== 'undefined' && Array.isArray(savedCustomers)) {
+          let target = null;
+          if (editId !== null) {
+            target = savedCustomers.find(c => c.id === editId);
+          } else if (typedName) {
+            target = savedCustomers.find(c =>
+              (c.name || '').trim() === typedName &&
+              (!typedPhone || cleanDigits(c.phone || '').endsWith(typedPhone.slice(-10)))
+            );
+          }
+          if (target) {
+            target.loyaltyEnabled = isChecked;
+            localStorage.setItem('pos_saved_customers', JSON.stringify(savedCustomers));
+            if (typeof renderSavedContacts === 'function') renderSavedContacts();
+          }
+        }
+
+        if (chk) chk.checked = false;
+      };
+      window.addSavedCustomer._loyaltyWrapped = true;
+    }
+
+    // গ. কাস্টমার এডিট বাটনে চাপ দিলে টিক বক্সের আগের অবস্থা লোড করা
+    const prevEditCust = window.editSavedCustomer;
+    if (typeof prevEditCust === 'function' && !prevEditCust._loyaltyWrapped) {
+      window.editSavedCustomer = function(id) {
+        prevEditCust.apply(this, arguments);
+        const chk = document.getElementById('chk-cust-enable-loyalty');
+        if (chk && typeof savedCustomers !== 'undefined') {
+          const cust = savedCustomers.find(c => c.id === id);
+          chk.checked = Boolean(cust && cust.loyaltyEnabled === true);
+        }
+      };
+      window.editSavedCustomer._loyaltyWrapped = true;
+    }
+
+    // ঘ. কাস্টমার তালিকায় যাদের পয়েন্ট চালু আছে তাদের পাশে ব্যাজ দেখানো
+    const prevRenderContacts = window.renderSavedContacts;
+    if (typeof prevRenderContacts === 'function' && !prevRenderContacts._loyaltyBadgeWrapped) {
+      window.renderSavedContacts = function() {
+        prevRenderContacts.apply(this, arguments);
+        const tbody = document.getElementById('saved-customers-tbody');
+        if (!tbody || typeof savedCustomers === 'undefined') return;
+
+        Array.from(tbody.rows).forEach((row, idx) => {
+          const c = savedCustomers[idx];
+          if (!c || !row.cells[1]) return;
+          if (c.loyaltyEnabled === true && !row.cells[1].innerHTML.includes('🎁 পয়েন্ট চালু')) {
+            row.cells[1].innerHTML += ` <span style="background:#fef3c7; color:#b45309; border:1px solid #f59e0b; padding:1px 6px; border-radius:4px; font-size:10.5px; font-weight:bold;">🎁 পয়েন্ট চালু</span>`;
+          }
+        });
+      };
+      window.renderSavedContacts._loyaltyBadgeWrapped = true;
+    }
+
+    // ঙ. বিল সেভ করার পর যাদের লয়্যালটি পয়েন্ট চালু নেই, তাদের নতুন করে কোনো পয়েন্ট জমতে না দেওয়া
+    let snapshotPointsBeforeSale = null;
+    document.addEventListener('click', function(e) {
+      const btn = e.target.closest('button');
+      if (!btn) return;
+      const txt = (btn.innerText || '').trim();
+      if (txt.includes('বিল সেভ') || txt.includes('প্রিন্ট') || txt.includes('Save & Print')) {
+        const cName = (document.getElementById('cust-name')?.value || '').trim();
+        const cPhone = (document.getElementById('cust-phone')?.value || '').trim();
+
+        if ((cName || cPhone) && !window.isCustomerLoyaltyAllowed(cPhone, cName)) {
+          snapshotPointsBeforeSale = JSON.parse(localStorage.getItem('pos_customer_points') || '{}');
+          setTimeout(() => {
+            if (snapshotPointsBeforeSale !== null) {
+              localStorage.setItem('pos_customer_points', JSON.stringify(snapshotPointsBeforeSale));
+              if (typeof customerPointsMap !== 'undefined') {
+                Object.keys(customerPointsMap).forEach(k => delete customerPointsMap[k]);
+                Object.assign(customerPointsMap, snapshotPointsBeforeSale);
+              }
+              snapshotPointsBeforeSale = null;
+            }
+          }, 120);
+        }
+      }
+    }, true);
+
+    setInterval(injectLoyaltyCheckboxInCustomerForm, 700);
+    return;
+  }
+
+  // =========================================================================
+  // ২. কাস্টমার পোর্টাল (?order): যাদের পয়েন্ট চালু নেই তাদের পয়েন্ট ব্যাজ লুকানো
+  // =========================================================================
+  setInterval(() => {
+    const profile = JSON.parse(localStorage.getItem('shw_portal_customer') || 'null');
+    const card = document.getElementById('shw-customer-points-due-card');
+    if (!profile || !card) return;
+
+    if (!window.isCustomerLoyaltyAllowed(profile.phone, profile.name)) {
+      const badges = card.querySelectorAll('div');
+      badges.forEach(div => {
+        if ((div.innerText || '').includes('🎁 লয়্যালটি পয়েন্ট')) {
+          div.style.display = 'none';
+        }
+      });
+    }
+  }, 600);
+})();
+</script>
 
 </body>
 </html>
