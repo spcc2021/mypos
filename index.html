@@ -40496,6 +40496,161 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
   fetchSavedCustomersFromCloud();
 })();
 </script>
+<!-- ==================== কাস্টমার পোর্টালে লয়্যালটি পয়েন্ট, বকেয়া ও আজকের অফার/নোটিশ ব্যানার ==================== -->
+<script>
+(function initNoticeAndCustomerBalanceOnPortal() {
+  if (!window.location.search.toLowerCase().includes('order') && !window.location.hash.toLowerCase().includes('order')) return;
+
+  const FB_BASE = 'https://firebaseio.com';
+  const MASTER_SYNC_URL = FB_BASE + '/pos_master_sync.json';
+  const ONLINE_ORDERS_URL = FB_BASE + '/pos_online_orders_live.json';
+
+  let cloudCustomers = (typeof customers !== 'undefined' && Array.isArray(customers)) ? customers : [];
+  let specialNoticeText = '';
+
+  function normalizePhone(ph) {
+    const bnToEn = { '০':'0','১':'1','২':'2','৩':'3','৪':'4','৫':'5','৬':'6','৭':'7','৮':'8','৯':'9' };
+    return String(ph || '').replace(/[০-৯]/g, d => bnToEn[d]).replace(/[^0-9]/g, '');
+  }
+
+  // ১. ফায়ারবেস ও লোকাল স্টোরেজ থেকে আজকের স্পেশাল নোটিশ ও কাস্টমার ডাটা আনা
+  async function syncNoticeAndCustomerStats() {
+    // লোকাল স্টোরেজ থেকে চেক
+    const localShop = JSON.parse(localStorage.getItem('pos_shop_settings') || '{}');
+    const localNotice = localStorage.getItem('pos_portal_notice') || localShop.portalNotice || localShop.onlineNotice || localShop.notice || '';
+    if (localNotice && localNotice.trim()) {
+      specialNoticeText = localNotice.trim();
+      renderPortalNoticeBanner();
+    }
+
+    try {
+      const [mRes, oRes] = await Promise.all([
+        fetch(MASTER_SYNC_URL + '?t=' + Date.now()),
+        fetch(ONLINE_ORDERS_URL + '?t=' + Date.now())
+      ]);
+      const mData = await mRes.json();
+      const oData = await oRes.json();
+
+      if (mData && Array.isArray(mData.customers)) {
+        cloudCustomers = mData.customers;
+      }
+
+      // ক্লাউডের যেকোনো জায়গায় সেভ করা আজকের অফার/নোটিশ খুঁজে বের করা
+      const cloudNotice =
+        (oData && (oData.notice || oData.specialNotice || oData.portalNotice || oData.announcement)) ||
+        (mData && mData.shopSettings && (mData.shopSettings.portalNotice || mData.shopSettings.onlineNotice || mData.shopSettings.notice)) ||
+        (mData && (mData.portalNotice || mData.onlineNotice)) ||
+        '';
+
+      specialNoticeText = String(cloudNotice || '').trim();
+      renderPortalNoticeBanner();
+      renderCustomerLoyaltyAndDue();
+    } catch (e) {}
+  }
+
+  // ২. কাস্টমার পোর্টালের উপরে আজকের স্পেশাল অফার / নোটিশ ব্যানার দেখানো (খালি থাকলে দেখাবে না)
+  function renderPortalNoticeBanner() {
+    const portal = document.getElementById('shwapno-style-portal');
+    const subnav = portal ? portal.querySelector('.shw-subnav') : null;
+    if (!portal || !subnav) return;
+
+    let banner = document.getElementById('shw-live-notice-banner');
+    if (!specialNoticeText) {
+      if (banner) banner.remove();
+      return;
+    }
+
+    if (!banner) {
+      banner = document.createElement('div');
+      banner.id = 'shw-live-notice-banner';
+      banner.style.cssText = 'background:linear-gradient(90deg, #fef08a 0%, #fde047 50%, #fef08a 100%); color:#991b1b; border-bottom:1px solid #facc15; padding:8px 16px; font-size:13.5px; font-weight:800; text-align:center; box-shadow:0 2px 6px rgba(0,0,0,0.06);';
+      subnav.insertAdjacentElement('afterend', banner);
+    }
+    banner.innerHTML = `📢 <span style="background:#dc2626; color:#fff; padding:2px 8px; border-radius:4px; font-size:11.5px; margin-right:6px;">আজকের ঘোষণা</span> ${specialNoticeText}`;
+  }
+
+  // ৩. সেভ করা কাস্টমারের লয়্যালটি পয়েন্ট এবং বকেয়া ব্যালেন্স কার্ড দেখানো
+  function renderCustomerLoyaltyAndDue() {
+    const savedProfile = JSON.parse(localStorage.getItem('shw_portal_customer') || '{}');
+    const checkoutPhoneInp = document.getElementById('shw-co-phone');
+    const activePhone = normalizePhone((checkoutPhoneInp && checkoutPhoneInp.value) || savedProfile.phone || '');
+
+    const mainCol = document.querySelector('#shwapno-style-portal main');
+    const drawerBody = document.getElementById('shw-drawer-body');
+
+    let topStatsCard = document.getElementById('shw-customer-account-summary');
+    let drawerStatsCard = document.getElementById('shw-drawer-account-summary');
+
+    if (activePhone.length < 10) {
+      if (topStatsCard) topStatsCard.remove();
+      if (drawerStatsCard) drawerStatsCard.remove();
+      return;
+    }
+
+    const last10 = activePhone.slice(-10);
+    const matchedCust = cloudCustomers.find(c => normalizePhone(c.phone || c.mobile).endsWith(last10));
+
+    if (!matchedCust) {
+      if (topStatsCard) topStatsCard.remove();
+      if (drawerStatsCard) drawerStatsCard.remove();
+      return;
+    }
+
+    const points = Number(matchedCust.points ?? matchedCust.loyaltyPoints ?? 0);
+    const due = Number(matchedCust.due ?? matchedCust.balance ?? matchedCust.dueAmount ?? 0);
+    const custName = matchedCust.name || savedProfile.name || 'সম্মানিত কাস্টমার';
+
+    const statsHTML = `
+      <div style="display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:10px;">
+        <div>
+          <div style="font-size:13.5px; font-weight:800; color:#1e3a8a;">👋 স্বাগতম, ${custName}</div>
+          <div style="font-size:11.5px; color:#475569;">📱 ${matchedCust.phone || activePhone}</div>
+        </div>
+        <div style="display:flex; gap:10px; flex-wrap:wrap;">
+          <div style="background:#fef3c7; border:1px solid #f59e0b; padding:6px 12px; border-radius:8px; text-align:center;">
+            <div style="font-size:11px; color:#92400e; font-weight:700;">🎁 লয়্যালটি পয়েন্ট</div>
+            <div style="font-size:16px; font-weight:900; color:#b45309;">${points} পয়েন্ট</div>
+          </div>
+          <div style="background:${due > 0 ? '#fee2e2' : '#dcfce7'}; border:1px solid ${due > 0 ? '#ef4444' : '#22c55e'}; padding:6px 12px; border-radius:8px; text-align:center;">
+            <div style="font-size:11px; color:${due > 0 ? '#991b1b' : '#166534'}; font-weight:700;">💳 পূর্বের বকেয়া</div>
+            <div style="font-size:16px; font-weight:900; color:${due > 0 ? '#dc2626' : '#15803d'};">৳${due}</div>
+          </div>
+        </div>
+      </div>
+    `;
+
+    // মূল পোর্টালের ব্যানারের ঠিক উপরে কার্ডটি দেখানো
+    if (mainCol) {
+      if (!topStatsCard) {
+        topStatsCard = document.createElement('div');
+        topStatsCard.id = 'shw-customer-account-summary';
+        topStatsCard.style.cssText = 'background:#ffffff; border:1.5px solid #bfdbfe; border-left:5px solid #2563eb; border-radius:8px; padding:10px 14px; margin-bottom:12px; box-shadow:0 2px 6px rgba(37,99,235,0.08);';
+        mainCol.insertBefore(topStatsCard, mainCol.firstChild);
+      }
+      topStatsCard.innerHTML = statsHTML;
+    }
+
+    // শপিং ব্যাগের ভেতরেও ছোট করে দেখানো
+    if (drawerBody) {
+      if (!drawerStatsCard) {
+        drawerStatsCard = document.createElement('div');
+        drawerStatsCard.id = 'shw-drawer-account-summary';
+        drawerStatsCard.style.cssText = 'background:#eff6ff; border:1px solid #bfdbfe; border-radius:8px; padding:8px 10px; margin-bottom:10px;';
+        drawerBody.insertBefore(drawerStatsCard, drawerBody.firstChild);
+      }
+      drawerStatsCard.innerHTML = statsHTML;
+    }
+  }
+
+  // পোর্টাল ও ইনপুট পরিবর্তনের সাথে সাথে লাইভ আপডেট রাখা
+  setInterval(() => {
+    renderPortalNoticeBanner();
+    renderCustomerLoyaltyAndDue();
+  }, 800);
+
+  syncNoticeAndCustomerStats();
+})();
+</script>
 
 </body>
 </html>
