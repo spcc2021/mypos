@@ -40264,6 +40264,54 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
   syncPortalLiveData();
 })();
 </script>
+<!-- ==================== সব পণ্যের আসল বিক্রয়মূল্য (Price) অটো-ফিক্স ==================== -->
+<script>
+(function fixShwapnoPortalProductPrices() {
+  if (!window.location.search.toLowerCase().includes('order') && !window.location.hash.toLowerCase().includes('order')) return;
+
+  function getRealProductPrice(p) {
+    if (!p) return 0;
+    const raw = p.sell ?? p.sellPrice ?? p.retailPrice ?? p.salePrice ?? p.mrp ?? p.price ?? p.unitPrice ?? p.rate ?? 0;
+    const bnToEn = { '০':'0','১':'1','২':'2','৩':'3','৪':'4','৫':'5','৬':'6','৭':'7','৮':'8','৯':'9' };
+    const clean = String(raw).replace(/[০-৯]/g, d => bnToEn[d]).replace(/[^0-9.]/g, '');
+    return parseFloat(clean) || 0;
+  }
+
+  function normalizeAllProductPrices() {
+    if (typeof products !== 'undefined' && Array.isArray(products)) {
+      products.forEach(p => {
+        if (p && typeof p === 'object') {
+          const realP = getRealProductPrice(p);
+          if (realP > 0) p.sellPrice = realP;
+        }
+      });
+    }
+  }
+
+  // কার্ডে ও ব্যাগে ৳0 দেখালে স্বয়ংক্রিয়ভাবে আসল দাম বসিয়ে দেওয়া
+  setInterval(() => {
+    normalizeAllProductPrices();
+    if (typeof products === 'undefined' || !Array.isArray(products)) return;
+
+    document.querySelectorAll('#shwapno-style-portal .shw-prod-card').forEach(card => {
+      const priceEl = card.querySelector('.shw-prod-price');
+      const titleEl = card.querySelector('.shw-prod-title');
+      if (!priceEl || !titleEl) return;
+
+      if (priceEl.textContent.includes('৳0')) {
+        const titleTxt = titleEl.textContent.trim();
+        const found = products.find(p => (p.name || '').trim() === titleTxt || (p.enName || '').trim() === titleTxt);
+        if (found) {
+          const realP = getRealProductPrice(found);
+          if (realP > 0) {
+            priceEl.innerHTML = `৳${realP} <small>Per Piece</small>`;
+          }
+        }
+      }
+    });
+  }, 600);
+})();
+</script>
 
 </body>
 </html>
