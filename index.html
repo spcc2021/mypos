@@ -39171,15 +39171,25 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
   setInterval(upgradeBillingSearch, 1500);
 })();
 </script>
-<!-- ==================== স্বপ্ন (SHWAPNO) স্টাইল ই-কমার্স কাস্টমার অর্ডার পোর্টাল (?order) ==================== -->
+<!-- ==================== স্বপ্ন (SHWAPNO) স্টাইল ই-কমার্স কাস্টমার পোর্টাল (অটো মূল ক্যাটাগরি ও ফুল স্ক্রিনসহ) ==================== -->
 <style>
+  html.shw-order-active, body.shw-order-active {
+    margin: 0 !important;
+    padding: 0 !important;
+    background: #f4f5f7 !important;
+    overflow-x: hidden;
+  }
+  body.shw-order-active > *:not(#shwapno-style-portal) {
+    display: none !important;
+  }
   #shwapno-style-portal {
     font-family: 'Segoe UI', Roboto, Arial, sans-serif;
     background: #f4f5f7;
     color: #1f2937;
     min-height: 100vh;
-    margin: 0;
-    padding: 0;
+    width: 100%;
+    position: relative;
+    z-index: 999999;
   }
   #shwapno-style-portal * { box-sizing: border-box; }
 
@@ -39189,8 +39199,8 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
     color: #ffffff;
     position: sticky;
     top: 0;
-    z-index: 9990;
-    box-shadow: 0 2px 8px rgba(0,0,0,0.15);
+    z-index: 1000000;
+    box-shadow: 0 2px 8px rgba(0,0,0,0.18);
   }
   .shw-header-inner {
     max-width: 1320px;
@@ -39205,16 +39215,16 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
     display: flex;
     align-items: center;
     gap: 8px;
-    font-size: 20px;
+    font-size: 19px;
     font-weight: 800;
     cursor: pointer;
     white-space: nowrap;
     background: #b91c1c;
-    padding: 6px 12px;
+    padding: 7px 13px;
     border-radius: 6px;
   }
   .shw-loc-btn {
-    background: rgba(255,255,255,0.14);
+    background: rgba(255,255,255,0.15);
     border: 1px solid rgba(255,255,255,0.45);
     color: #fff;
     padding: 8px 12px;
@@ -39260,7 +39270,7 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
     gap: 8px;
   }
   .shw-pill-btn {
-    background: rgba(0,0,0,0.2);
+    background: rgba(0,0,0,0.22);
     border: 1px solid rgba(255,255,255,0.35);
     color: #fff;
     padding: 8px 12px;
@@ -39270,7 +39280,7 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
     cursor: pointer;
     white-space: nowrap;
   }
-  .shw-pill-btn:hover { background: rgba(0,0,0,0.35); }
+  .shw-pill-btn:hover { background: rgba(0,0,0,0.38); }
 
   /* ২. সাব-নেভিগেশন বার */
   .shw-subnav {
@@ -39285,7 +39295,7 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
     padding: 0 16px;
     display: flex;
     align-items: center;
-    gap: 20px;
+    gap: 16px;
     overflow-x: auto;
     white-space: nowrap;
   }
@@ -39300,20 +39310,24 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
     gap: 8px;
   }
   .shw-subnav-link {
-    padding: 11px 4px;
+    padding: 11px 6px;
     color: #374151;
     cursor: pointer;
+    border-bottom: 2px solid transparent;
     transition: 0.15s;
   }
-  .shw-subnav-link:hover, .shw-subnav-link.active { color: #dc2626; }
+  .shw-subnav-link:hover, .shw-subnav-link.active {
+    color: #dc2626;
+    border-bottom-color: #dc2626;
+  }
 
-  /* ৩. মেইন লেআউট (বামপাশে ক্যাটাগরি + ডানপাশে ব্যানার ও প্রোডাক্ট) */
+  /* ৩. মেইন লেআউট */
   .shw-main {
     max-width: 1320px;
     margin: 14px auto;
     padding: 0 16px;
     display: grid;
-    grid-template-columns: 240px 1fr;
+    grid-template-columns: 245px 1fr;
     gap: 16px;
   }
   @media (max-width: 900px) {
@@ -39326,7 +39340,7 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
     background: #ffffff;
     border-radius: 8px;
     box-shadow: 0 1px 4px rgba(0,0,0,0.06);
-    padding: 8px 0;
+    padding: 6px 0;
     height: fit-content;
     position: sticky;
     top: 108px;
@@ -39336,7 +39350,7 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
     display: flex;
     align-items: center;
     justify-content: space-between;
-    font-size: 14px;
+    font-size: 13.5px;
     color: #374151;
     cursor: pointer;
     border-bottom: 1px solid #f3f4f6;
@@ -39348,11 +39362,11 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
     font-weight: 700;
   }
 
-  /* ৪. হিরো ব্যানার ও গোল/কার্ড ক্যাটাগরি */
+  /* ৪. হিরো ব্যানার ও ভিজ্যুয়াল ক্যাটাগরি কার্ড */
   .shw-banner {
     background: linear-gradient(120deg, #e11d24 0%, #991b1b 55%, #f59e0b 100%);
     border-radius: 10px;
-    padding: 24px 28px;
+    padding: 22px 26px;
     color: #fff;
     display: flex;
     justify-content: space-between;
@@ -39360,24 +39374,24 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
     margin-bottom: 16px;
     box-shadow: 0 4px 12px rgba(225,29,36,0.2);
   }
-  .shw-banner h1 { margin: 0 0 6px; font-size: 26px; font-weight: 800; }
-  .shw-banner p { margin: 0; font-size: 14px; opacity: 0.95; }
+  .shw-banner h1 { margin: 0 0 6px; font-size: 24px; font-weight: 800; }
+  .shw-banner p { margin: 0; font-size: 13.5px; opacity: 0.95; }
   .shw-banner-badge {
     background: #facc15;
     color: #111827;
-    padding: 12px 18px;
+    padding: 10px 16px;
     border-radius: 10px;
     font-weight: 900;
     text-align: center;
-    font-size: 18px;
+    font-size: 16px;
     box-shadow: 0 4px 10px rgba(0,0,0,0.2);
   }
 
   .shw-visual-cats {
     display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(125px, 1fr));
+    grid-template-columns: repeat(auto-fill, minmax(120px, 1fr));
     gap: 10px;
-    margin-bottom: 20px;
+    margin-bottom: 18px;
   }
   .shw-vcat-card {
     background: #fff;
@@ -39388,31 +39402,37 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
     border: 1px solid #e5e7eb;
     transition: 0.2s;
   }
-  .shw-vcat-card:hover { transform: translateY(-2px); border-color: #dc2626; }
+  .shw-vcat-card:hover, .shw-vcat-card.active {
+    transform: translateY(-2px);
+    border-color: #dc2626;
+    box-shadow: 0 4px 10px rgba(220,38,38,0.15);
+  }
   .shw-vcat-icon {
-    height: 76px;
+    height: 68px;
     display: flex;
     align-items: center;
     justify-content: center;
-    font-size: 38px;
+    font-size: 34px;
     background: #fffbeb;
   }
   .shw-vcat-label {
     background: #facc15;
     color: #111827;
     font-weight: 700;
-    font-size: 12.5px;
+    font-size: 12px;
     padding: 6px 4px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
 
-  /* ৫. প্রোডাক্ট কার্ড গ্রিড (স্বপ্ন স্টাইল) */
+  /* ৫. প্রোডাক্ট কার্ড গ্রিড */
   .shw-section-title {
-    font-size: 18px;
+    font-size: 17px;
     font-weight: 800;
     text-align: center;
-    margin: 10px 0 14px;
+    margin: 8px 0 14px;
     color: #111827;
-    letter-spacing: 0.3px;
   }
   .shw-prod-grid {
     display: grid;
@@ -39446,11 +39466,11 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
     border-radius: 4px;
   }
   .shw-prod-img {
-    height: 110px;
+    height: 105px;
     display: flex;
     align-items: center;
     justify-content: center;
-    font-size: 52px;
+    font-size: 48px;
     margin-bottom: 8px;
     background: #f9fafb;
     border-radius: 6px;
@@ -39490,7 +39510,6 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
     font-size: 13px;
     font-weight: 700;
     cursor: pointer;
-    transition: 0.15s;
   }
   .shw-add-btn:hover { background: #b91c1c; }
   .shw-qty-box {
@@ -39504,7 +39523,7 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
     font-weight: 800;
   }
   .shw-qty-box button {
-    background: rgba(255,255,255,0.2);
+    background: rgba(255,255,255,0.22);
     border: none;
     color: #fff;
     width: 24px;
@@ -39514,13 +39533,13 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
     cursor: pointer;
   }
 
-  /* ৬. ডানপাশে ভাসমান লাল ব্যাগ বাটন (0 Items / ৳0) */
+  /* ৬. ডানপাশে ভাসমান লাল ব্যাগ বাটন */
   .shw-floating-bag {
     position: fixed;
     right: 0;
     top: 46%;
     transform: translateY(-50%);
-    z-index: 9992;
+    z-index: 1000001;
     background: #dc2626;
     color: #fff;
     border-radius: 10px 0 0 10px;
@@ -39528,18 +39547,18 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
     cursor: pointer;
     overflow: hidden;
     text-align: center;
-    width: 76px;
+    width: 78px;
   }
   .shw-floating-bag-top { padding: 10px 6px 8px; font-size: 12px; font-weight: 700; }
   .shw-floating-bag-bottom { background: #111827; padding: 6px; font-size: 13px; font-weight: 800; color: #facc15; }
 
-  /* ৭. স্লাইড-আউট কার্ট ড্রয়ার ও চেকআউট */
+  /* ৭. স্লাইড-আউট কার্ট ড্রয়ার ও মডাল */
   .shw-drawer-backdrop {
     display: none;
     position: fixed;
     inset: 0;
     background: rgba(0,0,0,0.5);
-    z-index: 9995;
+    z-index: 1000002;
   }
   .shw-cart-drawer {
     position: fixed;
@@ -39549,7 +39568,7 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
     max-width: 400px;
     height: 100vh;
     background: #fff;
-    z-index: 9996;
+    z-index: 1000003;
     box-shadow: -4px 0 20px rgba(0,0,0,0.25);
     display: flex;
     flex-direction: column;
@@ -39568,13 +39587,12 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
   .shw-drawer-body { flex: 1; overflow-y: auto; padding: 14px; }
   .shw-drawer-foot { padding: 14px; border-top: 1px solid #e5e7eb; background: #f9fafb; }
 
-  /* ৮. পপ-আপ লগইন মডাল (স্বপ্ন স্টাইল) */
   .shw-modal-overlay {
     display: none;
     position: fixed;
     inset: 0;
     background: rgba(0,0,0,0.55);
-    z-index: 9998;
+    z-index: 1000004;
     align-items: center;
     justify-content: center;
     padding: 16px;
@@ -39623,16 +39641,18 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
 
 <script>
 (function initShwapnoStyleCustomerPortal() {
-  // শুধুমাত্র ?order লিংকে ঢুকলেই এই কাস্টমার পোর্টাল চালু হবে
   const isOrderMode = window.location.search.toLowerCase().includes('order') ||
                       window.location.hash.toLowerCase().includes('order');
   if (!isOrderMode) return;
+
+  // পুরোনো কাস্টমার পোর্টাল ও POS এর সব অংশকে সম্পূর্ণ লুকিয়ে ফেলা
+  document.documentElement.classList.add('shw-order-active');
+  document.body.classList.add('shw-order-active');
 
   const FB_BASE = 'https://firebaseio.com';
   const ONLINE_ORDERS_URL = FB_BASE + '/pos_online_orders_live.json';
   const MASTER_SYNC_URL = FB_BASE + '/pos_master_sync.json';
 
-  // ডিফল্ট এলাকা ও চার্জ (আগের সেট করা তালিকা থেকে নেবে)
   let zones = JSON.parse(localStorage.getItem('pos_delivery_zones')) || [
     { id: 'z1', name: 'দোকান থেকে নেব (Self Pickup)', fee: 0 },
     { id: 'z2', name: 'দারাজহাট বাজার ও আশেপাশে', fee: 20 },
@@ -39643,51 +39663,86 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
   let portalLang = localStorage.getItem('shw_portal_lang') || 'bn';
   let activeCategory = 'ALL';
   let searchQuery = '';
-  let cart = JSON.parse(localStorage.getItem('shw_portal_cart')) || [];
+  let cart = (JSON.parse(localStorage.getItem('shw_portal_cart')) || []).filter(c => Number(c.price) > 0 && Number(c.qty) > 0);
   let customerProfile = JSON.parse(localStorage.getItem('shw_portal_customer')) || { name: '', phone: '', address: '' };
   let selectedZoneId = localStorage.getItem('pos_co_saved_zone_id') || (zones[0] ? zones[0].id : '');
   let payMethod = 'Cash';
   let allProducts = (typeof products !== 'undefined' && Array.isArray(products)) ? products : [];
 
-  // দোকান সেটিংস থেকে নাম ও বিকাশ/নগদ নম্বর নেওয়া
   const shopCfg = (typeof shopSettings !== 'undefined') ? shopSettings : (JSON.parse(localStorage.getItem('pos_shop_settings')) || {});
   const shopName = shopCfg.name || 'বেকিং কর্ণার সুপার শপ';
   const bkashNumber = shopCfg.bkash || '01557081881';
   const nagadNumber = shopCfg.nagad || '01557081881';
 
-  // পণ্যের নাম অনুযায়ী অটো আইকন নির্বাচন
+  // মূল সাইটের ক্যাটাগরি তালিকা স্বয়ংক্রিয়ভাবে বের করার ফাংশন
+  function getNativeSiteCategories() {
+    const catSet = new Set();
+
+    // ১. মূল পণ্যের ডাটাবেস থেকে সব পণ্যের আসল category সংগ্রহ
+    allProducts.forEach(p => {
+      if (p && p.category && String(p.category).trim() && String(p.category).trim() !== 'সব ক্যাটাগরি') {
+        catSet.add(String(p.category).trim());
+      }
+    });
+
+    // ২. মূল সফটওয়্যারে সংরক্ষিত কাস্টম ক্যাটাগরি লিস্ট থাকলে তাও যুক্ত করা
+    const savedCats = JSON.parse(localStorage.getItem('pos_categories') || localStorage.getItem('customCategories') || '[]');
+    if (Array.isArray(savedCats)) {
+      savedCats.forEach(c => {
+        const name = typeof c === 'string' ? c : (c && c.name);
+        if (name && name.trim() && name.trim() !== 'সব ক্যাটাগরি') catSet.add(name.trim());
+      });
+    }
+
+    return Array.from(catSet);
+  }
+
+  function getCategoryEmoji(catName) {
+    const t = (catName || '').toLowerCase();
+    if (t.includes('কেক') || t.includes('বেক') || t.includes('cake') || t.includes('bak')) return '🎂';
+    if (t.includes('আইসক্রিম') || t.includes('ice')) return '🍨';
+    if (t.includes('মুদি') || t.includes('চাল') || t.includes('ডাল') || t.includes('grocery')) return '🌾';
+    if (t.includes('তেল') || t.includes('মসলা') || t.includes('oil') || t.includes('spice')) return '🫗';
+    if (t.includes('পানীয়') || t.includes('স্ন্যাকস') || t.includes('drink') || t.includes('tea')) return '🥤';
+    if (t.includes('কসমেটিকস') || t.includes('সাবান') || t.includes('beauty') || t.includes('soap')) return '🧼';
+    if (t.includes('কিচেন') || t.includes('kitchen')) return '🍳';
+    if (t.includes('চকলেট') || t.includes('chocolate')) return '🍫';
+    if (t.includes('টয়লেটারিজ') || t.includes('toilet')) return '🧻';
+    return '📦';
+  }
+
   function getProductEmoji(p) {
     const t = ((p.name || '') + ' ' + (p.enName || '') + ' ' + (p.category || '')).toLowerCase();
     if (t.includes('cake') || t.includes('কেক') || t.includes('pastry')) return '🎂';
     if (t.includes('bread') || t.includes('রুটি') || t.includes('bun')) return '🍞';
-    if (t.includes('biscuit') || t.includes('বিস্কুট') || t.includes('cookie')) return '🍪';
-    if (t.includes('ice') || t.includes('আইসক্রিম') || t.includes('cone')) return '🍨';
+    if (t.includes('biscuit') || t.includes('বিস্কুট')) return '🍪';
+    if (t.includes('ice') || t.includes('আইসক্রিম')) return '🍨';
     if (t.includes('egg') || t.includes('ডিম')) return '🥚';
-    if (t.includes('milk') || t.includes('দুধ') || t.includes('dairy')) return '🥛';
+    if (t.includes('milk') || t.includes('দুধ')) return '🥛';
     if (t.includes('tea') || t.includes('চা')) return '🍵';
-    if (t.includes('coffee') || t.includes('কফি')) return '☕';
     if (t.includes('rice') || t.includes('চাল')) return '🌾';
     if (t.includes('dal') || t.includes('ডাল')) return '🫘';
     if (t.includes('oil') || t.includes('তেল')) return '🫗';
-    if (t.includes('sugar') || t.includes('চিনি') || t.includes('salt') || t.includes('লবণ')) return '🧂';
-    if (t.includes('soap') || t.includes('সাবান') || t.includes('shampoo')) return '🧼';
-    if (t.includes('drink') || t.includes('juice') || t.includes('কোক') || t.includes('জুস')) return '🥤';
+    if (t.includes('soap') || t.includes('সাবান') || t.includes('ডিশ')) return '🧼';
+    if (t.includes('drink') || t.includes('কোক') || t.includes('জুস')) return '🥤';
     if (t.includes('chocolate') || t.includes('চকলেট')) return '🍫';
-    return '🛍️';
+    return getCategoryEmoji(p.category);
   }
 
-  // মূল POS স্ক্রিন লুকিয়ে স্বপ্ন-স্টাইল পোর্টাল তৈরি করা
   function buildShwapnoPortalUI() {
+    // পুরোনো সব এলিমেন্ট আবার নিশ্চিতভাবে লুকানো
     Array.from(document.body.children).forEach(el => {
-      if (el.id !== 'shwapno-style-portal') el.style.display = 'none';
+      if (el.id !== 'shwapno-style-portal') el.style.setProperty('display', 'none', 'important');
     });
 
     let root = document.getElementById('shwapno-style-portal');
     if (!root) {
       root = document.createElement('div');
       root.id = 'shwapno-style-portal';
-      document.body.appendChild(root);
+      document.body.insertBefore(root, document.body.firstChild);
     }
+
+    const nativeCats = getNativeSiteCategories();
 
     root.innerHTML = `
       <!-- ১. লাল হেডার -->
@@ -39700,7 +39755,7 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
           </button>
 
           <div class="shw-search-wrap">
-            <input type="text" id="shw-search-input" placeholder="আপনার প্রয়োজনীয় পণ্য খুঁজুন (বাংলা বা English)..." oninput="shwOnSearch(this.value)">
+            <input type="text" id="shw-search-input" value="${searchQuery}" placeholder="আপনার প্রয়োজনীয় পণ্য খুঁজুন (বাংলা বা English)..." oninput="shwOnSearch(this.value)">
             <button type="button" class="shw-search-btn" onclick="shwOnSearch(document.getElementById('shw-search-input').value)">🔍</button>
           </div>
 
@@ -39708,28 +39763,28 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
             <button type="button" class="shw-pill-btn" onclick="shwToggleLang()">
               ${portalLang === 'bn' ? 'English' : 'বাংলা'}
             </button>
-            <button type="button" class="shw-pill-btn" id="shw-user-btn" onclick="shwOpenLoginModal()">
+            <button type="button" class="shw-pill-btn" onclick="shwOpenLoginModal()">
               👤 ${customerProfile.name ? customerProfile.name : 'Sign in / Sign up'}
             </button>
           </div>
         </div>
       </header>
 
-      <!-- ২. সাব-নেভিগেশন -->
+      <!-- ২. সাব-নেভিগেশন বার (মূল সাইটের ক্যাটাগরি সহ) -->
       <nav class="shw-subnav">
         <div class="shw-subnav-inner">
           <div class="shw-cat-toggle" onclick="shwToggleMobileSidebar()">☰ SHOP BY CATEGORY</div>
-          <div class="shw-subnav-link active" onclick="shwSelectCat('ALL', this)">সকল পণ্য (All)</div>
-          <div class="shw-subnav-link" onclick="shwSelectCat('CAKE', this)">🎂 বেকিং ও কেক</div>
-          <div class="shw-subnav-link" onclick="shwSelectCat('ICECREAM', this)">🍨 আইসক্রিম</div>
-          <div class="shw-subnav-link" onclick="shwSelectCat('GROCERY', this)">🌾 মুদি ও রান্নাঘর</div>
-          <div class="shw-subnav-link" onclick="shwSelectCat('BEAUTY', this)">🧼 সাবান ও কসমেটিক্স</div>
-          <div class="shw-subnav-link" onclick="shwOpenMyOrdersModal()">📦 আমার অর্ডারসমূহ</div>
+          <div class="shw-subnav-link ${activeCategory === 'ALL' ? 'active' : ''}" onclick="shwSelectCat('ALL')">🏠 সব পণ্য</div>
+          ${nativeCats.slice(0, 7).map(c => `
+            <div class="shw-subnav-link ${activeCategory === c ? 'active' : ''}" onclick="shwSelectCat('${c.replace(/'/g, "\\'")}')">${c}</div>
+          `).join('')}
+          <div class="shw-subnav-link" onclick="shwOpenMyOrdersModal()" style="color:#b91c1c;">📦 আমার অর্ডারসমূহ</div>
         </div>
       </nav>
 
       <!-- ৩. মেইন কনটেন্ট -->
       <div class="shw-main">
+        <!-- বামপাশের ক্যাটাগরি সাইডবার (হুবহু মূল সাইটের ক্যাটাগরি) -->
         <aside class="shw-sidebar" id="shw-sidebar-cats"></aside>
 
         <main>
@@ -39742,17 +39797,12 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
             <div class="shw-banner-badge">দ্রুত হোম<br>ডেলিভারি 🛵</div>
           </div>
 
-          <!-- ভিজ্যুয়াল ক্যাটাগরি কার্ড -->
-          <div class="shw-visual-cats">
-            <div class="shw-vcat-card" onclick="shwSelectCat('CAKE')"><div class="shw-vcat-icon">🎂</div><div class="shw-vcat-label">Cakes & Baking</div></div>
-            <div class="shw-vcat-card" onclick="shwSelectCat('ICECREAM')"><div class="shw-vcat-icon">🍨</div><div class="shw-vcat-label">Ice Cream</div></div>
-            <div class="shw-vcat-card" onclick="shwSelectCat('GROCERY')"><div class="shw-vcat-icon">🥚</div><div class="shw-vcat-label">Grocery & Eggs</div></div>
-            <div class="shw-vcat-card" onclick="shwSelectCat('DRINKS')"><div class="shw-vcat-icon">🥤</div><div class="shw-vcat-label">Soft Drinks & Tea</div></div>
-            <div class="shw-vcat-card" onclick="shwSelectCat('BEAUTY')"><div class="shw-vcat-icon">🧼</div><div class="shw-vcat-label">Soap & Care</div></div>
-            <div class="shw-vcat-card" onclick="shwSelectCat('ALL')"><div class="shw-vcat-icon">🛒</div><div class="shw-vcat-label">All Products</div></div>
-          </div>
+          <!-- ভিজ্যুয়াল ক্যাটাগরি কার্ড (মূল সাইটের ক্যাটাগরি অনুযায়ী) -->
+          <div class="shw-visual-cats" id="shw-visual-cats-grid"></div>
 
-          <div class="shw-section-title" id="shw-grid-heading">RECOMMENDED FOR YOU</div>
+          <div class="shw-section-title" id="shw-grid-heading">
+            ${activeCategory === 'ALL' ? 'RECOMMENDED FOR YOU (সকল পণ্য)' : 'ক্যাটাগরি: ' + activeCategory}
+          </div>
           <div class="shw-prod-grid" id="shw-product-grid"></div>
         </main>
       </div>
@@ -39774,7 +39824,7 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
         <div class="shw-drawer-foot" id="shw-drawer-foot"></div>
       </div>
 
-      <!-- লগইন / প্রোফাইল পপ-আপ (স্বপ্ন স্টাইল) -->
+      <!-- লগইন / প্রোফাইল পপ-আপ -->
       <div class="shw-modal-overlay" id="shw-login-modal">
         <div class="shw-modal-box">
           <button type="button" onclick="shwCloseModal('shw-login-modal')" style="position:absolute; right:12px; top:10px; border:none; background:none; font-size:20px; cursor:pointer;">✕</button>
@@ -39811,9 +39861,38 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
     `;
 
     updateHeaderZoneLabel();
-    renderSidebarCategories();
+    renderNativeCategoriesUI(nativeCats);
     renderProductGrid();
     renderCartDrawer();
+  }
+
+  function renderNativeCategoriesUI(nativeCats) {
+    const sb = document.getElementById('shw-sidebar-cats');
+    const vGrid = document.getElementById('shw-visual-cats-grid');
+
+    if (sb) {
+      sb.innerHTML = `
+        <div class="shw-cat-item ${activeCategory === 'ALL' ? 'active' : ''}" onclick="shwSelectCat('ALL')">
+          <span>🏠 সব পণ্য (All Products)</span>
+          <span>›</span>
+        </div>
+        ${nativeCats.map(c => `
+          <div class="shw-cat-item ${activeCategory === c ? 'active' : ''}" onclick="shwSelectCat('${c.replace(/'/g, "\\'")}')">
+            <span>${getCategoryEmoji(c)} ${c}</span>
+            <span>›</span>
+          </div>
+        `).join('')}
+      `;
+    }
+
+    if (vGrid) {
+      vGrid.innerHTML = nativeCats.slice(0, 8).map(c => `
+        <div class="shw-vcat-card ${activeCategory === c ? 'active' : ''}" onclick="shwSelectCat('${c.replace(/'/g, "\\'")}')">
+          <div class="shw-vcat-icon">${getCategoryEmoji(c)}</div>
+          <div class="shw-vcat-label">${c}</div>
+        </div>
+      `).join('');
+    }
   }
 
   function updateHeaderZoneLabel() {
@@ -39824,60 +39903,34 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
     }
   }
 
-  function renderSidebarCategories() {
-    const sb = document.getElementById('shw-sidebar-cats');
-    if (!sb) return;
-
-    const cats = [
-      { id: 'ALL', label: '🛒 সকল পণ্য (All Products)' },
-      { id: 'CAKE', label: '🎂 বেকিং ও কেক (Baking)' },
-      { id: 'ICECREAM', label: '🍨 আইসক্রিম (Ice Cream)' },
-      { id: 'GROCERY', label: '🌾 মুদি ও রান্নাঘর (Food)' },
-      { id: 'DRINKS', label: '🥤 পানীয় ও চা (Drinks)' },
-      { id: 'BEAUTY', label: '🧼 সাবান ও কসমেটিক্স' },
-      { id: 'CLEANING', label: '🧹 হোম ক্লিনিং' }
-    ];
-
-    sb.innerHTML = cats.map(c => `
-      <div class="shw-cat-item ${activeCategory === c.id ? 'active' : ''}" onclick="shwSelectCat('${c.id}')">
-        <span>${c.label}</span>
-        <span>›</span>
-      </div>
-    `).join('');
-  }
-
-  function matchCategoryFilter(p, catId) {
-    if (catId === 'ALL') return true;
-    const text = ((p.name || '') + ' ' + (p.enName || '') + ' ' + (p.category || '')).toLowerCase();
-    if (catId === 'CAKE') return text.includes('cake') || text.includes('কেক') || text.includes('baking') || text.includes('বেকিং') || text.includes('bread');
-    if (catId === 'ICECREAM') return text.includes('ice') || text.includes('আইসক্রিম') || text.includes('cone') || text.includes('chocbar');
-    if (catId === 'DRINKS') return text.includes('drink') || text.includes('tea') || text.includes('চা') || text.includes('juice') || text.includes('কোক') || text.includes('পানি');
-    if (catId === 'BEAUTY') return text.includes('soap') || text.includes('সাবান') || text.includes('shampoo') || text.includes('cream') || text.includes('powder') || text.includes('পাউডার');
-    if (catId === 'CLEANING') return text.includes('dish') || text.includes('ডিশ') || text.includes('detergent') || text.includes('wheel') || text.includes('হুইল') || text.includes('rin');
-    if (catId === 'GROCERY') return !matchCategoryFilter(p, 'BEAUTY') && !matchCategoryFilter(p, 'CLEANING') && !matchCategoryFilter(p, 'ICECREAM');
-    return true;
-  }
-
   function renderProductGrid() {
     const grid = document.getElementById('shw-product-grid');
+    const heading = document.getElementById('shw-grid-heading');
     if (!grid) return;
+
+    if (heading) {
+      heading.innerText = activeCategory === 'ALL' ? 'RECOMMENDED FOR YOU (সকল পণ্য)' : `ক্যাটাগরি: ${activeCategory}`;
+    }
 
     const filtered = allProducts.filter(p => {
       if (!p) return false;
       const bn = (p.name || '').toLowerCase();
       const en = (p.enName || p.nameEn || '').toLowerCase();
       const code = (p.code || '').toLowerCase();
+      const pCat = String(p.category || '').trim();
+
       const matchQ = !searchQuery || bn.includes(searchQuery) || en.includes(searchQuery) || code.includes(searchQuery);
-      return matchQ && matchCategoryFilter(p, activeCategory);
+      const matchCat = (activeCategory === 'ALL') || (pCat === activeCategory);
+      return matchQ && matchCat;
     });
 
     if (filtered.length === 0) {
-      grid.innerHTML = `<div style="grid-column:1/-1; text-align:center; padding:30px; background:#fff; border-radius:8px; color:#6b7280;">কোনো পণ্য পাওয়া যায়নি। অন্য নাম লিখে খুঁজুন।</div>`;
+      grid.innerHTML = `<div style="grid-column:1/-1; text-align:center; padding:30px; background:#fff; border-radius:8px; color:#6b7280;">এই ক্যাটাগরিতে কোনো পণ্য পাওয়া যায়নি।</div>`;
       return;
     }
 
-    grid.innerHTML = filtered.slice(0, 60).map(p => {
-      const pCode = p.code || p.id || p.name;
+    grid.innerHTML = filtered.slice(0, 80).map(p => {
+      const pCode = String(p.code || p.id || p.name);
       const title = portalLang === 'en' ? (p.enName || p.name) : (p.name || p.enName);
       const price = parseFloat(p.sellPrice || p.price || 0);
       const inCart = cart.find(c => c.code === pCode);
@@ -39885,7 +39938,7 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
 
       return `
         <div class="shw-prod-card">
-          <span class="shw-badge-top">Most Picked</span>
+          <span class="shw-badge-top">${p.category || 'Popular'}</span>
           <div>
             <div class="shw-prod-img">${imgHtml}</div>
             <div class="shw-deliv-tag">Delivery 1-2 hours</div>
@@ -39914,8 +39967,8 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
     const countEl = document.getElementById('shw-bag-count');
     const totalEl = document.getElementById('shw-bag-total');
 
-    const totalQty = cart.reduce((s, item) => s + item.qty, 0);
-    const subTotal = cart.reduce((s, item) => s + (item.price * item.qty), 0);
+    const totalQty = cart.reduce((s, item) => s + Number(item.qty || 0), 0);
+    const subTotal = cart.reduce((s, item) => s + (Number(item.price || 0) * Number(item.qty || 0)), 0);
     const z = zones.find(item => item.id === selectedZoneId) || zones[0];
     const delivFee = totalQty > 0 && z ? Number(z.fee) : 0;
     const grandTotal = subTotal + delivFee;
@@ -39947,7 +40000,6 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
         `).join('')}
       </div>
 
-      <!-- কাস্টমার ও এলাকা তথ্য -->
       <div style="background:#f8fafc; padding:10px; border-radius:8px; border:1px solid #e2e8f0; margin-bottom:10px;">
         <label style="font-size:12px; font-weight:700; display:block; margin-bottom:4px;">📍 ডেলিভারি এলাকা নির্বাচন করুন *</label>
         <select onchange="shwChangeZone(this.value)" style="width:100%; padding:8px; border-radius:6px; border:1px solid #cbd5e1; margin-bottom:8px; font-weight:600;">
@@ -39959,7 +40011,6 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
         <input type="text" id="shw-co-addr" value="${customerProfile.address || ''}" placeholder="বিস্তারিত ঠিকানা" style="width:100%; padding:8px; border:1px solid #cbd5e1; border-radius:6px;">
       </div>
 
-      <!-- পেমেন্ট মাধ্যম (Cash / bKash / Nagad) -->
       <div style="background:#fff1f2; padding:10px; border-radius:8px; border:1px solid #fecdd3;">
         <div style="font-size:12.5px; font-weight:700; margin-bottom:6px;">💳 পেমেন্ট মাধ্যম বেছে নিন:</div>
         <div style="display:grid; grid-template-columns:1fr 1fr 1fr; gap:6px; margin-bottom:8px;">
@@ -39993,14 +40044,18 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
     `;
   }
 
-  // ইন্টারঅ্যাক্টিভ ফাংশনসমূহ
   window.shwAddToBag = function(encCode) {
     const code = decodeURIComponent(encCode);
     const p = allProducts.find(item => String(item.code || item.id || item.name) === code);
     if (!p) return;
+    const price = parseFloat(p.sellPrice || p.price || 0);
     const existing = cart.find(c => c.code === code);
-    if (existing) existing.qty += 1;
-    else cart.push({ code: code, name: p.name, price: parseFloat(p.sellPrice || p.price || 0), qty: 1 });
+    if (existing) {
+      existing.qty += 1;
+      existing.price = price;
+    } else {
+      cart.push({ code: code, name: p.name, price: price, qty: 1 });
+    }
     localStorage.setItem('shw_portal_cart', JSON.stringify(cart));
     renderProductGrid();
     renderCartDrawer();
@@ -40017,12 +40072,9 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
     renderCartDrawer();
   };
 
-  window.shwSelectCat = function(catId, el) {
-    activeCategory = catId;
-    document.querySelectorAll('.shw-subnav-link').forEach(n => n.classList.remove('active'));
-    if (el) el.classList.add('active');
-    renderSidebarCategories();
-    renderProductGrid();
+  window.shwSelectCat = function(catName) {
+    activeCategory = catName;
+    buildShwapnoPortalUI();
   };
 
   window.shwOnSearch = function(val) {
@@ -40033,10 +40085,7 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
   window.shwResetHome = function() {
     activeCategory = 'ALL';
     searchQuery = '';
-    const inp = document.getElementById('shw-search-input');
-    if (inp) inp.value = '';
-    renderSidebarCategories();
-    renderProductGrid();
+    buildShwapnoPortalUI();
   };
 
   window.shwToggleLang = function() {
@@ -40184,27 +40233,32 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
     }
   };
 
-  // ক্লাউড থেকে লাইভ পণ্য ও এলাকা তালিকা লোড করা
   async function syncPortalLiveData() {
     try {
       const [zRes, pRes] = await Promise.all([
         fetch(ONLINE_ORDERS_URL + '?t=' + Date.now()),
-        allProducts.length === 0 ? fetch(MASTER_SYNC_URL + '?t=' + Date.now()) : Promise.resolve(null)
+        fetch(MASTER_SYNC_URL + '?t=' + Date.now())
       ]);
       const zData = await zRes.json();
       if (zData && Array.isArray(zData.zones) && zData.zones.length > 0) {
         zones = zData.zones;
         localStorage.setItem('pos_delivery_zones', JSON.stringify(zones));
       }
-      if (pRes) {
-        const mData = await pRes.json();
-        if (mData && Array.isArray(mData.products)) {
-          allProducts = mData.products;
-        }
+      const mData = await pRes.json();
+      if (mData && Array.isArray(mData.products) && mData.products.length > 0) {
+        allProducts = mData.products;
       }
     } catch (e) {}
     buildShwapnoPortalUI();
   }
+
+  // পুরোনো পোর্টাল যাতে পরে লোড হয়ে স্ক্রিনে চলে না আসে সেজন্য নজরদারি
+  const guardObserver = new MutationObserver(() => {
+    Array.from(document.body.children).forEach(el => {
+      if (el.id !== 'shwapno-style-portal') el.style.setProperty('display', 'none', 'important');
+    });
+  });
+  guardObserver.observe(document.body, { childList: true });
 
   buildShwapnoPortalUI();
   syncPortalLiveData();
