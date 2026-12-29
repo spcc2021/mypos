@@ -41397,6 +41397,115 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
   forceLoadRealZonesAndCustomers();
 })();
 </script>
+<!-- ==================== লুপ-মুক্ত সিঙ্গেল কাস্টমার ডিলিট + পোর্টাল কাস্টমার রিসিভার ==================== -->
+<script>
+(function cleanEventBasedCustomerSync() {
+  const FB_HOST = "mysupershoppos-default-rtdb." + "firebaseio.com";
+  const ONLINE_ORDERS_URL = "https://" + FB_HOST + "/pos_online_orders_live.json";
+  const isOrderMode = window.location.search.toLowerCase().includes('order') || window.location.hash.toLowerCase().includes('order');
+
+  function cleanDigits(str) {
+    const bn = { '০':'0','১':'1','২':'2','৩':'3','৪':'4','৫':'5','৬':'6','৭':'7','৮':'8','৯':'9' };
+    return String(str || '').replace(/[০-৯]/g, d => bn[d]).replace(/[^0-9]/g, '');
+  }
+
+  // শুধুমাত্র মূল POS সাইটের জন্য (কোনো ব্যাকগ্রাউন্ড লুপ ছাড়া)
+  if (!isOrderMode) {
+    // ১. সিঙ্গেল কাস্টমার ডিলিট (শুধুমাত্র একটিই ডিলিট হবে, অন্যগুলো অক্ষত থাকবে)
+    window.deleteSavedCustomer = function(id) {
+      if (typeof savedCustomers === 'undefined') {
+        window.savedCustomers = JSON.parse(localStorage.getItem('pos_saved_customers') || '[]');
+      }
+      const idx = savedCustomers.findIndex(c => String(c.id) === String(id));
+      if (idx === -1) return;
+
+      const target = savedCustomers[idx];
+      if (!confirm(`আপনি কি নিশ্চিত "${target.name}"-কে তালিকা থেকে মুছে ফেলতে চান?`)) return;
+
+      // ডিলিট হওয়া নম্বরটি মনে রাখা যাতে পোর্টালের পুরোনো কিউ থেকে আবার না ঢোকে
+      const delPh = cleanDigits(target.phone || '');
+      if (delPh.length >= 10) {
+        const delList = JSON.parse(localStorage.getItem('pos_deleted_cust_phones') || '[]');
+        if (!delList.includes(delPh.slice(-10))) {
+          delList.push(delPh.slice(-10));
+          localStorage.setItem('pos_deleted_cust_phones', JSON.stringify(delList));
+        }
+      }
+
+      savedCustomers.splice(idx, 1);
+      localStorage.setItem('pos_saved_customers', JSON.stringify(savedCustomers));
+
+      if (typeof renderSavedContacts === 'function') renderSavedContacts();
+      if (typeof syncContactsToBillingAndPurchase === 'function') syncContactsToBillingAndPurchase();
+    };
+
+    // ২. পোর্টাল থেকে আসা নতুন কাস্টমারদের মূল টেবিলে আনার ফাংশন (শুধু ট্যাবে ক্লিক করলে বা একবার পেজ খুললে চলবে)
+    window.importNewPortalCustomersOnce = async function() {
+      try {
+        const res = await fetch(ONLINE_ORDERS_URL + '?t=' + Date.now());
+        const oData = await res.json();
+        const portalCusts = (oData && Array.isArray(oData.portalCustomers)) ? oData.portalCustomers : [];
+        if (portalCusts.length === 0) return;
+
+        if (typeof savedCustomers === 'undefined') {
+          window.savedCustomers = JSON.parse(localStorage.getItem('pos_saved_customers') || '[]');
+        }
+        const delList = JSON.parse(localStorage.getItem('pos_deleted_cust_phones') || '[]');
+
+        let addedCount = 0;
+        const remainingPortalQueue = [];
+
+        portalCusts.forEach(pc => {
+          const ph = cleanDigits(pc.phone || '');
+          const last10 = ph.length >= 10 ? ph.slice(-10) : '';
+          if (!last10 || delList.includes(last10)) return;
+
+          const exists = savedCustomers.some(c => cleanDigits(c.phone || '').endsWith(last10));
+          if (!exists) {
+            const newEntry = {
+              id: pc.id || (Date.now() + addedCount),
+              name: pc.name,
+              phone: ph,
+              addr: pc.addr || '',
+              bday: '',
+              anniv: ''
+            };
+            if (pc.deliveryZoneId) newEntry.deliveryZoneId = pc.deliveryZoneId;
+            if (pc.deliveryZoneName) newEntry.deliveryZoneName = pc.deliveryZoneName;
+            if (pc.deliveryFee !== undefined) newEntry.deliveryFee = Number(pc.deliveryFee) || 0;
+
+            savedCustomers.unshift(newEntry);
+            addedCount++;
+          }
+        });
+
+        if (addedCount > 0) {
+          localStorage.setItem('pos_saved_customers', JSON.stringify(savedCustomers));
+          if (typeof renderSavedContacts === 'function') renderSavedContacts();
+          if (typeof syncContactsToBillingAndPurchase === 'function') syncContactsToBillingAndPurchase();
+        }
+
+        // মূল টেবিলে চলে আসার পর পোর্টালের অস্থায়ী কিউ পরিষ্কার করে দেওয়া যাতে আর ডাবল সিঙ্ক না হয়
+        oData.portalCustomers = remainingPortalQueue;
+        await fetch(ONLINE_ORDERS_URL, {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(oData)
+        });
+      } catch (e) {}
+    };
+
+    // পেজ লোড হওয়ার ২ সেকেন্ড পর একবার চেক করবে এবং "কাস্টমার ও সাপ্লায়ার" বাটনে ক্লিক করলে চেক করবে
+    setTimeout(window.importNewPortalCustomersOnce, 2000);
+    document.addEventListener('click', function(e) {
+      const btn = e.target.closest('button');
+      if (btn && (btn.innerText || '').includes('কাস্টমার')) {
+        window.importNewPortalCustomersOnce();
+      }
+    });
+  }
+})();
+</script>
 
 </body>
 </html>
