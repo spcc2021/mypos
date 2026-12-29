@@ -42001,75 +42001,130 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
   setInterval(applyNoticeAndBannerToPortal, 700);
 })();
 </script>
-<!-- ==================== লয়্যালটি পয়েন্ট টিক বক্স সেভ, এডিট ও ক্লাউড সিঙ্ক ফিক্স ==================== -->
+<!-- ==================== লয়্যালটি পয়েন্ট চালু/বন্ধ (টেবিলে সরাসরি ১-ক্লিক সুইচ + ফর্ম টিক বক্স) ==================== -->
 <script>
-(function fixLoyaltyCheckboxSaveAndEdit() {
+(function exactLoyaltyToggleForCustomers() {
   if (window.location.search.toLowerCase().includes('order') || window.location.hash.toLowerCase().includes('order')) return;
 
   const FB_HOST = "mysupershoppos-default-rtdb." + "firebaseio.com";
   const BACKUP_LIVE_URL = "https://" + FB_HOST + "/pos_backup_live.json";
 
-  // ১. এডিট বাটনে চাপ দিলে টিক বক্সের বর্তমান অবস্থা লোড করা
-  const currentEditFn = window.editSavedCustomer;
-  window.editSavedCustomer = function(id) {
-    if (typeof currentEditFn === 'function') {
-      currentEditFn.apply(this, arguments);
+  function getCustomersArray() {
+    if (typeof savedCustomers !== 'undefined' && Array.isArray(savedCustomers)) return savedCustomers;
+    return JSON.parse(localStorage.getItem('pos_saved_customers') || '[]');
+  }
+
+  async function saveCustomersArray(list) {
+    localStorage.setItem('pos_saved_customers', JSON.stringify(list));
+    if (typeof savedCustomers !== 'undefined' && Array.isArray(savedCustomers) && savedCustomers !== list) {
+      savedCustomers.length = 0;
+      list.forEach(x => savedCustomers.push(x));
     }
-    setTimeout(() => {
-      const chk = document.getElementById('chk-cust-enable-loyalty');
-      const list = (typeof savedCustomers !== 'undefined') ? savedCustomers : JSON.parse(localStorage.getItem('pos_saved_customers') || '[]');
-      const cust = list.find(c => String(c.id) === String(id));
-      if (chk) {
-        chk.checked = Boolean(cust && cust.loyaltyEnabled === true);
+    try {
+      const res = await fetch(BACKUP_LIVE_URL + '?t=' + Date.now());
+      const bData = (await res.json()) || {};
+      bData.pos_saved_customers = JSON.stringify(list);
+      bData._lastUpdated = Date.now();
+      await fetch(BACKUP_LIVE_URL, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(bData)
+      });
+    } catch (e) {}
+  }
+
+  // ১. টেবিলের প্রতিটি কাস্টমারের নামের ঘরে (cells[0]) সরাসরি ১-ক্লিক "🎁 পয়েন্ট চালু/বন্ধ" বাটন বসানো
+  function renderLoyaltyButtonsInTable() {
+    const tbody = document.getElementById('saved-customers-tbody');
+    if (!tbody) return;
+
+    const list = getCustomersArray();
+    Array.from(tbody.rows).forEach((row, idx) => {
+      const c = list[idx];
+      const nameCell = row.cells[0]; // ১ম কলামই হলো নাম (যেমন: শারমিন)
+      if (!c || !nameCell) return;
+
+      let toggleBtn = nameCell.querySelector('.btn-toggle-cust-loyalty');
+      if (!toggleBtn) {
+        toggleBtn = document.createElement('button');
+        toggleBtn.type = 'button';
+        toggleBtn.className = 'btn-toggle-cust-loyalty';
+        toggleBtn.style.cssText = 'display:inline-block; margin-left:6px; padding:2px 8px; border-radius:12px; font-size:11px; font-weight:bold; cursor:pointer; border:1px solid;';
+        toggleBtn.onclick = function(ev) {
+          ev.stopPropagation();
+          const currentList = getCustomersArray();
+          const target = currentList[idx];
+          if (!target) return;
+          target.loyaltyEnabled = !(target.loyaltyEnabled === true);
+          saveCustomersArray(currentList);
+          renderLoyaltyButtonsInTable();
+        };
+        nameCell.appendChild(toggleBtn);
       }
-    }, 30);
-  };
 
-  // ২. সেভ বা আপডেট বাটনে চাপ দিলে টিক বক্সের অবস্থা সংরক্ষণ করা
-  const currentAddFn = window.addSavedCustomer;
-  window.addSavedCustomer = async function() {
-    const chk = document.getElementById('chk-cust-enable-loyalty');
-    const isLoyaltyChecked = chk ? chk.checked : false;
-    const editId = window.editingSavedCustomerId || null;
-    const typedPhone = (document.getElementById('new-cust-phone')?.value || '').trim();
-    const typedName = (document.getElementById('new-cust-name')?.value || '').trim();
+      if (c.loyaltyEnabled === true) {
+        toggleBtn.innerHTML = '🎁 পয়েন্ট: চালু';
+        toggleBtn.style.background = '#fef3c7';
+        toggleBtn.style.color = '#b45309';
+        toggleBtn.style.borderColor = '#f59e0b';
+      } else {
+        toggleBtn.innerHTML = '⚪ পয়েন্ট: বন্ধ';
+        toggleBtn.style.background = '#f1f5f9';
+        toggleBtn.style.color = '#64748b';
+        toggleBtn.style.borderColor = '#cbd5e1';
+      }
+    });
+  }
 
-    if (typeof currentAddFn === 'function') {
-      currentAddFn.apply(this, arguments);
+  // ২. ফর্মের টিক বক্সে ক্লিক করলে সাথে সাথে তা মনে রাখা ও সেভ/আপডেটে যুক্ত করা
+  let lastFormLoyaltyChecked = false;
+  document.addEventListener('change', function(e) {
+    if (e.target && e.target.id === 'chk-cust-enable-loyalty') {
+      lastFormLoyaltyChecked = e.target.checked;
+    }
+  });
+
+  document.addEventListener('click', function(e) {
+    // এডিট বাটনে চাপ দিলে টিক বক্স আপডেট করা
+    const editBtn = e.target.closest('button[onclick*="editSavedCustomer"]');
+    if (editBtn) {
+      const tr = editBtn.closest('tr');
+      const rowIdx = tr ? tr.rowIndex - 1 : -1;
+      setTimeout(() => {
+        const list = getCustomersArray();
+        const c = list[rowIdx];
+        const chk = document.getElementById('chk-cust-enable-loyalty');
+        if (chk && c) {
+          chk.checked = Boolean(c.loyaltyEnabled === true);
+          lastFormLoyaltyChecked = chk.checked;
+        }
+      }, 50);
     }
 
-    // সেভ বা আপডেট হওয়ার পর savedCustomers লিস্টে loyaltyEnabled আপডেট করা
-    let list = (typeof savedCustomers !== 'undefined') ? savedCustomers : JSON.parse(localStorage.getItem('pos_saved_customers') || '[]');
-    let target = null;
+    // সেভ বা আপডেট বাটনে চাপ দিলে টিক বক্সের মান সেভ করা
+    const saveBtn = e.target.closest('button[onclick*="addSavedCustomer"]');
+    if (saveBtn) {
+      const chk = document.getElementById('chk-cust-enable-loyalty');
+      const finalState = chk ? chk.checked : lastFormLoyaltyChecked;
+      const typedName = (document.getElementById('new-cust-name')?.value || '').trim();
+      const typedPhone = (document.getElementById('new-cust-phone')?.value || '').trim();
+      if (!typedName) return;
 
-    if (editId !== null) {
-      target = list.find(c => String(c.id) === String(editId));
+      setTimeout(() => {
+        const list = getCustomersArray();
+        const target = list.find(c => (c.name || '').trim() === typedName && (!typedPhone || (c.phone || '').trim() === typedPhone));
+        if (target) {
+          target.loyaltyEnabled = finalState;
+          saveCustomersArray(list);
+          renderLoyaltyButtonsInTable();
+        }
+        lastFormLoyaltyChecked = false;
+        if (chk) chk.checked = false;
+      }, 120);
     }
-    if (!target && typedName) {
-      target = list.find(c => (c.name || '').trim() === typedName && (!typedPhone || (c.phone || '').trim() === typedPhone));
-    }
+  }, true);
 
-    if (target) {
-      target.loyaltyEnabled = isLoyaltyChecked;
-      localStorage.setItem('pos_saved_customers', JSON.stringify(list));
-      if (typeof renderSavedContacts === 'function') renderSavedContacts();
-
-      // ক্লাউডেও আপডেট পাঠানো যাতে কাস্টমার পোর্টালে সাথে সাথে প্রতিফলিত হয়
-      try {
-        const res = await fetch(BACKUP_LIVE_URL + '?t=' + Date.now());
-        const bData = (await res.json()) || {};
-        bData.pos_saved_customers = JSON.stringify(list);
-        bData._lastUpdated = Date.now();
-        await fetch(BACKUP_LIVE_URL, {
-          method: 'PUT',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(bData)
-        });
-      } catch (e) {}
-    }
-
-    if (chk) chk.checked = false;
-  };
+  setInterval(renderLoyaltyButtonsInTable, 600);
 })();
 </script>
 
