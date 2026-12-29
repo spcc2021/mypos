@@ -40312,6 +40312,76 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
   }, 600);
 })();
 </script>
+<!-- ==================== ধাপ ১: কাস্টমার পোর্টালে Sign in ও Sign out বাটন ==================== -->
+<script>
+(function addSignInAndSignOutButtons() {
+  if (!window.location.search.toLowerCase().includes('order') && !window.location.hash.toLowerCase().includes('order')) return;
+
+  function updateAuthButtonsUI() {
+    const actionsWrap = document.querySelector('#shwapno-style-portal .shw-header-actions');
+    if (!actionsWrap) return;
+
+    const saved = JSON.parse(localStorage.getItem('shw_portal_customer') || 'null');
+    const isLoggedIn = Boolean(saved && saved.phone && saved.phone.length >= 10);
+
+    // হেডারের প্রথম বাটনটি হলো ভাষা পরিবর্তনের বাটন (English/বাংলা), পরের বাটনটি Sign in
+    const langBtn = actionsWrap.querySelector('button');
+    let signInBtn = document.getElementById('shw-btn-signin');
+    let signOutBtn = document.getElementById('shw-btn-signout');
+
+    // পুরোনো লগইন বাটন থাকলে সরিয়ে আমাদের নিয়ন্ত্রিত বাটন বসানো
+    Array.from(actionsWrap.querySelectorAll('button')).forEach(b => {
+      if (b !== langBtn && b.id !== 'shw-btn-signin' && b.id !== 'shw-btn-signout') {
+        b.remove();
+      }
+    });
+
+    if (!signInBtn) {
+      signInBtn = document.createElement('button');
+      signInBtn.id = 'shw-btn-signin';
+      signInBtn.type = 'button';
+      signInBtn.className = 'shw-pill-btn';
+      signInBtn.onclick = function() {
+        if (typeof window.shwOpenLoginModal === 'function') window.shwOpenLoginModal();
+      };
+      actionsWrap.appendChild(signInBtn);
+    }
+
+    if (isLoggedIn) {
+      signInBtn.innerHTML = '👤 ' + (saved.name || saved.phone);
+      signInBtn.style.background = '#15803d';
+      signInBtn.style.borderColor = '#86efac';
+
+      if (!signOutBtn) {
+        signOutBtn = document.createElement('button');
+        signOutBtn.id = 'shw-btn-signout';
+        signOutBtn.type = 'button';
+        signOutBtn.className = 'shw-pill-btn';
+        signOutBtn.style.cssText = 'background:#7f1d1d; border-color:#fca5a5; color:#fff;';
+        signOutBtn.innerHTML = '🚪 Sign out';
+        signOutBtn.onclick = function() {
+          if (!confirm('আপনি কি Sign out করতে চান?')) return;
+          localStorage.removeItem('shw_portal_customer');
+          updateAuthButtonsUI();
+          if (typeof window.buildShwapnoPortalUI === 'function') {
+            window.buildShwapnoPortalUI();
+          } else {
+            location.reload();
+          }
+        };
+        actionsWrap.appendChild(signOutBtn);
+      }
+    } else {
+      signInBtn.innerHTML = '👤 Sign in';
+      signInBtn.style.background = 'rgba(0,0,0,0.22)';
+      signInBtn.style.borderColor = 'rgba(255,255,255,0.35)';
+      if (signOutBtn) signOutBtn.remove();
+    }
+  }
+
+  setInterval(updateAuthButtonsUI, 500);
+})();
+</script>
 
 </body>
 </html>
