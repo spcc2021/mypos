@@ -40677,6 +40677,130 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
   syncAuthDatabases();
 })();
 </script>
+<!-- ==================== মূল সাইটের সেভ করা কাস্টমার ডাটাবেস সরাসরি পোর্টালে যুক্ত করার ফিক্স ==================== -->
+<script>
+(function connectMainSiteCustomersToPortal() {
+  if (!window.location.search.toLowerCase().includes('order') && !window.location.hash.toLowerCase().includes('order')) return;
+
+  const REAL_FB_BASE = 'https://firebaseio.com';
+  const REAL_MASTER_URL = REAL_FB_BASE + '/pos_master_sync.json';
+  const REAL_CUSTOMERS_URL = REAL_FB_BASE + '/pos_customers.json';
+
+  window.allSyncedPortalCustomers = [];
+
+  function cleanDigits(str) {
+    const bn = { '০':'0','১':'1','২':'2','৩':'3','৪':'4','৫':'5','৬':'6','৭':'7','৮':'8','৯':'9' };
+    return String(str || '').replace(/[০-৯]/g, d => bn[d]).replace(/[^0-9]/g, '');
+  }
+
+  // লোকাল স্টোরেজ এবং ফায়ারবেসের সব সম্ভাব্য জায়গা থেকে কাস্টমার খুঁজে আনা
+  async function loadAllCustomersEverywhere() {
+    let list = [];
+
+    // ১. লোকাল স্টোরেজের সব কী চেক করা
+    for (let i = 0; i < localStorage.length; i++) {
+      const k = localStorage.key(i);
+      if (k && k.toLowerCase().includes('customer')) {
+        try {
+          const parsed = JSON.parse(localStorage.getItem(k));
+          if (Array.isArray(parsed)) list = list.concat(parsed);
+        } catch (e) {}
+      }
+    }
+
+    // ২. উইন্ডো ভেরিয়েবল চেক করা
+    if (typeof customers !== 'undefined' && Array.isArray(customers)) {
+      list = list.concat(customers);
+    }
+
+    // ৩. সঠিক ফায়ারবেস লিংক থেকে আনা
+    try {
+      const [mRes, cRes] = await Promise.all([
+        fetch(REAL_MASTER_URL + '?t=' + Date.now()),
+        fetch(REAL_CUSTOMERS_URL + '?t=' + Date.now())
+      ]);
+      const mData = await mRes.json();
+      if (mData) {
+        if (Array.isArray(mData.customers)) list = list.concat(mData.customers);
+        if (Array.isArray(mData.pos_customers)) list = list.concat(mData.pos_customers);
+      }
+      const cData = await cRes.json();
+      if (Array.isArray(cData)) list = list.concat(cData);
+      else if (cData && typeof cData === 'object') list = list.concat(Object.values(cData));
+    } catch (e) {}
+
+    // ডুপ্লিকেট বাদ দিয়ে পরিষ্কার তালিকা তৈরি
+    const uniqueMap = new Map();
+    list.forEach(c => {
+      if (!c || typeof c !== 'object') return;
+      const ph = cleanDigits(c.phone || c.mobile || c.custPhone || '');
+      if (ph.length >= 10) {
+        uniqueMap.set(ph.slice(-10), c);
+      }
+    });
+
+    window.allSyncedPortalCustomers = Array.from(uniqueMap.values());
+  }
+
+  // পুরাতন কাস্টমার লগইন ও অটো-ডিটেক্ট ফাংশনকে এই আসল তালিকার সাথে যুক্ত করা
+  const origOldLogin = window.shwProcessOldCustomerLogin;
+  window.shwProcessOldCustomerLogin = function() {
+    const rawPh = document.getElementById('shw-old-login-phone')?.value || '';
+    const clean = cleanDigits(rawPh);
+    if (clean.length < 11) return alert('⚠️ সঠিক ১১ ডিজিটের মোবাইল নম্বর দিন!');
+
+    const last10 = clean.slice(-10);
+    const found = window.allSyncedPortalCustomers.find(c =>
+      cleanDigits(c.phone || c.mobile || c.custPhone).endsWith(last10)
+    );
+
+    if (found) {
+      const zones = JSON.parse(localStorage.getItem('pos_delivery_zones') || '[]');
+      const addr = found.address || found.route || found.market || '';
+      let matchedZone = zones.find(z => addr && addr.toLowerCase().includes(z.name.toLowerCase().split(' ')[0])) || zones[1] || zones[0];
+
+      window.shwIsRecognizedCustomer = true;
+      localStorage.setItem('shw_portal_customer', JSON.stringify({
+        name: found.name || 'সম্মানিত কাস্টমার',
+        phone: clean,
+        address: addr,
+        isOld: true
+      }));
+
+      if (matchedZone && typeof window.shwChangeZone === 'function') {
+        window.shwChangeZone(matchedZone.id);
+      }
+      if (typeof window.shwCloseModal === 'function') window.shwCloseModal('shw-login-modal');
+      alert(`✅ স্বাগতম ${found.name}! আপনার ঠিকানা (${addr || 'সেভ করা নেই'}) এবং লয়্যালটি/বকেয়া তথ্য যুক্ত হয়েছে।`);
+      return;
+    }
+
+    if (typeof origOldLogin === 'function') origOldLogin();
+  };
+
+  // চেকআউট ও লয়্যালটি কার্ডেও আসল কাস্টমার ম্যাচ করানো
+  setInterval(() => {
+    const phInp = document.getElementById('shw-co-phone');
+    const nmInp = document.getElementById('shw-co-name');
+    const adInp = document.getElementById('shw-co-addr');
+    if (!phInp) return;
+
+    const clean = cleanDigits(phInp.value);
+    if (clean.length >= 10) {
+      const found = window.allSyncedPortalCustomers.find(c =>
+        cleanDigits(c.phone || c.mobile || c.custPhone).endsWith(clean.slice(-10))
+      );
+      if (found) {
+        window.shwIsRecognizedCustomer = true;
+        if (nmInp && !nmInp.value) nmInp.value = found.name || '';
+        if (adInp && !adInp.value) adInp.value = found.address || found.route || '';
+      }
+    }
+  }, 600);
+
+  loadAllCustomersEverywhere();
+})();
+</script>
 
 </body>
 </html>
