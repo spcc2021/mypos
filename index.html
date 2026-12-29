@@ -41247,6 +41247,156 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
   };
 })();
 </script>
+<!-- ==================== ধাপ ৫: নতুন কাস্টমার ফর্মে আসল এরিয়া লোড + এক নম্বরে ডাবল অ্যাকাউন্ট ব্লক ==================== -->
+<script>
+(function fixNewCustomerZonesAndDuplicatePhoneGuard() {
+  if (!window.location.search.toLowerCase().includes('order') && !window.location.hash.toLowerCase().includes('order')) return;
+
+  const FB_HOST = "mysupershoppos-default-rtdb." + "firebaseio.com";
+  const FB_BASE = "https://" + FB_HOST;
+  const BACKUP_LIVE_URL = FB_BASE + "/pos_backup_live.json";
+  const ONLINE_ORDERS_URL = FB_BASE + "/pos_online_orders_live.json";
+
+  // ১. ফায়ারবেসের সব সম্ভাব্য জায়গা থেকে আপনার আসল ডেলিভারি এরিয়া ও কাস্টমার তালিকা লোড করা
+  async function forceLoadRealZonesAndCustomers() {
+    try {
+      const [bRes, oRes] = await Promise.all([
+        fetch(BACKUP_LIVE_URL + '?t=' + Date.now()),
+        fetch(ONLINE_ORDERS_URL + '?t=' + Date.now())
+      ]);
+      const bData = await bRes.json();
+      const oData = await oRes.json();
+
+      let foundZones = [];
+      let foundCustomers = [];
+
+      // pos_backup_live.json থেকে পড়া
+      if (bData && typeof bData === 'object') {
+        if (bData.pos_delivery_zones) {
+          const z1 = typeof bData.pos_delivery_zones === 'string' ? JSON.parse(bData.pos_delivery_zones) : bData.pos_delivery_zones;
+          if (Array.isArray(z1) && z1.length > 0) foundZones = z1;
+        }
+        if (bData.pos_saved_customers) {
+          const c1 = typeof bData.pos_saved_customers === 'string' ? JSON.parse(bData.pos_saved_customers) : bData.pos_saved_customers;
+          if (Array.isArray(c1)) foundCustomers = c1;
+        }
+        if (bData.pos_per_km_rate) {
+          window.shwMasterPerKmRate = Number(bData.pos_per_km_rate) || 10;
+        }
+      }
+
+      // pos_online_orders_live.json থেকে পড়া (সর্বশেষ আপডেট থাকলে অগ্রাধিকার পাবে)
+      if (oData && typeof oData === 'object') {
+        if (Array.isArray(oData.zones) && oData.zones.length > 0) {
+          foundZones = oData.zones;
+        }
+        if (oData.perKmRate !== undefined) {
+          window.shwMasterPerKmRate = Number(oData.perKmRate) || 10;
+        }
+        if (Array.isArray(oData.portalCustomers)) {
+          oData.portalCustomers.forEach(pc => {
+            const ph = (typeof shwCleanDigits === 'function') ? shwCleanDigits(pc.phone) : String(pc.phone || '').replace(/[^0-9]/g, '');
+            if (ph.length >= 10 && !foundCustomers.some(c => String(c.phone || '').replace(/[^0-9]/g, '').endsWith(ph.slice(-10)))) {
+              foundCustomers.push(pc);
+            }
+          });
+        }
+      }
+
+      if (foundZones.length > 0) {
+        window.shwMasterZones = foundZones;
+        localStorage.setItem('pos_delivery_zones', JSON.stringify(foundZones));
+        populateNewCustomerZoneDropdown();
+      }
+      if (foundCustomers.length > 0) {
+        window.shwMasterSavedCustomers = foundCustomers;
+        localStorage.setItem('pos_saved_customers', JSON.stringify(foundCustomers));
+      }
+    } catch (e) {}
+  }
+
+  // ২. নতুন কাস্টমার ফর্মের ডেলিভারি এরিয়া ড্রপডাউনে আপনার সব আসল এরিয়া বসিয়ে দেওয়া
+  function populateNewCustomerZoneDropdown() {
+    const sel = document.getElementById('shw-new-zone-sel');
+    if (!sel) return;
+
+    const zones = (Array.isArray(window.shwMasterZones) && window.shwMasterZones.length > 0)
+      ? window.shwMasterZones
+      : (JSON.parse(localStorage.getItem('pos_delivery_zones') || '[]'));
+
+    if (zones.length === 0) return;
+
+    const prevVal = sel.value;
+    sel.innerHTML =
+      '<option value="">-- আপনার নির্ধারিত এলাকা বেছে নিন --</option>' +
+      zones.filter(z => z.id !== 'OTHER_CUSTOM').map(z =>
+        `<option value="${z.id}" data-name="${z.name}" data-fee="${z.fee}">${z.name} — ${Number(z.fee) === 0 ? 'ফ্রি (০ ৳)' : z.fee + ' ৳'}</option>`
+      ).join('') +
+      '<option value="OTHER_CUSTOM" style="color:#dc2626; font-weight:bold;">📍 অন্যান্য এলাকা (তালিকায় নেই — নিজে ঠিকানা ও দূরত্ব দিন)</option>';
+
+    if (prevVal) sel.value = prevVal;
+  }
+
+  // ৩. নতুন কাস্টমার ফর্মে মোবাইল নম্বর লিখলেই আগে থেকে সেভ করা আছে কি না চেক করা
+  window.checkDuplicateNewCustomerPhone = function(rawPhone) {
+    const clean = (typeof shwCleanDigits === 'function') ? shwCleanDigits(rawPhone) : String(rawPhone || '').replace(/[^0-9]/g, '');
+    if (clean.length < 11) return false;
+
+    const existing = (typeof window.shwMatchMainCustomerByPhone === 'function')
+      ? window.shwMatchMainCustomerByPhone(clean)
+      : null;
+
+    if (existing) {
+      alert(`ℹ️ আপনি আগে থেকেই আমাদের কাস্টমার তালিকায় আছেন (${existing.name})!\nদয়া করে পুরাতন কাস্টমার হিসেবে Sign in করুন।`);
+
+      // স্বয়ংক্রিয়ভাবে পুরাতন কাস্টমার ট্যাবে নিয়ে যাওয়া এবং নম্বর ও তথ্য বসিয়ে দেওয়া
+      if (typeof window.shwSwitchLoginTab === 'function') window.shwSwitchLoginTab('old');
+      const oldPhInp = document.getElementById('shw-old-phone-inp');
+      if (oldPhInp) {
+        oldPhInp.value = clean;
+        if (typeof window.shwLiveMatchOldCustomer === 'function') {
+          window.shwLiveMatchOldCustomer(clean);
+        }
+      }
+      const newPhInp = document.getElementById('shw-new-phone-inp');
+      if (newPhInp) newPhInp.value = '';
+      return true;
+    }
+    return false;
+  };
+
+  // ৪. নতুন কাস্টমার রেজিস্ট্রেশন সাবমিট বাটনেও ডাবল অ্যাকাউন্ট ব্লক নিশ্চিত করা
+  const baseRegisterFn = window.shwCompleteNewCustomerRegister;
+  window.shwCompleteNewCustomerRegister = async function() {
+    const rawPh = document.getElementById('shw-new-phone-inp')?.value || '';
+    if (window.checkDuplicateNewCustomerPhone(rawPh)) {
+      return; // আগে থেকে থাকলে নতুন অ্যাকাউন্ট খুলতে দেবে না
+    }
+    if (typeof baseRegisterFn === 'function') {
+      return baseRegisterFn.apply(this, arguments);
+    }
+  };
+
+  // ৫. লগইন মডাল খুললে বা ইনপুটে টাইপ করলে সাথে সাথে ড্রপডাউন ও ডুপ্লিকেট চেক সক্রিয় রাখা
+  setInterval(() => {
+    const newPhInp = document.getElementById('shw-new-phone-inp');
+    if (newPhInp && !newPhInp.dataset.dupGuardBound) {
+      newPhInp.dataset.dupGuardBound = '1';
+      newPhInp.addEventListener('input', function() {
+        window.checkDuplicateNewCustomerPhone(this.value);
+      });
+    }
+
+    const sel = document.getElementById('shw-new-zone-sel');
+    if (sel && sel.options.length <= 2) {
+      populateNewCustomerZoneDropdown();
+    }
+  }, 400);
+
+  // পোর্টাল চালু হওয়ার সাথে সাথেই ক্লাউড থেকে এরিয়া ও কাস্টমার লোড করা
+  forceLoadRealZonesAndCustomers();
+})();
+</script>
 
 </body>
 </html>
