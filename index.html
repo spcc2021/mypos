@@ -40312,6 +40312,190 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
   }, 600);
 })();
 </script>
+<!-- ==================== সেভ করা কাস্টমার অটো-ডিটেক্ট ও নতুন কাস্টমারের জন্য অগ্রিম ডেলিভারি চার্জ বাধ্যতামূলক ==================== -->
+<script>
+(function initSmartCustomerCheckAndAdvanceDelivery() {
+  if (!window.location.search.toLowerCase().includes('order') && !window.location.hash.toLowerCase().includes('order')) return;
+
+  const FB_BASE = 'https://firebaseio.com';
+  const MASTER_SYNC_URL = FB_BASE + '/pos_master_sync.json';
+  const ONLINE_ORDERS_URL = FB_BASE + '/pos_online_orders_live.json';
+
+  let savedCustomersDB = (typeof customers !== 'undefined' && Array.isArray(customers)) ? customers : [];
+  let pastOnlineOrdersDB = [];
+  window.shwIsRecognizedCustomer = false;
+
+  // ক্লাউড থেকে সেভ করা সব কাস্টমার ও পুরোনো অর্ডার লোড করা
+  async function fetchSavedCustomersFromCloud() {
+    try {
+      const [mRes, oRes] = await Promise.all([
+        fetch(MASTER_SYNC_URL + '?t=' + Date.now()),
+        fetch(ONLINE_ORDERS_URL + '?t=' + Date.now())
+      ]);
+      const mData = await mRes.json();
+      if (mData && Array.isArray(mData.customers)) {
+        savedCustomersDB = mData.customers;
+      }
+      const oData = await oRes.json();
+      if (oData && Array.isArray(oData.orders)) {
+        pastOnlineOrdersDB = oData.orders;
+      }
+      checkPhoneAndAutoFill();
+    } catch (e) {}
+  }
+
+  function normalizePhone(ph) {
+    const bnToEn = { '০':'0','১':'1','২':'2','৩':'3','৪':'4','৫':'5','৬':'6','৭':'7','৮':'8','৯':'9' };
+    return String(ph || '').replace(/[০-৯]/g, d => bnToEn[d]).replace(/[^0-9]/g, '');
+  }
+
+  // মোবাইল নম্বর চেক করে নাম, ঠিকানা ও ডেলিভারি জোন অটো বসানো
+  window.checkPhoneAndAutoFill = function() {
+    const phoneInp = document.getElementById('shw-co-phone') || document.getElementById('shw-inp-phone');
+    const nameInp = document.getElementById('shw-co-name') || document.getElementById('shw-inp-name');
+    const addrInp = document.getElementById('shw-co-addr') || document.getElementById('shw-inp-addr');
+    if (!phoneInp) return;
+
+    const cleanPh = normalizePhone(phoneInp.value);
+    if (cleanPh.length < 10) {
+      window.shwIsRecognizedCustomer = false;
+      updateCustomerRuleBanner(false, '');
+      return;
+    }
+
+    const last10 = cleanPh.slice(-10);
+
+    // ১. মূল কাস্টমার ডাটাবেসে খোঁজা
+    let foundCust = savedCustomersDB.find(c => normalizePhone(c.phone || c.mobile).endsWith(last10));
+    // ২. না পেলে আগের সফল অনলাইন অর্ডারে খোঁজা
+    let foundPastOrder = pastOnlineOrdersDB.find(o => normalizePhone(o.customerPhone).endsWith(last10) && o.status !== 'Cancelled');
+
+    if (foundCust || foundPastOrder) {
+      window.shwIsRecognizedCustomer = true;
+      const autoName = (foundCust && foundCust.name) || (foundPastOrder && foundPastOrder.customerName) || '';
+      const autoAddr = (foundCust && (foundCust.address || foundCust.route || foundCust.market)) ||
+                       (foundPastOrder && foundPastOrder.address) || '';
+
+      if (nameInp && autoName && !nameInp.dataset.userEdited) nameInp.value = autoName;
+      if (addrInp && autoAddr && !addrInp.dataset.userEdited) addrInp.value = autoAddr;
+
+      // ঠিকানা বা আগের অর্ডারের এলাকা অনুযায়ী ডেলিভারি জোন অটো ডিটেক্ট করা
+      const zones = JSON.parse(localStorage.getItem('pos_delivery_zones')) || [];
+      const zoneSel = document.querySelector('#shw-drawer-body select');
+      if (zoneSel && zones.length > 0 && autoAddr) {
+        const matchedZone = zones.find(z =>
+          autoAddr.toLowerCase().includes(z.name.toLowerCase().split(' ')[0]) ||
+          (foundPastOrder && foundPastOrder.deliveryZone === z.name)
+        );
+        if (matchedZone && zoneSel.value !== matchedZone.id) {
+          zoneSel.value = matchedZone.id;
+          if (typeof window.shwChangeZone === 'function') window.shwChangeZone(matchedZone.id);
+        }
+      }
+
+      updateCustomerRuleBanner(true, autoName);
+    } else {
+      window.shwIsRecognizedCustomer = false;
+      updateCustomerRuleBanner(false, '');
+    }
+  };
+
+  function updateCustomerRuleBanner(isKnown, custName) {
+    const body = document.getElementById('shw-drawer-body');
+    if (!body) return;
+
+    let banner = document.getElementById('shw-customer-status-banner');
+    if (!banner) {
+      banner = document.createElement('div');
+      banner.id = 'shw-customer-status-banner';
+      banner.style.cssText = 'padding:8px 10px; border-radius:6px; font-size:12px; font-weight:700; margin-bottom:8px;';
+      const targetBox = body.querySelector('div[style*="background:#f8fafc"]');
+      if (targetBox) targetBox.insertBefore(banner, targetBox.firstChild);
+    }
+
+    const zones = JSON.parse(localStorage.getItem('pos_delivery_zones')) || [];
+    const savedZoneId = localStorage.getItem('pos_co_saved_zone_id') || '';
+    const z = zones.find(item => item.id === savedZoneId) || zones[0];
+    const delivFee = z ? Number(z.fee) : 0;
+
+    if (isKnown) {
+      banner.style.background = '#dcfce7';
+      banner.style.color = '#166534';
+      banner.style.border = '1px solid #86efac';
+      banner.innerHTML = `✅ পরিচিত কাস্টমার (${custName})! আপনি ডেলিভারি চার্জ ছাড়াই সরাসরি ক্যাশ অন ডেলিভারিতে অর্ডার করতে পারবেন।`;
+    } else {
+      banner.style.background = '#fef3c7';
+      banner.style.color = '#92400e';
+      banner.style.border = '1px solid #fcd34d';
+      banner.innerHTML = delivFee > 0
+        ? `⚠️ নতুন কাস্টমার: আপনার নাম ও ঠিকানা লিখুন এবং অর্ডার কনফার্ম করতে <b>ডেলিভারি চার্জ (${delivFee} ৳)</b> আগে বিকাশ/নগদে পরিশোধ করে TrxID দিন।`
+        : `ℹ️ নতুন কাস্টমার: অনুগ্রহ করে আপনার সঠিক নাম, মোবাইল নম্বর ও ঠিকানা লিখুন।`;
+    }
+  }
+
+  // মূল shwSubmitOrder ফাংশনকে ওভাররাইড করে নতুন কাস্টমারের জন্য ডেলিভারি চার্জ বাধ্যতামূলক করা
+  function hookOrderSubmissionGuard() {
+    if (typeof window.shwSubmitOrder !== 'function' || window.shwSubmitOrder._guarded) return;
+
+    const origSubmit = window.shwSubmitOrder;
+    window.shwSubmitOrder = async function() {
+      const name = (document.getElementById('shw-co-name')?.value || '').trim();
+      const phone = normalizePhone(document.getElementById('shw-co-phone')?.value || '');
+      const address = (document.getElementById('shw-co-addr')?.value || '').trim();
+
+      if (!name || phone.length < 11) {
+        return alert('⚠️ অনুগ্রহ করে আপনার সঠিক নাম এবং ১১ ডিজিটের মোবাইল নম্বর দিন!');
+      }
+
+      // নতুন কাস্টমার হলে ঠিকানা বাধ্যতামূলক এবং ডেলিভারি চার্জ অগ্রিম পরিশোধ বাধ্যতামূলক
+      if (!window.shwIsRecognizedCustomer) {
+        if (!address) {
+          return alert('⚠️ নতুন কাস্টমার হিসেবে আপনার বিস্তারিত ঠিকানা অবশ্যই লিখতে হবে!');
+        }
+
+        const zones = JSON.parse(localStorage.getItem('pos_delivery_zones')) || [];
+        const savedZoneId = localStorage.getItem('pos_co_saved_zone_id') || '';
+        const z = zones.find(item => item.id === savedZoneId) || zones[0];
+        const delivFee = z ? Number(z.fee) : 0;
+
+        // যদি ডেলিভারি চার্জ ০ টাকার বেশি হয় এবং কাস্টমার ক্যাশ সিলেক্ট করে রাখে
+        const senderInp = document.getElementById('shw-pay-sender');
+        const trxInp = document.getElementById('shw-pay-trx');
+        if (delivFee > 0 && (!senderInp || !trxInp || !senderInp.value.trim() || !trxInp.value.trim())) {
+          alert(`⚠️ নতুন কাস্টমারদের ক্ষেত্রে অর্ডার কনফার্ম করতে ডেলিভারি চার্জ (${delivFee} ৳) আগে বিকাশ বা নগদে পরিশোধ করতে হবে।\n\nঅনুগ্রহ করে নিচে "📱 বিকাশ" বা "📲 নগদ" বাটনে ক্লিক করে ডেলিভারি চার্জ পাঠান এবং প্রেরক নম্বর ও TrxID দিন।`);
+          return;
+        }
+      }
+
+      return origSubmit.apply(this, arguments);
+    };
+    window.shwSubmitOrder._guarded = true;
+  }
+
+  // ইনপুট ফিল্ডে টাইপ করলে অটো চেক করা
+  setInterval(() => {
+    hookOrderSubmissionGuard();
+    const phInp = document.getElementById('shw-co-phone');
+    if (phInp && !phInp.dataset.autoBound) {
+      phInp.dataset.autoBound = '1';
+      phInp.addEventListener('input', window.checkPhoneAndAutoFill);
+      window.checkPhoneAndAutoFill();
+    }
+    const nmInp = document.getElementById('shw-co-name');
+    if (nmInp && !nmInp.dataset.editBound) {
+      nmInp.dataset.editBound = '1';
+      nmInp.addEventListener('input', () => { nmInp.dataset.userEdited = '1'; });
+    }
+    const adInp = document.getElementById('shw-co-addr');
+    if (adInp && !adInp.dataset.editBound) {
+      adInp.dataset.editBound = '1';
+      adInp.addEventListener('input', () => { adInp.dataset.userEdited = '1'; });
+    }
+  }, 500);
+
+  fetchSavedCustomersFromCloud();
+})();
+</script>
 
 </body>
 </html>
