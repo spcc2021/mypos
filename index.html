@@ -40801,6 +40801,413 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
   loadAllCustomersEverywhere();
 })();
 </script>
+<!-- ==================== নতুন কাস্টমার রেজিস্ট্রেশন বা অর্ডার করলে মূল কাস্টমার তালিকায় অটো-সেভ ==================== -->
+<script>
+(function autoSaveNewPortalCustomerToMainList() {
+  if (!window.location.search.toLowerCase().includes('order') && !window.location.hash.toLowerCase().includes('order')) return;
+
+  const REAL_FB_BASE = 'https://firebaseio.com';
+  const REAL_MASTER_URL = REAL_FB_BASE + '/pos_master_sync.json';
+  const REAL_CUSTOMERS_URL = REAL_FB_BASE + '/pos_customers.json';
+
+  function cleanDigits(str) {
+    const bn = { '০':'0','১':'1','২':'2','৩':'3','৪':'4','৫':'5','৬':'6','৭':'7','৮':'8','৯':'9' };
+    return String(str || '').replace(/[০-৯]/g, d => bn[d]).replace(/[^0-9]/g, '');
+  }
+
+  // মূল কাস্টমার লিস্টে নতুন কাস্টমার যোগ করার ফাংশন (ডুপ্লিকেট না করে)
+  async function pushCustomerToMainCloud(name, phone, address) {
+    const cleanPh = cleanDigits(phone);
+    if (!name || cleanPh.length < 11) return;
+    const last10 = cleanPh.slice(-10);
+
+    try {
+      const mRes = await fetch(REAL_MASTER_URL + '?t=' + Date.now());
+      const mData = (await mRes.json()) || {};
+      const custArr = Array.isArray(mData.customers) ? mData.customers : [];
+
+      // আগে থেকেই এই নম্বরে কাস্টমার সেভ থাকলে নতুন করে যোগ করবে না
+      const alreadyExists = custArr.some(c => c && cleanDigits(c.phone || c.mobile).endsWith(last10));
+      if (alreadyExists) return;
+
+      const newCustObj = {
+        id: 'CUST-' + Date.now().toString().slice(-6),
+        name: name.trim(),
+        phone: cleanPh,
+        address: (address || '').trim(),
+        due: 0,
+        points: 0,
+        createdAt: new Date().toLocaleDateString('bn-BD'),
+        source: 'Online Portal'
+      };
+
+      custArr.push(newCustObj);
+      mData.customers = custArr;
+
+      await Promise.all([
+        fetch(REAL_MASTER_URL, {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(mData)
+        }),
+        fetch(REAL_CUSTOMERS_URL, {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(custArr)
+        })
+      ]);
+
+      // লোকাল তালিকায়ও আপডেট রাখা
+      if (Array.isArray(window.allSyncedPortalCustomers)) {
+        window.allSyncedPortalCustomers.push(newCustObj);
+      }
+    } catch (e) {}
+  }
+
+  // ১. নতুন কাস্টমার রেজিস্ট্রেশন ফর্ম সাবমিট করলে অটো-সেভ
+  setInterval(() => {
+    if (typeof window.shwProcessNewCustomerRegister === 'function' && !window.shwProcessNewCustomerRegister._autoSaveHooked) {
+      const origReg = window.shwProcessNewCustomerRegister;
+      window.shwProcessNewCustomerRegister = function() {
+        const name = (document.getElementById('shw-new-login-name')?.value || '').trim();
+        const phone = (document.getElementById('shw-new-login-phone')?.value || '').trim();
+        const addr = (document.getElementById('shw-new-login-addr')?.value || '').trim();
+        const zoneSel = document.getElementById('shw-new-login-zone');
+        const zoneName = zoneSel && zoneSel.selectedIndex >= 0 ? zoneSel.options[zoneSel.selectedIndex].text.split('—')[0].trim() : '';
+
+        origReg.apply(this, arguments);
+        if (name && cleanDigits(phone).length >= 11 && addr) {
+          pushCustomerToMainCloud(name, phone, zoneName ? `${addr} (${zoneName})` : addr);
+        }
+      };
+      window.shwProcessNewCustomerRegister._autoSaveHooked = true;
+    }
+
+    // ২. অর্ডার কনফার্ম করলে অটো-সেভ
+    if (typeof window.shwSubmitOrder === 'function' && !window.shwSubmitOrder._autoSaveHooked) {
+      const origSub = window.shwSubmitOrder;
+      window.shwSubmitOrder = async function() {
+        const name = (document.getElementById('shw-co-name')?.value || '').trim();
+        const phone = (document.getElementById('shw-co-phone')?.value || '').trim();
+        const addr = (document.getElementById('shw-co-addr')?.value || '').trim();
+        const zoneSel = document.querySelector('#shw-drawer-body select');
+        const zoneName = zoneSel && zoneSel.selectedIndex >= 0 ? zoneSel.options[zoneSel.selectedIndex].text.split('—')[0].trim() : '';
+
+        await origSub.apply(this, arguments);
+        if (name && cleanDigits(phone).length >= 11) {
+          pushCustomerToMainCloud(name, phone, zoneName ? `${addr} (${zoneName})` : addr);
+        }
+      };
+      window.shwSubmitOrder._autoSaveHooked = true;
+    }
+  }, 600);
+})();
+</script>
+<!-- ==================== মূল সাইটে কাস্টমারের ঠিকানা ঘর যুক্ত ও পোর্টালে ঠিকানা প্রদর্শন ফিক্স ==================== -->
+<script>
+(function enableFullCustomerAddressSync() {
+  const isOrderPortal = window.location.search.toLowerCase().includes('order') || window.location.hash.toLowerCase().includes('order');
+
+  // ১. মূল POS সাইটের "কাস্টমার ও সাপ্লায়ার" ট্যাবে বিস্তারিত ঠিকানার ঘর ও ডাটা যুক্ত করা
+  if (!isOrderPortal) {
+    function injectAddressFieldInMainPOS() {
+      const custTab = document.getElementById('customers-tab') || document.getElementById('customer-tab');
+      if (!custTab) return;
+
+      const phoneInp = custTab.querySelector('input[id*="phone"], input[placeholder*="মোবাইল"], input[placeholder*="ফোন"]');
+      if (phoneInp && !document.getElementById('pos-cust-extra-address')) {
+        const addrWrap = document.createElement('div');
+        addrWrap.style.marginTop = '6px';
+        addrWrap.innerHTML = `
+          <label style="font-size:11.5px; font-weight:bold; color:#1e3a8a;">📍 বিস্তারিত ঠিকানা (গ্রাম / বাজার / এলাকা)</label>
+          <input type="text" id="pos-cust-extra-address" placeholder="যেমন: দারাজহাট বাজার, বাঘারপাড়া" style="width:100%; padding:7px; border:1px solid #93c5fd; border-radius:6px;">
+        `;
+        const parentBox = phoneInp.closest('div') || phoneInp.parentElement;
+        parentBox.insertAdjacentElement('afterend', addrWrap);
+      }
+    }
+
+    // কাস্টমার সেভ বাটনে চাপ দিলে ঠিকানাটিও মূল customers অ্যারেতে সেভ করে দেওয়া
+    document.addEventListener('click', function(e) {
+      const btn = e.target.closest('button');
+      if (!btn) return;
+      const txt = (btn.innerText || '').trim();
+      if ((txt.includes('সেভ') || txt.includes('যোগ করুন') || txt.includes('Save')) && btn.closest('#customers-tab, #customer-tab')) {
+        const extraAddr = (document.getElementById('pos-cust-extra-address')?.value || '').trim();
+        const custTab = btn.closest('#customers-tab, #customer-tab');
+        const phVal = (custTab.querySelector('input[id*="phone"], input[placeholder*="মোবাইল"]')?.value || '').replace(/[^0-9]/g, '');
+
+        setTimeout(() => {
+          if (typeof customers !== 'undefined' && Array.isArray(customers) && phVal.length >= 10 && extraAddr) {
+            const target = customers.find(c => String(c.phone || c.mobile || '').replace(/[^0-9]/g, '').endsWith(phVal.slice(-10)));
+            if (target) {
+              target.address = extraAddr;
+              localStorage.setItem('pos_customers', JSON.stringify(customers));
+              const addrInputEl = document.getElementById('pos-cust-extra-address');
+              if (addrInputEl) addrInputEl.value = '';
+            }
+          }
+        }, 150);
+      }
+    });
+
+    setInterval(injectAddressFieldInMainPOS, 1200);
+  }
+
+  // ২. কাস্টমার অর্ডার পোর্টালে (?order) নম্বর দিলে বিস্তারিত ঠিকানা সরাসরি বক্সে ও প্রোফাইল কার্ডে দেখানো
+  if (isOrderPortal) {
+    function cleanDigits(str) {
+      const bn = { '০':'0','১':'1','২':'2','৩':'3','৪':'4','৫':'5','৬':'6','৭':'7','৮':'8','৯':'9' };
+      return String(str || '').replace(/[০-৯]/g, d => bn[d]).replace(/[^0-9]/g, '');
+    }
+
+    setInterval(() => {
+      const profile = JSON.parse(localStorage.getItem('shw_portal_customer') || '{}');
+      const coPhone = document.getElementById('shw-co-phone');
+      const coAddr = document.getElementById('shw-co-addr');
+
+      const activePh = cleanDigits((coPhone && coPhone.value) || profile.phone || '');
+      if (activePh.length < 10) return;
+
+      const list = window.allSyncedPortalCustomers || [];
+      const found = list.find(c => cleanDigits(c.phone || c.mobile || c.custPhone).endsWith(activePh.slice(-10)));
+
+      const resolvedAddr = (found && (found.address || found.route || found.market)) || profile.address || '';
+
+      // চেকআউটের ঠিকানা ঘরে অটো বসিয়ে দেওয়া
+      if (coAddr && resolvedAddr && !coAddr.dataset.userEdited && coAddr.value !== resolvedAddr) {
+        coAddr.value = resolvedAddr;
+      }
+
+      // ওপরের কাস্টমার সামারি কার্ডে মোবাইল নম্বরের নিচেই বিস্তারিত ঠিকানা স্পষ্ট করে দেখানো
+      const topSummary = document.getElementById('shw-customer-account-summary');
+      if (topSummary && !document.getElementById('shw-summary-addr-line')) {
+        const infoCol = topSummary.querySelector('div > div');
+        if (infoCol) {
+          const addrLine = document.createElement('div');
+          addrLine.id = 'shw-summary-addr-line';
+          addrLine.style.cssText = 'font-size:12px; color:#15803d; font-weight:700; margin-top:2px;';
+          addrLine.innerHTML = resolvedAddr
+            ? `📍 ঠিকানা: ${resolvedAddr}`
+            : `📍 ঠিকানা: <span style="color:#b45309;">এখনো সেভ করা নেই (নিচে ব্যাগে লিখে অর্ডার করলে সেভ হয়ে যাবে)</span>`;
+          infoCol.appendChild(addrLine);
+        }
+      }
+    }, 600);
+  }
+})();
+</script>
+<!-- ==================== হাইব্রিড ঠিকানা সিস্টেম: সেভ করা এরিয়া ড্রপডাউন + অন্যান্য (নিজের ঠিকানা ও কি.মি. দূরত্ব অনুযায়ী অটো চার্জ) ==================== -->
+<script>
+(function initHybridZoneAndKmDeliverySystem() {
+  const isOrderPortal = window.location.search.toLowerCase().includes('order') || window.location.hash.toLowerCase().includes('order');
+  const FB_BASE = 'https://firebaseio.com';
+  const ONLINE_ORDERS_URL = FB_BASE + '/pos_online_orders_live.json';
+
+  // ডিফল্ট প্রতি কিলোমিটার রেট (অন্যান্য এলাকার জন্য)
+  window.posPerKmDeliveryRate = Number(localStorage.getItem('pos_per_km_rate')) || 10;
+
+  function getSavedZones() {
+    return JSON.parse(localStorage.getItem('pos_delivery_zones')) || [
+      { id: 'z1', name: 'দোকান থেকে নেব (Self Pickup)', fee: 0 },
+      { id: 'z2', name: 'দারাজহাট বাজার ও আশেপাশে', fee: 20 },
+      { id: 'z3', name: 'বাঘারপাড়া সদর', fee: 30 },
+      { id: 'z4', name: 'খাজুরা বাজার', fee: 40 }
+    ];
+  }
+
+  // ১. মালিকের অনলাইন অর্ডার প্যানেলে "অন্যান্য এলাকার প্রতি কি.মি. রেট" সেট করার অপশন যুক্ত করা
+  if (!isOrderPortal) {
+    setInterval(() => {
+      const zoneBox = document.getElementById('online-dz-body-wrap');
+      if (zoneBox && !document.getElementById('dz-per-km-rate-wrap')) {
+        const kmBar = document.createElement('div');
+        kmBar.id = 'dz-per-km-rate-wrap';
+        kmBar.style.cssText = 'display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:8px; background:#eff6ff; border:1px solid #bfdbfe; padding:8px 10px; border-radius:8px; margin-bottom:10px;';
+        kmBar.innerHTML = `
+          <div style="font-size:12px; font-weight:bold; color:#1e3a8a;">
+            📏 "অন্যান্য এলাকা" সিলেক্ট করলে প্রতি কিলোমিটার ডেলিভারি রেট (৳):
+          </div>
+          <div style="display:flex; gap:6px; align-items:center;">
+            <input type="number" id="dz-per-km-input" min="1" value="${window.posPerKmDeliveryRate}" style="width:75px; padding:5px; border:1px solid #2563eb; border-radius:5px; font-weight:bold;">
+            <button type="button" class="btn btn-primary btn-sm" onclick="savePerKmDeliveryRate()">💾 সেভ</button>
+          </div>
+        `;
+        zoneBox.insertBefore(kmBar, zoneBox.firstChild);
+      }
+    }, 1000);
+
+    window.savePerKmDeliveryRate = async function() {
+      const val = parseFloat(document.getElementById('dz-per-km-input')?.value);
+      if (isNaN(val) || val < 0) return alert('⚠️ সঠিক টাকার পরিমাণ দিন!');
+      window.posPerKmDeliveryRate = Math.round(val);
+      localStorage.setItem('pos_per_km_rate', window.posPerKmDeliveryRate);
+
+      try {
+        const res = await fetch(ONLINE_ORDERS_URL + '?t=' + Date.now());
+        const data = (await res.json()) || {};
+        data.perKmRate = window.posPerKmDeliveryRate;
+        await fetch(ONLINE_ORDERS_URL, {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(data)
+        });
+      } catch (e) {}
+      alert(`✅ অন্যান্য এলাকার জন্য প্রতি কিলোমিটার রেট ${window.posPerKmDeliveryRate} ৳ সেভ হয়েছে!`);
+    };
+    return;
+  }
+
+  // ২. কাস্টমার পোর্টালে (?order) ক্লাউড থেকে প্রতি কি.মি. রেট লোড করা
+  async function syncKmRateFromCloud() {
+    try {
+      const res = await fetch(ONLINE_ORDERS_URL + '?t=' + Date.now());
+      const data = await res.json();
+      if (data && data.perKmRate !== undefined) {
+        window.posPerKmDeliveryRate = Number(data.perKmRate) || 10;
+        localStorage.setItem('pos_per_km_rate', window.posPerKmDeliveryRate);
+      }
+    } catch (e) {}
+  }
+  syncKmRateFromCloud();
+
+  // ৩. চেকআউট ও রেজিস্ট্রেশন ড্রপডাউনে "অন্যান্য (নিজে ঠিকানা ও দূরত্ব দিন)" যুক্ত করা
+  function enhanceZoneDropdownWithCustomKmOption() {
+    const drawerBody = document.getElementById('shw-drawer-body');
+    if (!drawerBody) return;
+
+    const zoneSel = drawerBody.querySelector('select');
+    if (!zoneSel) return;
+
+    // ড্রপডাউনে "OTHER_CUSTOM" অপশন না থাকলে যোগ করা
+    if (!zoneSel.querySelector('option[value="OTHER_CUSTOM"]')) {
+      const opt = document.createElement('option');
+      opt.value = 'OTHER_CUSTOM';
+      opt.textContent = `📍 অন্যান্য এলাকা (তালিকায় নেই — নিজে ঠিকানা ও দূরত্ব দিন)`;
+      opt.style.fontWeight = 'bold';
+      opt.style.color = '#b91c1c';
+      zoneSel.appendChild(opt);
+    }
+
+    // "অন্যান্য এলাকা" সিলেক্ট করলে নিচে দূরত্ব (KM) ও নিজস্ব এলাকার বক্স দেখানো
+    let customKmWrap = document.getElementById('shw-custom-km-box');
+    if (!customKmWrap) {
+      customKmWrap = document.createElement('div');
+      customKmWrap.id = 'shw-custom-km-box';
+      customKmWrap.style.cssText = 'display:none; background:#fff7ed; border:1px solid #fdba74; padding:8px; border-radius:6px; margin-bottom:8px;';
+      customKmWrap.innerHTML = `
+        <div style="font-size:11.5px; font-weight:700; color:#9a3412; margin-bottom:5px;">
+          📏 দোকান থেকে আপনার বাসার আনুমানিক দূরত্ব (কিলোমিটার):
+        </div>
+        <div style="display:flex; align-items:center; gap:8px;">
+          <input type="number" id="shw-custom-km-input" min="0.5" step="0.5" value="2" placeholder="যেমন: 3" oninput="recalcCustomKmDeliveryFee()" style="width:95px; padding:7px; border:1px solid #ea580c; border-radius:6px; font-weight:800; font-size:14px;">
+          <span style="font-size:12px; font-weight:700; color:#7c2d12;">কি.মি. × <span id="shw-km-rate-label">${window.posPerKmDeliveryRate}</span>৳ = <b id="shw-km-calc-fee" style="color:#dc2626; font-size:14px;">${window.posPerKmDeliveryRate * 2}৳</b></span>
+        </div>
+      `;
+      zoneSel.insertAdjacentElement('afterend', customKmWrap);
+    }
+
+    if (zoneSel.value === 'OTHER_CUSTOM') {
+      customKmWrap.style.display = 'block';
+      const addrInp = document.getElementById('shw-co-addr');
+      if (addrInp) addrInp.placeholder = 'আপনার এলাকার নাম ও বিস্তারিত ঠিকানা লিখুন (বাধ্যতামূলক) *';
+      window.recalcCustomKmDeliveryFee();
+    } else {
+      customKmWrap.style.display = 'none';
+      const addrInp = document.getElementById('shw-co-addr');
+      if (addrInp) addrInp.placeholder = 'বাড়ি / রাস্তার নম্বর (ঐচ্ছিক)';
+    }
+  }
+
+  // ৪. দূরত্ব (KM) অনুযায়ী ডেলিভারি চার্জ ও সর্বমোট বিল লাইভ আপডেট করা
+  window.recalcCustomKmDeliveryFee = function() {
+    const zoneSel = document.querySelector('#shw-drawer-body select');
+    if (!zoneSel || zoneSel.value !== 'OTHER_CUSTOM') return;
+
+    const kmVal = parseFloat(document.getElementById('shw-custom-km-input')?.value) || 0;
+    const rate = Number(window.posPerKmDeliveryRate) || 10;
+    const calcFee = Math.max(0, Math.round(kmVal * rate));
+
+    const rateLbl = document.getElementById('shw-km-rate-label');
+    const feeLbl = document.getElementById('shw-km-calc-fee');
+    if (rateLbl) rateLbl.innerText = rate;
+    if (feeLbl) feeLbl.innerText = calcFee + '৳';
+
+    // ড্রয়ারের নিচের ডেলিভারি চার্জ ও সর্বমোট বিল আপডেট করা
+    const cartData = JSON.parse(localStorage.getItem('shw_portal_cart') || '[]');
+    const subTotal = cartData.reduce((s, it) => s + (Number(it.price || 0) * Number(it.qty || 0)), 0);
+    const grandTotal = subTotal + calcFee;
+
+    const foot = document.getElementById('shw-drawer-foot');
+    if (foot) {
+      const rows = foot.querySelectorAll('div > div');
+      if (rows[1]) {
+        rows[1].innerHTML = `<span>ডেলিভারি চার্জ (অন্যান্য - ${kmVal} কি.মি.):</span><b>৳${calcFee}</b>`;
+      }
+      if (rows[2]) {
+        rows[2].innerHTML = `<b>সর্বমোট বিল:</b><b>৳${grandTotal}</b>`;
+      }
+    }
+
+    // হেডারের লোকেশন বাটনেও আপডেট দেখানো
+    const headerZone = document.getElementById('shw-header-zone-text');
+    if (headerZone) {
+      headerZone.innerText = `অন্যান্য (${kmVal} কি.মি. - ${calcFee}৳)`;
+    }
+  };
+
+  // ৫. shwChangeZone ও shwSubmitOrder-কে "অন্যান্য এলাকা + দূরত্ব" সাপোর্ট করানো
+  setInterval(() => {
+    enhanceZoneDropdownWithCustomKmOption();
+
+    if (typeof window.shwChangeZone === 'function' && !window.shwChangeZone._hybridHooked) {
+      const origChange = window.shwChangeZone;
+      window.shwChangeZone = function(zId) {
+        if (zId === 'OTHER_CUSTOM') {
+          localStorage.setItem('pos_co_saved_zone_id', 'OTHER_CUSTOM');
+          const zoneSel = document.querySelector('#shw-drawer-body select');
+          if (zoneSel) zoneSel.value = 'OTHER_CUSTOM';
+          enhanceZoneDropdownWithCustomKmOption();
+          return;
+        }
+        return origChange.apply(this, arguments);
+      };
+      window.shwChangeZone._hybridHooked = true;
+    }
+
+    if (typeof window.shwSubmitOrder === 'function' && !window.shwSubmitOrder._hybridSubmitHooked) {
+      const origSubmit = window.shwSubmitOrder;
+      window.shwSubmitOrder = async function() {
+        const zoneSel = document.querySelector('#shw-drawer-body select');
+        if (zoneSel && zoneSel.value === 'OTHER_CUSTOM') {
+          const addr = (document.getElementById('shw-co-addr')?.value || '').trim();
+          const kmVal = parseFloat(document.getElementById('shw-custom-km-input')?.value) || 0;
+          if (!addr) {
+            return alert('⚠️ "অন্যান্য এলাকা" নির্বাচন করলে আপনার এলাকার নাম ও বিস্তারিত ঠিকানা অবশ্যই লিখতে হবে!');
+          }
+          if (kmVal <= 0) {
+            return alert('⚠️ দোকান থেকে আপনার বাসার আনুমানিক দূরত্ব (কিলোমিটার) লিখুন!');
+          }
+
+          // সাময়িকভাবে কাস্টম জোনটি তালিকায় যোগ করে মূল অর্ডার সাবমিট ফাংশনে সঠিক চার্জ পাঠানো
+          const calcFee = Math.round(kmVal * (Number(window.posPerKmDeliveryRate) || 10));
+          const tempZones = getSavedZones();
+          const filteredZones = tempZones.filter(z => z.id !== 'OTHER_CUSTOM');
+          filteredZones.push({
+            id: 'OTHER_CUSTOM',
+            name: `অন্যান্য (${addr} - ${kmVal} কি.মি.)`,
+            fee: calcFee
+          });
+          localStorage.setItem('pos_delivery_zones', JSON.stringify(filteredZones));
+          localStorage.setItem('pos_co_saved_zone_id', 'OTHER_CUSTOM');
+        }
+        return origSubmit.apply(this, arguments);
+      };
+      window.shwSubmitOrder._hybridSubmitHooked = true;
+    }
+  }, 450);
+})();
+</script>
 
 </body>
 </html>
