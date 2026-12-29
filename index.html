@@ -41208,6 +41208,39 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
   }, 450);
 })();
 </script>
+<!-- ==================== প্রোফাইল কার্ডেই সরাসরি '✏️ ঠিকানা আপডেট করুন' বাটন ==================== -->
+<script>
+(function addQuickAddressUpdateButton() {
+  if (!window.location.search.toLowerCase().includes('order') && !window.location.hash.toLowerCase().includes('order')) return;
+
+  setInterval(() => {
+    const summaryCard = document.getElementById('shw-customer-account-summary');
+    if (summaryCard && !document.getElementById('shw-quick-edit-addr-btn')) {
+      const btn = document.createElement('button');
+      btn.id = 'shw-quick-edit-addr-btn';
+      btn.type = 'button';
+      btn.innerHTML = '✏️ ঠিকানা আপডেট করুন';
+      btn.style.cssText = 'background:#2563eb; color:#fff; border:none; padding:6px 12px; border-radius:6px; font-size:12px; font-weight:700; cursor:pointer; margin-top:6px;';
+      btn.onclick = function() {
+        const profile = JSON.parse(localStorage.getItem('shw_portal_customer') || '{}');
+        const newAddr = prompt('📍 আপনার নতুন বিস্তারিত ঠিকানা লিখুন (গ্রাম / বাজার / বাড়ি নং):', profile.address || '');
+        if (newAddr === null) return;
+        profile.address = newAddr.trim();
+        localStorage.setItem('shw_portal_customer', JSON.stringify(profile));
+
+        const coAddr = document.getElementById('shw-co-addr');
+        if (coAddr) coAddr.value = profile.address;
+
+        const addrLine = document.getElementById('shw-summary-addr-line');
+        if (addrLine) addrLine.innerHTML = `📍 ঠিকানা: <b>${profile.address || 'দেওয়া নেই'}</b>`;
+        alert('✅ আপনার ঠিকানা সফলভাবে আপডেট হয়েছে!');
+      };
+      const leftCol = summaryCard.querySelector('div > div');
+      if (leftCol) leftCol.appendChild(btn);
+    }
+  }, 700);
+})();
+</script>
 
 </body>
 </html>
