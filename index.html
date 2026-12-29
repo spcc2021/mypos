@@ -42127,149 +42127,129 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
   setInterval(renderLoyaltyButtonsInTable, 600);
 })();
 </script>
-<!-- ==================== আজকের স্পেশাল অফার / নোটিশ পপ-আপ মডাল (প্রথমবার ওপেন/লগইনে বড় করে দেখাবে + ক্রস বাটন) ==================== -->
+<!-- ==================== অর্ডার কনফার্ম এরর ("ইন্টারনেট সংযোগ পরীক্ষা করুন") স্থায়ী সমাধান ==================== -->
 <script>
-(function initSpecialOfferPopupModal() {
-  const FB_HOST = "mysupershoppos-default-rtdb." + "firebaseio.com";
-  const ONLINE_ORDERS_URL = "https://" + FB_HOST + "/pos_online_orders_live.json";
-  const isOrderMode = window.location.search.toLowerCase().includes('order') || window.location.hash.toLowerCase().includes('order');
+(function fixCustomerOrderSubmitFirebaseUrl() {
+  if (!window.location.search.toLowerCase().includes('order') && !window.location.hash.toLowerCase().includes('order')) return;
 
-  // =========================================================================
-  // ১. মূল POS সাইট (?order না থাকলে): নোটিশ ইনপুট ও সেভ বাটনের সাথে সরাসরি সংযোগ
-  // =========================================================================
-  if (!isOrderMode) {
-    function bindAdminNoticeSave() {
-      // আপনার মূল ফাইলে থাকা নোটিশ ইনপুট বক্সটি (id="set-portal-notice" বা placeholder/label দেখে) খুঁজে বের করা
-      const noticeInp =
-        document.getElementById('set-portal-notice') ||
-        document.getElementById('portal-notice-input') ||
-        Array.from(document.querySelectorAll('input[type="text"], textarea')).find(el => {
-          const pTxt = (el.parentElement?.innerText || '') + ' ' + (el.placeholder || '');
-          return pTxt.includes('আজকের স্পেশাল অফার') || pTxt.includes('নোটিশ (খালি রাখলে');
-        });
+  const REAL_FB_HOST = "mysupershoppos-default-rtdb." + "firebaseio.com";
+  const REAL_ONLINE_ORDERS_URL = "https://" + REAL_FB_HOST + "/pos_online_orders_live.json";
 
-      if (!noticeInp || noticeInp.dataset.popupNoticeBound === '1') return;
-      noticeInp.dataset.popupNoticeBound = '1';
+  function applyRealOrderSubmitHandler() {
+    window.shwSubmitOrder = async function() {
+      const name = (document.getElementById('shw-co-name')?.value || '').trim();
+      const phone = (document.getElementById('shw-co-phone')?.value || '').trim();
+      const address = (document.getElementById('shw-co-addr')?.value || '').trim();
 
-      const wrap = noticeInp.closest('div') || noticeInp.parentElement;
-      const saveBtn = wrap ? wrap.querySelector('button') : null;
+      if (!name || !phone) {
+        return alert('⚠️ অর্ডার কনফার্ম করতে আপনার নাম ও মোবাইল নম্বর দিন!');
+      }
 
-      const syncNoticeToCloud = async () => {
-        const val = (noticeInp.value || '').trim();
-        localStorage.setItem('pos_portal_notice', val);
-        try {
-          const res = await fetch(ONLINE_ORDERS_URL + '?t=' + Date.now());
-          const data = (await res.json()) || {};
-          data.notice = val;
-          await fetch(ONLINE_ORDERS_URL, {
-            method: 'PUT',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(data)
-          });
-        } catch (e) {}
+      const cartItems = JSON.parse(localStorage.getItem('shw_portal_cart') || '[]');
+      if (cartItems.length === 0) {
+        return alert('⚠️ আপনার শপিং ব্যাগটি খালি!');
+      }
+
+      // পেমেন্ট মাধ্যম ও TrxID যাচাই
+      const activePayBtn = Array.from(document.querySelectorAll('#shw-drawer-body button')).find(b =>
+        (b.style.background || '').includes('220, 38, 38') ||
+        (b.style.background || '').includes('225, 29, 72') ||
+        (b.style.background || '').includes('234, 88, 12') ||
+        (b.style.background || '').includes('#dc2626') ||
+        (b.style.background || '').includes('#e11d48') ||
+        (b.style.background || '').includes('#ea580c')
+      );
+      let payMethod = 'Cash';
+      if (activePayBtn) {
+        const txt = activePayBtn.innerText || '';
+        if (txt.includes('বিকাশ')) payMethod = 'bKash';
+        else if (txt.includes('নগদ')) payMethod = 'Nagad';
+      }
+
+      let senderNo = '', trxId = '';
+      if (payMethod !== 'Cash') {
+        senderNo = (document.getElementById('shw-pay-sender')?.value || '').trim();
+        trxId = (document.getElementById('shw-pay-trx')?.value || '').trim();
+        if (!senderNo || !trxId) {
+          return alert(`⚠️ ${payMethod} প্রেরক নম্বর এবং TrxID দিন!`);
+        }
+      }
+
+      // নির্বাচিত ডেলিভারি এলাকা ও চার্জ বের করা
+      const zoneSel = document.querySelector('#shw-drawer-body select');
+      const zones = JSON.parse(localStorage.getItem('pos_delivery_zones') || '[]');
+      const selectedZ = zoneSel ? zones.find(z => String(z.id) === String(zoneSel.value)) : zones[0];
+      const zoneName = selectedZ ? selectedZ.name : 'নির্ধারিত এলাকা';
+      const delivFee = selectedZ ? (Number(selectedZ.fee) || 0) : 0;
+
+      const subTotal = cartItems.reduce((s, item) => s + (Number(item.price || 0) * Number(item.qty || 0)), 0);
+      const grandTotal = subTotal + delivFee;
+
+      const newOrder = {
+        id: 'ORD-' + Date.now().toString().slice(-6),
+        date: new Date().toLocaleString('bn-BD'),
+        timestamp: Date.now(),
+        customerName: name,
+        customerPhone: phone,
+        custName: name,
+        custPhone: phone,
+        address: `${zoneName}${address ? ' (' + address + ')' : ''}`,
+        deliveryZone: zoneName,
+        deliveryFee: delivFee,
+        items: cartItems.map(c => ({
+          code: c.code,
+          name: c.name,
+          price: Number(c.price) || 0,
+          qty: Number(c.qty) || 1,
+          total: (Number(c.price) || 0) * (Number(c.qty) || 1)
+        })),
+        subTotal: subTotal,
+        total: grandTotal,
+        paymentMethod: payMethod,
+        senderNumber: senderNo,
+        trxId: trxId,
+        status: 'Pending'
       };
 
-      if (saveBtn) {
-        saveBtn.addEventListener('click', () => setTimeout(syncNoticeToCloud, 150));
+      const confirmBtn = document.querySelector('#shw-drawer-foot button');
+      if (confirmBtn) {
+        confirmBtn.innerText = '⏳ অর্ডার পাঠানো হচ্ছে...';
+        confirmBtn.disabled = true;
       }
-      noticeInp.addEventListener('change', syncNoticeToCloud);
-    }
 
-    setInterval(bindAdminNoticeSave, 800);
-    return;
-  }
+      try {
+        const res = await fetch(REAL_ONLINE_ORDERS_URL + '?t=' + Date.now());
+        const cloudData = (await res.json()) || {};
+        const ordersArr = Array.isArray(cloudData.orders) ? cloudData.orders : [];
+        ordersArr.unshift(newOrder);
+        cloudData.orders = ordersArr;
 
-  // =========================================================================
-  // ২. কাস্টমার পোর্টাল (?order): পপ-আপ নোটিশ দেখানো + ক্রস বাটন + লগআউটে রিসেট
-  // =========================================================================
-  // আগের চিকন হলুদ বার থাকলে তা সরিয়ে দেওয়া (কারণ এখন বড় পপ-আপ দেখাবে)
-  setInterval(() => {
-    const oldBar = document.getElementById('shw-special-offer-notice-bar') || document.getElementById('shw-live-notice-banner');
-    if (oldBar) oldBar.remove();
-  }, 500);
+        const putRes = await fetch(REAL_ONLINE_ORDERS_URL, {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(cloudData)
+        });
 
-  // কাস্টমার Sign out / Logout করলে সেশন রিসেট করা যাতে আবার লগইন করলে নোটিশ দেখায়
-  document.addEventListener('click', function(e) {
-    const btn = e.target.closest('button');
-    if (!btn) return;
-    const t = (btn.innerText || '').toLowerCase();
-    if (t.includes('sign out') || t.includes('logout')) {
-      sessionStorage.removeItem('shw_notice_dismissed_this_session');
-    }
-  }, true);
+        if (!putRes.ok) throw new Error('Firebase write failed');
 
-  function showLargeNoticePopup(noticeText) {
-    if (!noticeText || !noticeText.trim()) return;
-    // এই সেশনে ইতিমধ্যে ক্রস দিয়ে বন্ধ করে থাকলে আর দেখাবে না (লগআউট না করা পর্যন্ত)
-    if (sessionStorage.getItem('shw_notice_dismissed_this_session') === '1') return;
-    if (document.getElementById('shw-big-notice-modal')) return;
+        localStorage.setItem('shw_portal_customer', JSON.stringify({ name, phone, address }));
+        localStorage.setItem('shw_portal_cart', '[]');
 
-    const modal = document.createElement('div');
-    modal.id = 'shw-big-notice-modal';
-    modal.style.cssText = 'position:fixed; inset:0; background:rgba(0,0,0,0.68); z-index:9999999; display:flex; align-items:center; justify-content:center; padding:16px; animation: fadeIn 0.2s ease;';
-    modal.innerHTML = `
-      <div style="background:#ffffff; border-radius:16px; width:100%; max-width:460px; overflow:hidden; box-shadow:0 20px 45px rgba(0,0,0,0.35); position:relative; text-align:center; border:3px solid #facc15;">
-        <!-- ওপরের লাল হেডার ও ক্রস বাটন -->
-        <div style="background:linear-gradient(135deg, #dc2626 0%, #991b1b 100%); color:#fff; padding:16px 20px; position:relative;">
-          <button type="button" onclick="dismissShwBigNoticeModal()" title="বন্ধ করুন" style="position:absolute; right:12px; top:12px; width:32px; height:32px; border-radius:50%; border:none; background:rgba(255,255,255,0.22); color:#fff; font-size:18px; font-weight:bold; cursor:pointer; display:flex; align-items:center; justify-content:center;">✕</button>
-          <div style="font-size:34px; margin-bottom:4px;">📢</div>
-          <h3 style="margin:0; font-size:19px; font-weight:800; letter-spacing:0.3px;">আজকের স্পেশাল অফার ও জরুরি নোটিশ</h3>
-        </div>
-
-        <!-- নোটিশের মূল লেখা (বড় ও স্পষ্ট ফন্টে) -->
-        <div style="padding:24px 22px; background:#fffbeb;">
-          <div style="font-size:17px; line-height:1.6; font-weight:700; color:#1f2937; white-space:pre-line;">
-            ${noticeText.trim()}
-          </div>
-        </div>
-
-        <!-- নিচের বাটন -->
-        <div style="padding:14px 20px; background:#ffffff; border-top:1px solid #f3f4f6;">
-          <button type="button" onclick="dismissShwBigNoticeModal()" style="width:100%; background:#dc2626; color:#fff; border:none; padding:11px; border-radius:8px; font-size:15px; font-weight:800; cursor:pointer;">
-            ✅ ঠিক আছে, কেনাকাটা শুরু করুন
-          </button>
-        </div>
-      </div>
-    `;
-
-    document.body.appendChild(modal);
-  }
-
-  window.dismissShwBigNoticeModal = function() {
-    sessionStorage.setItem('shw_notice_dismissed_this_session', '1');
-    const modal = document.getElementById('shw-big-notice-modal');
-    if (modal) modal.remove();
-  };
-
-  // পোর্টাল খোলার সাথে সাথেই ক্লাউড থেকে নোটিশ এনে পপ-আপ দেখানো
-  async function checkAndTriggerNoticePopup() {
-    try {
-      const res = await fetch(ONLINE_ORDERS_URL + '?t=' + Date.now());
-      const data = await res.json();
-      const cloudNotice = (data && data.notice !== undefined) ? String(data.notice || '').trim() : (localStorage.getItem('pos_portal_notice') || '').trim();
-      localStorage.setItem('pos_portal_notice', cloudNotice);
-
-      if (cloudNotice) {
-        showLargeNoticePopup(cloudNotice);
+        if (typeof window.shwToggleCart === 'function') window.shwToggleCart(false);
+        alert(`🎉 ধন্যবাদ ${name}! আপনার অর্ডার (${newOrder.id}) সফলভাবে গৃহীত হয়েছে।`);
+        location.reload();
+      } catch (err) {
+        if (confirmBtn) {
+          confirmBtn.innerText = '✅ অর্ডার কনফার্ম করুন';
+          confirmBtn.disabled = false;
+        }
+        alert('⚠️ অর্ডার পাঠানো যায়নি! অনুগ্রহ করে ইন্টারনেট সংযোগ পরীক্ষা করে আবার চেষ্টা করুন।');
       }
-    } catch (e) {
-      const fallback = (localStorage.getItem('pos_portal_notice') || '').trim();
-      if (fallback) showLargeNoticePopup(fallback);
-    }
-  }
-
-  // পোর্টাল ওপেন হওয়ার ১ সেকেন্ড পর নোটিশ পপ-আপ দেখানো
-  setTimeout(checkAndTriggerNoticePopup, 1000);
-
-  // কাস্টমার নতুন করে Sign in করলে (লগআউটের পর) আবার নোটিশ পপ-আপ দেখানো
-  const origCompleteOld = window.shwCompleteOldCustomerSignIn;
-  if (typeof origCompleteOld === 'function') {
-    window.shwCompleteOldCustomerSignIn = function() {
-      sessionStorage.removeItem('shw_notice_dismissed_this_session');
-      origCompleteOld.apply(this, arguments);
-      setTimeout(checkAndTriggerNoticePopup, 600);
     };
   }
+
+  applyRealOrderSubmitHandler();
+  setInterval(applyRealOrderSubmitHandler, 800);
 })();
 </script>
 
