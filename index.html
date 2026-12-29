@@ -38826,6 +38826,1390 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
   }, 800);
 })();
 </script>
+<!-- ==================== অনলাইন অর্ডার প্যানেলের ভেতরে এলাকা ও ডেলিভারি চার্জ সেটিংস ==================== -->
+<script>
+(function initOnlineOrderPanelDeliveryZones() {
+  const FB_BASE = 'https://firebaseio.com';
+  const ONLINE_ORDERS_URL = FB_BASE + '/pos_online_orders_live.json';
+
+  // ডিফল্ট এলাকা ও ডেলিভারি চার্জ তালিকা
+  window.posDeliveryZones = JSON.parse(localStorage.getItem('pos_delivery_zones')) || [
+    { id: 'z1', name: 'দোকান থেকে নেব (Self Pickup)', fee: 0 },
+    { id: 'z2', name: 'দারাজহাট বাজার ও আশেপাশে', fee: 20 },
+    { id: 'z3', name: 'বাঘারপাড়া সদর', fee: 30 },
+    { id: 'z4', name: 'খাজুরা বাজার', fee: 40 },
+    { id: 'z5', name: 'নারিকেলবাড়িয়া / রায়পুর', fee: 50 },
+    { id: 'z6', name: 'অন্যান্য দূরবর্তী এলাকা', fee: 60 }
+  ];
+
+  // ১. অনলাইন অর্ডার প্যানেল খুঁজে বের করে তার ভেতরে ডেলিভারি এলাকা ও চার্জ বক্স বসানো
+  function mountZoneManagerInsideOnlineOrderPanel() {
+    if (document.getElementById('online-order-delivery-zones-box')) return;
+
+    // অনলাইন অর্ডার প্যানেল বা সেকশন খুঁজে বের করা
+    let targetPanel = document.getElementById('pos-online-orders-panel') ||
+                      document.getElementById('online-orders-tab') ||
+                      document.getElementById('pos-online-order-tab');
+
+    if (!targetPanel) {
+      // শিরোনাম বা লেখা দেখে অনলাইন অর্ডার কন্টেইনার শনাক্ত করা
+      const headings = Array.from(document.querySelectorAll('h2, h3, .card-header'));
+      const matchH = headings.find(el => {
+        const t = (el.textContent || '').trim();
+        return (t.includes('অনলাইন অর্ডার') || t.includes('Online Order')) && !el.closest('#icecream-tab');
+      });
+      if (matchH) {
+        targetPanel = matchH.closest('.tab-content, .card, section, div[id*="order"]') || matchH.parentElement;
+      }
+    }
+
+    if (!targetPanel) return;
+
+    // আগের কিলোমিটার রেট ইনপুট বক্স (set-deliv-rate-km) যদি অনলাইন অর্ডারের ভেতরে থাকে তবে তা লুকিয়ে ফেলা
+    const oldKmRateInp = document.getElementById('set-deliv-rate-km');
+    if (oldKmRateInp) {
+      const oldBox = oldKmRateInp.closest('.card, div[style*="border"]') || oldKmRateInp.parentElement;
+      if (oldBox && targetPanel.contains(oldBox)) {
+        oldBox.style.display = 'none';
+      }
+    }
+
+    const zoneCard = document.createElement('div');
+    zoneCard.id = 'online-order-delivery-zones-box';
+    zoneCard.className = 'card';
+    zoneCard.style.cssText = 'margin-bottom:14px; border-top:4px solid #16a34a; background:#f8fafc;';
+    zoneCard.innerHTML = `
+      <div class="card-header" style="cursor:pointer;" onclick="toggleOnlineZoneAccordion()">
+        <h2 style="color:#15803d; margin:0;">🛵 ডেলিভারি এলাকা ও চার্জ তালিকা (কাস্টমার অর্ডার পোর্টাল)</h2>
+        <button type="button" id="btn-toggle-dz-body" class="btn btn-primary btn-sm">▼ তালিকা খুলুন / বন্ধ করুন</button>
+      </div>
+      <div id="online-dz-body-wrap" style="margin-top:10px;">
+        <div style="display:grid; grid-template-columns: 2fr 1fr auto; gap:8px; margin-bottom:10px; background:#f0fdf4; padding:10px; border-radius:8px; border:1px solid #bbf7d0;">
+          <div>
+            <label style="font-size:11.5px; font-weight:bold;">এলাকা / বাজারের নাম *</label>
+            <input type="text" id="dz-new-name" placeholder="যেমন: দারাজহাট বাজার">
+          </div>
+          <div>
+            <label style="font-size:11.5px; font-weight:bold;">ডেলিভারি চার্জ (৳) *</label>
+            <input type="number" id="dz-new-fee" min="0" value="20" placeholder="0">
+          </div>
+          <div style="display:flex; align-items:flex-end;">
+            <button type="button" class="btn btn-success" style="width:100%;" onclick="addNewDeliveryZone()">➕ যোগ করুন</button>
+          </div>
+        </div>
+        <div style="overflow-x:auto; max-height:230px; overflow-y:auto;">
+          <table style="background:#fff;">
+            <thead>
+              <tr>
+                <th>ক্রম</th>
+                <th>এলাকা / বাজারের নাম</th>
+                <th>ডেলিভারি চার্জ (৳)</th>
+                <th>অ্যাকশন</th>
+              </tr>
+            </thead>
+            <tbody id="delivery-zones-tbody"></tbody>
+          </table>
+        </div>
+      </div>
+    `;
+
+    // অনলাইন অর্ডার প্যানেলের একদম উপরে বসানো
+    const firstChild = targetPanel.firstElementChild;
+    if (firstChild && firstChild.classList && firstChild.classList.contains('card-header')) {
+      firstChild.insertAdjacentElement('afterend', zoneCard);
+    } else {
+      targetPanel.insertBefore(zoneCard, firstChild);
+    }
+
+    renderDeliveryZonesTable();
+  }
+
+  window.toggleOnlineZoneAccordion = function() {
+    const body = document.getElementById('online-dz-body-wrap');
+    if (body) body.style.display = (body.style.display === 'none') ? 'block' : 'none';
+  };
+
+  window.renderDeliveryZonesTable = function() {
+    const tbody = document.getElementById('delivery-zones-tbody');
+    if (!tbody) return;
+
+    if (window.posDeliveryZones.length === 0) {
+      tbody.innerHTML = '<tr><td colspan="4" style="text-align:center; color:#64748b; padding:10px;">কোনো এলাকা যুক্ত করা নেই।</td></tr>';
+      return;
+    }
+
+    tbody.innerHTML = window.posDeliveryZones.map((z, idx) => `
+      <tr>
+        <td><b>${idx + 1}.</b></td>
+        <td><b>${z.name}</b></td>
+        <td style="color:#15803d; font-weight:bold;">${Number(z.fee) === 0 ? 'ফ্রি (০ ৳)' : Number(z.fee) + ' ৳'}</td>
+        <td style="white-space:nowrap;">
+          <button type="button" class="btn btn-primary btn-sm" onclick="editDeliveryZoneFee(${idx})">✏️ চার্জ বদলান</button>
+          <button type="button" class="btn btn-danger btn-sm" onclick="deleteDeliveryZone(${idx})">🗑️</button>
+        </td>
+      </tr>
+    `).join('');
+  };
+
+  window.addNewDeliveryZone = function() {
+    const name = (document.getElementById('dz-new-name')?.value || '').trim();
+    const fee = parseFloat(document.getElementById('dz-new-fee')?.value);
+
+    if (!name || isNaN(fee) || fee < 0) {
+      return alert('⚠️ সঠিক এলাকার নাম এবং ডেলিভারি চার্জ লিখুন!');
+    }
+
+    window.posDeliveryZones.push({
+      id: 'z_' + Date.now(),
+      name: name,
+      fee: Math.round(fee)
+    });
+
+    saveDeliveryZonesAndSync();
+    document.getElementById('dz-new-name').value = '';
+    document.getElementById('dz-new-fee').value = '20';
+    renderDeliveryZonesTable();
+    alert(`✅ "${name}" (চার্জ: ${Math.round(fee)} ৳) অনলাইন অর্ডার তালিকায় যুক্ত হয়েছে!`);
+  };
+
+  window.editDeliveryZoneFee = function(idx) {
+    const z = window.posDeliveryZones[idx];
+    if (!z) return;
+    const newFeeStr = prompt(`"${z.name}" এলাকার নতুন ডেলিভারি চার্জ (৳) লিখুন:`, z.fee);
+    if (newFeeStr === null) return;
+    const newFee = parseFloat(newFeeStr);
+    if (isNaN(newFee) || newFee < 0) return alert('⚠️ সঠিক টাকার পরিমাণ দিন!');
+
+    z.fee = Math.round(newFee);
+    saveDeliveryZonesAndSync();
+    renderDeliveryZonesTable();
+  };
+
+  window.deleteDeliveryZone = function(idx) {
+    const z = window.posDeliveryZones[idx];
+    if (!z || !confirm(`আপনি কি নিশ্চিত "${z.name}" তালিকা থেকে মুছে ফেলতে চান?`)) return;
+    window.posDeliveryZones.splice(idx, 1);
+    saveDeliveryZonesAndSync();
+    renderDeliveryZonesTable();
+  };
+
+  async function saveDeliveryZonesAndSync() {
+    localStorage.setItem('pos_delivery_zones', JSON.stringify(window.posDeliveryZones));
+    syncPortalZoneDropdown();
+
+    if (navigator.onLine) {
+      try {
+        const res = await fetch(ONLINE_ORDERS_URL + '?t=' + Date.now());
+        const cloudData = (await res.json()) || {};
+        cloudData.zones = window.posDeliveryZones;
+        await fetch(ONLINE_ORDERS_URL, {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(cloudData)
+        });
+      } catch (e) {}
+    }
+  }
+
+  // ২. কাস্টমার অর্ডার পোর্টালে (?order) দূরত্ব (KM) ঘরের বদলে এলাকা/বাজার সিলেক্ট ড্রপডাউন বসানো
+  window.syncPortalZoneDropdown = function() {
+    const portal = document.getElementById('pos-customer-order-portal');
+    if (!portal) return;
+
+    const kmInput = portal.querySelector('input[id*="km"], input[id*="dist"], input[placeholder*="কিলোমিটার"], input[placeholder*="দূরত্ব"]');
+    if (kmInput) {
+      const wrapper = kmInput.closest('div') || kmInput.parentElement;
+      if (wrapper && !document.getElementById('co-zone-selector-wrap')) {
+        kmInput.style.display = 'none';
+        const oldLabel = wrapper.querySelector('label');
+        if (oldLabel) oldLabel.style.display = 'none';
+
+        const zoneDiv = document.createElement('div');
+        zoneDiv.id = 'co-zone-selector-wrap';
+        zoneDiv.style.marginBottom = '10px';
+        zoneDiv.innerHTML = `
+          <label style="font-size:13px; font-weight:bold; color:#1e3a8a; display:block; margin-bottom:4px;">📍 আপনার এলাকা / বাজার নির্বাচন করুন *</label>
+          <select id="co-delivery-zone-select" onchange="onCustomerZoneChange()" style="background:#eff6ff; border-color:#2563eb; font-weight:bold;"></select>
+          <div id="co-zone-fee-badge" style="margin-top:6px; font-size:13px; font-weight:bold; color:#15803d;"></div>
+        `;
+        wrapper.insertBefore(zoneDiv, wrapper.firstChild);
+      }
+    }
+
+    const sel = document.getElementById('co-delivery-zone-select');
+    if (!sel) return;
+
+    const prevId = sel.value || localStorage.getItem('pos_co_saved_zone_id') || '';
+    sel.innerHTML = window.posDeliveryZones.map(z =>
+      `<option value="${z.id}" data-fee="${z.fee}" data-name="${z.name}">${z.name} — ${Number(z.fee) === 0 ? 'ফ্রি (০ ৳)' : z.fee + ' ৳'}</option>`
+    ).join('');
+
+    if (prevId && window.posDeliveryZones.some(z => z.id === prevId)) {
+      sel.value = prevId;
+    }
+    onCustomerZoneChange();
+  };
+
+  window.onCustomerZoneChange = function() {
+    const sel = document.getElementById('co-delivery-zone-select');
+    const badge = document.getElementById('co-zone-fee-badge');
+    if (!sel) return;
+
+    const opt = sel.options[sel.selectedIndex];
+    const fee = opt ? (parseFloat(opt.getAttribute('data-fee')) || 0) : 0;
+    const zoneName = opt ? (opt.getAttribute('data-name') || '') : '';
+
+    localStorage.setItem('pos_co_saved_zone_id', sel.value);
+    window.currentSelectedDeliveryZone = { name: zoneName, fee: fee };
+
+    if (badge) {
+      badge.innerHTML = fee === 0
+        ? '✅ ডেলিভারি চার্জ: <b>০ ৳ (দোকান থেকে সংগ্রহ করবেন)</b>'
+        : `🛵 নির্ধারিত ডেলিভারি চার্জ: <b>${fee} ৳</b> (${zoneName})`;
+    }
+
+    const feeDisplay = document.getElementById('co-delivery-fee') || document.getElementById('co-deliv-charge');
+    if (feeDisplay) {
+      if ('value' in feeDisplay) feeDisplay.value = fee;
+      else feeDisplay.innerText = fee + ' ৳';
+    }
+    if (typeof window.recalcCustomerOrderTotal === 'function') window.recalcCustomerOrderTotal();
+    if (typeof window.coRenderCart === 'function') window.coRenderCart();
+  };
+
+  async function loadZonesFromCloud() {
+    if (!navigator.onLine) return;
+    try {
+      const res = await fetch(ONLINE_ORDERS_URL + '?t=' + Date.now());
+      const data = await res.json();
+      if (data && Array.isArray(data.zones) && data.zones.length > 0) {
+        window.posDeliveryZones = data.zones;
+        localStorage.setItem('pos_delivery_zones', JSON.stringify(data.zones));
+        renderDeliveryZonesTable();
+        syncPortalZoneDropdown();
+      }
+    } catch (e) {}
+  }
+
+  // ৩. অনলাইন অর্ডার ট্যাব বা প্যানেল যেকোনো সময় ওপেন হলেই বক্সটি বসিয়ে দেওয়া
+  const domObserver = new MutationObserver(function() {
+    mountZoneManagerInsideOnlineOrderPanel();
+    if (document.getElementById('pos-customer-order-portal') && !document.getElementById('co-zone-selector-wrap')) {
+      syncPortalZoneDropdown();
+    }
+  });
+  domObserver.observe(document.documentElement, { childList: true, subtree: true });
+
+  setTimeout(function() {
+    mountZoneManagerInsideOnlineOrderPanel();
+    syncPortalZoneDropdown();
+    loadZonesFromCloud();
+  }, 1200);
+})();
+</script>
+<!-- ==================== স্থায়ী ও পরিষ্কার বাংলা + ইংরেজি প্রোডাক্ট সার্চ ==================== -->
+<script>
+(function initPermanentDualSearch() {
+  function upgradeBillingSearch() {
+    var searchInput = document.querySelector('input[placeholder*="বারকোড স্ক্যান করুন"], input[placeholder*="পণ্যের নাম লিখুন"]');
+    if (!searchInput || searchInput.dataset.permanentDualReady === '1') return;
+
+    // ইনপুটে থাকা মূল ফাংশনটি বের করা
+    var inlineAttr = searchInput.getAttribute('oninput') || searchInput.getAttribute('onkeyup') || '';
+    var origHandler = searchInput.oninput || searchInput.onkeyup;
+
+    // ইনপুট থেকে মূল ইনলাইন অ্যাট্রিবিউট সরিয়ে আমাদের স্মার্ট হ্যান্ডলার বসানো (যাতে ডাবল ট্রিগার হয়ে চলে না যায়)
+    searchInput.removeAttribute('oninput');
+    searchInput.removeAttribute('onkeyup');
+    searchInput.dataset.permanentDualReady = '1';
+
+    function runSmartDualSearch(eventObj) {
+      var q = (searchInput.value || '').trim().toLowerCase();
+
+      if (typeof products !== 'undefined' && Array.isArray(products) && q.length > 0) {
+        // যে পণ্যগুলোর ইংরেজি নামে (enName/nameEn) ইউজারের লেখা শব্দটি আছে, কিন্তু বাংলা নামে নেই
+        products.forEach(function(p) {
+          if (!p) return;
+          if (p._origCleanName === undefined) {
+            p._origCleanName = p.name || '';
+          }
+          var bnLower = (p._origCleanName || '').toLowerCase();
+          var enLower = (p.enName || p.nameEn || p.englishName || '').toLowerCase();
+
+          // ইংরেজি নামে মিললে অদৃশ্য জিরো-উইডথ স্পেসসহ ইংরেজি নাম যুক্ত রাখা যাতে মূল সার্চ ফাংশন স্থায়ীভাবে খুঁজে পায়
+          if (enLower && bnLower.indexOf(q) === -1 && enLower.indexOf(q) !== -1) {
+            p.name = p._origCleanName + '\u200B ' + (p.enName || p.nameEn || p.englishName);
+          } else {
+            p.name = p._origCleanName;
+          }
+        });
+      } else if (typeof products !== 'undefined' && Array.isArray(products)) {
+        // সার্চ বক্স খালি করলে সব পণ্যের মূল বাংলা নাম ফিরিয়ে আনা
+        products.forEach(function(p) {
+          if (p && p._origCleanName !== undefined) {
+            p.name = p._origCleanName;
+          }
+        });
+      }
+
+      // মূল সফটওয়্যারের আসল সার্চ ফাংশনটি চালানো
+      if (typeof origHandler === 'function') {
+        origHandler.call(searchInput, eventObj);
+      } else if (inlineAttr) {
+        try {
+          new Function('event', inlineAttr).call(searchInput, eventObj);
+        } catch (err) {}
+      }
+    }
+
+    searchInput.addEventListener('input', runSmartDualSearch);
+    searchInput.addEventListener('focus', runSmartDualSearch);
+  }
+
+  // পেজ লোড হওয়ার পর এবং প্রতি ১ সেকেন্ডে নিশ্চিত করা
+  setTimeout(upgradeBillingSearch, 800);
+  setInterval(upgradeBillingSearch, 1500);
+})();
+</script>
+<!-- ==================== স্বপ্ন (SHWAPNO) স্টাইল ই-কমার্স কাস্টমার অর্ডার পোর্টাল (?order) ==================== -->
+<style>
+  #shwapno-style-portal {
+    font-family: 'Segoe UI', Roboto, Arial, sans-serif;
+    background: #f4f5f7;
+    color: #1f2937;
+    min-height: 100vh;
+    margin: 0;
+    padding: 0;
+  }
+  #shwapno-style-portal * { box-sizing: border-box; }
+
+  /* ১. ওপরের লাল হেডার বার */
+  .shw-header {
+    background: #e11d24;
+    color: #ffffff;
+    position: sticky;
+    top: 0;
+    z-index: 9990;
+    box-shadow: 0 2px 8px rgba(0,0,0,0.15);
+  }
+  .shw-header-inner {
+    max-width: 1320px;
+    margin: 0 auto;
+    padding: 10px 16px;
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    flex-wrap: wrap;
+  }
+  .shw-brand {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 20px;
+    font-weight: 800;
+    cursor: pointer;
+    white-space: nowrap;
+    background: #b91c1c;
+    padding: 6px 12px;
+    border-radius: 6px;
+  }
+  .shw-loc-btn {
+    background: rgba(255,255,255,0.14);
+    border: 1px solid rgba(255,255,255,0.45);
+    color: #fff;
+    padding: 8px 12px;
+    border-radius: 6px;
+    font-size: 13px;
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    white-space: nowrap;
+  }
+  .shw-loc-btn:hover { background: rgba(255,255,255,0.25); }
+  .shw-search-wrap {
+    flex: 1;
+    min-width: 220px;
+    display: flex;
+    background: #fff;
+    border-radius: 6px;
+    overflow: hidden;
+    height: 40px;
+  }
+  .shw-search-wrap input {
+    flex: 1;
+    border: none;
+    outline: none;
+    padding: 0 14px;
+    font-size: 14px;
+    color: #111827;
+  }
+  .shw-search-btn {
+    background: #facc15;
+    border: none;
+    width: 48px;
+    cursor: pointer;
+    font-size: 17px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .shw-header-actions {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .shw-pill-btn {
+    background: rgba(0,0,0,0.2);
+    border: 1px solid rgba(255,255,255,0.35);
+    color: #fff;
+    padding: 8px 12px;
+    border-radius: 6px;
+    font-size: 13px;
+    font-weight: 600;
+    cursor: pointer;
+    white-space: nowrap;
+  }
+  .shw-pill-btn:hover { background: rgba(0,0,0,0.35); }
+
+  /* ২. সাব-নেভিগেশন বার */
+  .shw-subnav {
+    background: #ffffff;
+    border-bottom: 1px solid #e5e7eb;
+    font-size: 13px;
+    font-weight: 700;
+  }
+  .shw-subnav-inner {
+    max-width: 1320px;
+    margin: 0 auto;
+    padding: 0 16px;
+    display: flex;
+    align-items: center;
+    gap: 20px;
+    overflow-x: auto;
+    white-space: nowrap;
+  }
+  .shw-cat-toggle {
+    padding: 11px 14px;
+    background: #fef2f2;
+    color: #dc2626;
+    border-right: 1px solid #fee2e2;
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .shw-subnav-link {
+    padding: 11px 4px;
+    color: #374151;
+    cursor: pointer;
+    transition: 0.15s;
+  }
+  .shw-subnav-link:hover, .shw-subnav-link.active { color: #dc2626; }
+
+  /* ৩. মেইন লেআউট (বামপাশে ক্যাটাগরি + ডানপাশে ব্যানার ও প্রোডাক্ট) */
+  .shw-main {
+    max-width: 1320px;
+    margin: 14px auto;
+    padding: 0 16px;
+    display: grid;
+    grid-template-columns: 240px 1fr;
+    gap: 16px;
+  }
+  @media (max-width: 900px) {
+    .shw-main { grid-template-columns: 1fr; }
+    .shw-sidebar { display: none; }
+    .shw-sidebar.mobile-open { display: block; }
+  }
+
+  .shw-sidebar {
+    background: #ffffff;
+    border-radius: 8px;
+    box-shadow: 0 1px 4px rgba(0,0,0,0.06);
+    padding: 8px 0;
+    height: fit-content;
+    position: sticky;
+    top: 108px;
+  }
+  .shw-cat-item {
+    padding: 10px 16px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 14px;
+    color: #374151;
+    cursor: pointer;
+    border-bottom: 1px solid #f3f4f6;
+    transition: 0.15s;
+  }
+  .shw-cat-item:hover, .shw-cat-item.active {
+    background: #fef2f2;
+    color: #dc2626;
+    font-weight: 700;
+  }
+
+  /* ৪. হিরো ব্যানার ও গোল/কার্ড ক্যাটাগরি */
+  .shw-banner {
+    background: linear-gradient(120deg, #e11d24 0%, #991b1b 55%, #f59e0b 100%);
+    border-radius: 10px;
+    padding: 24px 28px;
+    color: #fff;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-bottom: 16px;
+    box-shadow: 0 4px 12px rgba(225,29,36,0.2);
+  }
+  .shw-banner h1 { margin: 0 0 6px; font-size: 26px; font-weight: 800; }
+  .shw-banner p { margin: 0; font-size: 14px; opacity: 0.95; }
+  .shw-banner-badge {
+    background: #facc15;
+    color: #111827;
+    padding: 12px 18px;
+    border-radius: 10px;
+    font-weight: 900;
+    text-align: center;
+    font-size: 18px;
+    box-shadow: 0 4px 10px rgba(0,0,0,0.2);
+  }
+
+  .shw-visual-cats {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(125px, 1fr));
+    gap: 10px;
+    margin-bottom: 20px;
+  }
+  .shw-vcat-card {
+    background: #fff;
+    border-radius: 8px;
+    overflow: hidden;
+    text-align: center;
+    cursor: pointer;
+    border: 1px solid #e5e7eb;
+    transition: 0.2s;
+  }
+  .shw-vcat-card:hover { transform: translateY(-2px); border-color: #dc2626; }
+  .shw-vcat-icon {
+    height: 76px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 38px;
+    background: #fffbeb;
+  }
+  .shw-vcat-label {
+    background: #facc15;
+    color: #111827;
+    font-weight: 700;
+    font-size: 12.5px;
+    padding: 6px 4px;
+  }
+
+  /* ৫. প্রোডাক্ট কার্ড গ্রিড (স্বপ্ন স্টাইল) */
+  .shw-section-title {
+    font-size: 18px;
+    font-weight: 800;
+    text-align: center;
+    margin: 10px 0 14px;
+    color: #111827;
+    letter-spacing: 0.3px;
+  }
+  .shw-prod-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(185px, 1fr));
+    gap: 12px;
+  }
+  .shw-prod-card {
+    background: #ffffff;
+    border: 1px solid #e5e7eb;
+    border-radius: 8px;
+    padding: 12px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    position: relative;
+    transition: 0.2s;
+  }
+  .shw-prod-card:hover {
+    box-shadow: 0 6px 16px rgba(0,0,0,0.09);
+    border-color: #fca5a5;
+  }
+  .shw-badge-top {
+    position: absolute;
+    top: 8px;
+    right: 8px;
+    background: #f59e0b;
+    color: #fff;
+    font-size: 10px;
+    font-weight: 700;
+    padding: 2px 7px;
+    border-radius: 4px;
+  }
+  .shw-prod-img {
+    height: 110px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 52px;
+    margin-bottom: 8px;
+    background: #f9fafb;
+    border-radius: 6px;
+    overflow: hidden;
+  }
+  .shw-prod-img img { max-height: 100%; max-width: 100%; object-fit: contain; }
+  .shw-deliv-tag {
+    font-size: 11px;
+    color: #6b7280;
+    text-align: center;
+    margin-bottom: 4px;
+  }
+  .shw-prod-title {
+    font-size: 13.5px;
+    font-weight: 700;
+    color: #111827;
+    text-align: center;
+    line-height: 1.35;
+    min-height: 36px;
+    margin-bottom: 6px;
+  }
+  .shw-prod-price {
+    text-align: center;
+    font-size: 16px;
+    font-weight: 800;
+    color: #dc2626;
+    margin-bottom: 8px;
+  }
+  .shw-prod-price small { font-size: 11px; color: #6b7280; font-weight: 500; }
+  .shw-add-btn {
+    width: 100%;
+    background: #dc2626;
+    color: #fff;
+    border: none;
+    padding: 8px;
+    border-radius: 20px;
+    font-size: 13px;
+    font-weight: 700;
+    cursor: pointer;
+    transition: 0.15s;
+  }
+  .shw-add-btn:hover { background: #b91c1c; }
+  .shw-qty-box {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    background: #dc2626;
+    color: #fff;
+    border-radius: 20px;
+    padding: 4px 10px;
+    font-weight: 800;
+  }
+  .shw-qty-box button {
+    background: rgba(255,255,255,0.2);
+    border: none;
+    color: #fff;
+    width: 24px;
+    height: 24px;
+    border-radius: 50%;
+    font-weight: 900;
+    cursor: pointer;
+  }
+
+  /* ৬. ডানপাশে ভাসমান লাল ব্যাগ বাটন (0 Items / ৳0) */
+  .shw-floating-bag {
+    position: fixed;
+    right: 0;
+    top: 46%;
+    transform: translateY(-50%);
+    z-index: 9992;
+    background: #dc2626;
+    color: #fff;
+    border-radius: 10px 0 0 10px;
+    box-shadow: -3px 4px 14px rgba(0,0,0,0.25);
+    cursor: pointer;
+    overflow: hidden;
+    text-align: center;
+    width: 76px;
+  }
+  .shw-floating-bag-top { padding: 10px 6px 8px; font-size: 12px; font-weight: 700; }
+  .shw-floating-bag-bottom { background: #111827; padding: 6px; font-size: 13px; font-weight: 800; color: #facc15; }
+
+  /* ৭. স্লাইড-আউট কার্ট ড্রয়ার ও চেকআউট */
+  .shw-drawer-backdrop {
+    display: none;
+    position: fixed;
+    inset: 0;
+    background: rgba(0,0,0,0.5);
+    z-index: 9995;
+  }
+  .shw-cart-drawer {
+    position: fixed;
+    top: 0;
+    right: -420px;
+    width: 100%;
+    max-width: 400px;
+    height: 100vh;
+    background: #fff;
+    z-index: 9996;
+    box-shadow: -4px 0 20px rgba(0,0,0,0.25);
+    display: flex;
+    flex-direction: column;
+    transition: right 0.25s ease;
+  }
+  .shw-cart-drawer.open { right: 0; }
+  .shw-drawer-head {
+    background: #dc2626;
+    color: #fff;
+    padding: 14px 16px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    font-weight: 800;
+  }
+  .shw-drawer-body { flex: 1; overflow-y: auto; padding: 14px; }
+  .shw-drawer-foot { padding: 14px; border-top: 1px solid #e5e7eb; background: #f9fafb; }
+
+  /* ৮. পপ-আপ লগইন মডাল (স্বপ্ন স্টাইল) */
+  .shw-modal-overlay {
+    display: none;
+    position: fixed;
+    inset: 0;
+    background: rgba(0,0,0,0.55);
+    z-index: 9998;
+    align-items: center;
+    justify-content: center;
+    padding: 16px;
+  }
+  .shw-modal-box {
+    background: #fff;
+    border-radius: 12px;
+    width: 100%;
+    max-width: 390px;
+    padding: 24px 20px;
+    position: relative;
+    text-align: center;
+    box-shadow: 0 12px 30px rgba(0,0,0,0.25);
+  }
+  .shw-modal-logo {
+    width: 60px;
+    height: 60px;
+    border-radius: 50%;
+    background: #dc2626;
+    color: #fff;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 26px;
+    margin: -50px auto 12px;
+    border: 4px solid #fff;
+    box-shadow: 0 4px 10px rgba(0,0,0,0.15);
+  }
+  .shw-phone-group {
+    display: flex;
+    align-items: center;
+    border: 1px solid #d1d5db;
+    border-radius: 8px;
+    padding: 8px 12px;
+    margin: 12px 0;
+    gap: 8px;
+  }
+  .shw-phone-group input {
+    border: none;
+    outline: none;
+    flex: 1;
+    font-size: 15px;
+    font-weight: 600;
+  }
+</style>
+
+<script>
+(function initShwapnoStyleCustomerPortal() {
+  // শুধুমাত্র ?order লিংকে ঢুকলেই এই কাস্টমার পোর্টাল চালু হবে
+  const isOrderMode = window.location.search.toLowerCase().includes('order') ||
+                      window.location.hash.toLowerCase().includes('order');
+  if (!isOrderMode) return;
+
+  const FB_BASE = 'https://firebaseio.com';
+  const ONLINE_ORDERS_URL = FB_BASE + '/pos_online_orders_live.json';
+  const MASTER_SYNC_URL = FB_BASE + '/pos_master_sync.json';
+
+  // ডিফল্ট এলাকা ও চার্জ (আগের সেট করা তালিকা থেকে নেবে)
+  let zones = JSON.parse(localStorage.getItem('pos_delivery_zones')) || [
+    { id: 'z1', name: 'দোকান থেকে নেব (Self Pickup)', fee: 0 },
+    { id: 'z2', name: 'দারাজহাট বাজার ও আশেপাশে', fee: 20 },
+    { id: 'z3', name: 'বাঘারপাড়া সদর', fee: 30 },
+    { id: 'z4', name: 'খাজুরা বাজার', fee: 40 }
+  ];
+
+  let portalLang = localStorage.getItem('shw_portal_lang') || 'bn';
+  let activeCategory = 'ALL';
+  let searchQuery = '';
+  let cart = JSON.parse(localStorage.getItem('shw_portal_cart')) || [];
+  let customerProfile = JSON.parse(localStorage.getItem('shw_portal_customer')) || { name: '', phone: '', address: '' };
+  let selectedZoneId = localStorage.getItem('pos_co_saved_zone_id') || (zones[0] ? zones[0].id : '');
+  let payMethod = 'Cash';
+  let allProducts = (typeof products !== 'undefined' && Array.isArray(products)) ? products : [];
+
+  // দোকান সেটিংস থেকে নাম ও বিকাশ/নগদ নম্বর নেওয়া
+  const shopCfg = (typeof shopSettings !== 'undefined') ? shopSettings : (JSON.parse(localStorage.getItem('pos_shop_settings')) || {});
+  const shopName = shopCfg.name || 'বেকিং কর্ণার সুপার শপ';
+  const bkashNumber = shopCfg.bkash || '01557081881';
+  const nagadNumber = shopCfg.nagad || '01557081881';
+
+  // পণ্যের নাম অনুযায়ী অটো আইকন নির্বাচন
+  function getProductEmoji(p) {
+    const t = ((p.name || '') + ' ' + (p.enName || '') + ' ' + (p.category || '')).toLowerCase();
+    if (t.includes('cake') || t.includes('কেক') || t.includes('pastry')) return '🎂';
+    if (t.includes('bread') || t.includes('রুটি') || t.includes('bun')) return '🍞';
+    if (t.includes('biscuit') || t.includes('বিস্কুট') || t.includes('cookie')) return '🍪';
+    if (t.includes('ice') || t.includes('আইসক্রিম') || t.includes('cone')) return '🍨';
+    if (t.includes('egg') || t.includes('ডিম')) return '🥚';
+    if (t.includes('milk') || t.includes('দুধ') || t.includes('dairy')) return '🥛';
+    if (t.includes('tea') || t.includes('চা')) return '🍵';
+    if (t.includes('coffee') || t.includes('কফি')) return '☕';
+    if (t.includes('rice') || t.includes('চাল')) return '🌾';
+    if (t.includes('dal') || t.includes('ডাল')) return '🫘';
+    if (t.includes('oil') || t.includes('তেল')) return '🫗';
+    if (t.includes('sugar') || t.includes('চিনি') || t.includes('salt') || t.includes('লবণ')) return '🧂';
+    if (t.includes('soap') || t.includes('সাবান') || t.includes('shampoo')) return '🧼';
+    if (t.includes('drink') || t.includes('juice') || t.includes('কোক') || t.includes('জুস')) return '🥤';
+    if (t.includes('chocolate') || t.includes('চকলেট')) return '🍫';
+    return '🛍️';
+  }
+
+  // মূল POS স্ক্রিন লুকিয়ে স্বপ্ন-স্টাইল পোর্টাল তৈরি করা
+  function buildShwapnoPortalUI() {
+    Array.from(document.body.children).forEach(el => {
+      if (el.id !== 'shwapno-style-portal') el.style.display = 'none';
+    });
+
+    let root = document.getElementById('shwapno-style-portal');
+    if (!root) {
+      root = document.createElement('div');
+      root.id = 'shwapno-style-portal';
+      document.body.appendChild(root);
+    }
+
+    root.innerHTML = `
+      <!-- ১. লাল হেডার -->
+      <header class="shw-header">
+        <div class="shw-header-inner">
+          <div class="shw-brand" onclick="shwResetHome()">🛒 ${shopName}</div>
+
+          <button type="button" class="shw-loc-btn" onclick="shwOpenZoneModal()">
+            📍 <span id="shw-header-zone-text">এলাকা নির্বাচন করুন</span> ▾
+          </button>
+
+          <div class="shw-search-wrap">
+            <input type="text" id="shw-search-input" placeholder="আপনার প্রয়োজনীয় পণ্য খুঁজুন (বাংলা বা English)..." oninput="shwOnSearch(this.value)">
+            <button type="button" class="shw-search-btn" onclick="shwOnSearch(document.getElementById('shw-search-input').value)">🔍</button>
+          </div>
+
+          <div class="shw-header-actions">
+            <button type="button" class="shw-pill-btn" onclick="shwToggleLang()">
+              ${portalLang === 'bn' ? 'English' : 'বাংলা'}
+            </button>
+            <button type="button" class="shw-pill-btn" id="shw-user-btn" onclick="shwOpenLoginModal()">
+              👤 ${customerProfile.name ? customerProfile.name : 'Sign in / Sign up'}
+            </button>
+          </div>
+        </div>
+      </header>
+
+      <!-- ২. সাব-নেভিগেশন -->
+      <nav class="shw-subnav">
+        <div class="shw-subnav-inner">
+          <div class="shw-cat-toggle" onclick="shwToggleMobileSidebar()">☰ SHOP BY CATEGORY</div>
+          <div class="shw-subnav-link active" onclick="shwSelectCat('ALL', this)">সকল পণ্য (All)</div>
+          <div class="shw-subnav-link" onclick="shwSelectCat('CAKE', this)">🎂 বেকিং ও কেক</div>
+          <div class="shw-subnav-link" onclick="shwSelectCat('ICECREAM', this)">🍨 আইসক্রিম</div>
+          <div class="shw-subnav-link" onclick="shwSelectCat('GROCERY', this)">🌾 মুদি ও রান্নাঘর</div>
+          <div class="shw-subnav-link" onclick="shwSelectCat('BEAUTY', this)">🧼 সাবান ও কসমেটিক্স</div>
+          <div class="shw-subnav-link" onclick="shwOpenMyOrdersModal()">📦 আমার অর্ডারসমূহ</div>
+        </div>
+      </nav>
+
+      <!-- ৩. মেইন কনটেন্ট -->
+      <div class="shw-main">
+        <aside class="shw-sidebar" id="shw-sidebar-cats"></aside>
+
+        <main>
+          <!-- ব্যানার -->
+          <div class="shw-banner">
+            <div>
+              <h1>স্বাগতম ${shopName}-এ!</h1>
+              <p>তাজা বেকিং, জন্মদিনের কেক, আইসক্রিম ও নিত্যপ্রয়োজনীয় সব পণ্য এখন ঘরে বসেই অর্ডার করুন।</p>
+            </div>
+            <div class="shw-banner-badge">দ্রুত হোম<br>ডেলিভারি 🛵</div>
+          </div>
+
+          <!-- ভিজ্যুয়াল ক্যাটাগরি কার্ড -->
+          <div class="shw-visual-cats">
+            <div class="shw-vcat-card" onclick="shwSelectCat('CAKE')"><div class="shw-vcat-icon">🎂</div><div class="shw-vcat-label">Cakes & Baking</div></div>
+            <div class="shw-vcat-card" onclick="shwSelectCat('ICECREAM')"><div class="shw-vcat-icon">🍨</div><div class="shw-vcat-label">Ice Cream</div></div>
+            <div class="shw-vcat-card" onclick="shwSelectCat('GROCERY')"><div class="shw-vcat-icon">🥚</div><div class="shw-vcat-label">Grocery & Eggs</div></div>
+            <div class="shw-vcat-card" onclick="shwSelectCat('DRINKS')"><div class="shw-vcat-icon">🥤</div><div class="shw-vcat-label">Soft Drinks & Tea</div></div>
+            <div class="shw-vcat-card" onclick="shwSelectCat('BEAUTY')"><div class="shw-vcat-icon">🧼</div><div class="shw-vcat-label">Soap & Care</div></div>
+            <div class="shw-vcat-card" onclick="shwSelectCat('ALL')"><div class="shw-vcat-icon">🛒</div><div class="shw-vcat-label">All Products</div></div>
+          </div>
+
+          <div class="shw-section-title" id="shw-grid-heading">RECOMMENDED FOR YOU</div>
+          <div class="shw-prod-grid" id="shw-product-grid"></div>
+        </main>
+      </div>
+
+      <!-- ডানপাশের ভাসমান লাল ব্যাগ -->
+      <div class="shw-floating-bag" onclick="shwToggleCart(true)">
+        <div class="shw-floating-bag-top">🛍️<br><span id="shw-bag-count">0 Items</span></div>
+        <div class="shw-floating-bag-bottom" id="shw-bag-total">৳0</div>
+      </div>
+
+      <!-- স্লাইড-আউট কার্ট ও চেকআউট ড্রয়ার -->
+      <div class="shw-drawer-backdrop" id="shw-drawer-backdrop" onclick="shwToggleCart(false)"></div>
+      <div class="shw-cart-drawer" id="shw-cart-drawer">
+        <div class="shw-drawer-head">
+          <span>🛍️ আপনার শপিং ব্যাগ</span>
+          <button type="button" onclick="shwToggleCart(false)" style="background:none; border:none; color:#fff; font-size:20px; cursor:pointer;">✕</button>
+        </div>
+        <div class="shw-drawer-body" id="shw-drawer-body"></div>
+        <div class="shw-drawer-foot" id="shw-drawer-foot"></div>
+      </div>
+
+      <!-- লগইন / প্রোফাইল পপ-আপ (স্বপ্ন স্টাইল) -->
+      <div class="shw-modal-overlay" id="shw-login-modal">
+        <div class="shw-modal-box">
+          <button type="button" onclick="shwCloseModal('shw-login-modal')" style="position:absolute; right:12px; top:10px; border:none; background:none; font-size:20px; cursor:pointer;">✕</button>
+          <div class="shw-modal-logo">🛒</div>
+          <h3 style="margin:0 0 6px; font-size:17px;">Sign in to get best online experience</h3>
+          <p style="margin:0 0 12px; font-size:12.5px; color:#6b7280;">আপনার নাম, মোবাইল নম্বর ও ঠিকানা একবার সেভ রাখুন</p>
+          <input type="text" id="shw-inp-name" value="${customerProfile.name || ''}" placeholder="আপনার নাম লিখুন *" style="width:100%; padding:10px; border:1px solid #d1d5db; border-radius:8px; margin-bottom:8px;">
+          <div class="shw-phone-group">
+            <span>🇧🇩 +88</span>
+            <input type="tel" id="shw-inp-phone" value="${customerProfile.phone || ''}" placeholder="01XXXXXXXXX *">
+          </div>
+          <input type="text" id="shw-inp-addr" value="${customerProfile.address || ''}" placeholder="বাড়ির ঠিকানা / বাজারের নাম" style="width:100%; padding:10px; border:1px solid #d1d5db; border-radius:8px; margin-bottom:14px;">
+          <button type="button" onclick="shwSaveCustomerProfile()" style="width:100%; background:#dc2626; color:#fff; border:none; padding:11px; border-radius:8px; font-size:15px; font-weight:700; cursor:pointer;">Save & Continue</button>
+        </div>
+      </div>
+
+      <!-- এলাকা নির্বাচন পপ-আপ -->
+      <div class="shw-modal-overlay" id="shw-zone-modal">
+        <div class="shw-modal-box">
+          <button type="button" onclick="shwCloseModal('shw-zone-modal')" style="position:absolute; right:12px; top:10px; border:none; background:none; font-size:20px; cursor:pointer;">✕</button>
+          <h3 style="margin:0 0 10px; color:#dc2626;">📍 আপনার ডেলিভারি এলাকা বেছে নিন</h3>
+          <div id="shw-zone-list-btns" style="display:flex; flex-direction:column; gap:8px; max-height:300px; overflow-y:auto;"></div>
+        </div>
+      </div>
+
+      <!-- আমার অর্ডারসমূহ পপ-আপ -->
+      <div class="shw-modal-overlay" id="shw-orders-modal">
+        <div class="shw-modal-box" style="max-width:480px; text-align:left;">
+          <button type="button" onclick="shwCloseModal('shw-orders-modal')" style="position:absolute; right:12px; top:10px; border:none; background:none; font-size:20px; cursor:pointer;">✕</button>
+          <h3 style="margin:0 0 10px; color:#dc2626;">📦 আপনার সাম্প্রতিক অর্ডারসমূহ</h3>
+          <div id="shw-my-orders-list" style="max-height:340px; overflow-y:auto; font-size:13px;">লোড হচ্ছে...</div>
+        </div>
+      </div>
+    `;
+
+    updateHeaderZoneLabel();
+    renderSidebarCategories();
+    renderProductGrid();
+    renderCartDrawer();
+  }
+
+  function updateHeaderZoneLabel() {
+    const z = zones.find(item => item.id === selectedZoneId) || zones[0];
+    const lbl = document.getElementById('shw-header-zone-text');
+    if (lbl && z) {
+      lbl.innerText = `${z.name} (${Number(z.fee) === 0 ? 'ফ্রি' : z.fee + '৳'})`;
+    }
+  }
+
+  function renderSidebarCategories() {
+    const sb = document.getElementById('shw-sidebar-cats');
+    if (!sb) return;
+
+    const cats = [
+      { id: 'ALL', label: '🛒 সকল পণ্য (All Products)' },
+      { id: 'CAKE', label: '🎂 বেকিং ও কেক (Baking)' },
+      { id: 'ICECREAM', label: '🍨 আইসক্রিম (Ice Cream)' },
+      { id: 'GROCERY', label: '🌾 মুদি ও রান্নাঘর (Food)' },
+      { id: 'DRINKS', label: '🥤 পানীয় ও চা (Drinks)' },
+      { id: 'BEAUTY', label: '🧼 সাবান ও কসমেটিক্স' },
+      { id: 'CLEANING', label: '🧹 হোম ক্লিনিং' }
+    ];
+
+    sb.innerHTML = cats.map(c => `
+      <div class="shw-cat-item ${activeCategory === c.id ? 'active' : ''}" onclick="shwSelectCat('${c.id}')">
+        <span>${c.label}</span>
+        <span>›</span>
+      </div>
+    `).join('');
+  }
+
+  function matchCategoryFilter(p, catId) {
+    if (catId === 'ALL') return true;
+    const text = ((p.name || '') + ' ' + (p.enName || '') + ' ' + (p.category || '')).toLowerCase();
+    if (catId === 'CAKE') return text.includes('cake') || text.includes('কেক') || text.includes('baking') || text.includes('বেকিং') || text.includes('bread');
+    if (catId === 'ICECREAM') return text.includes('ice') || text.includes('আইসক্রিম') || text.includes('cone') || text.includes('chocbar');
+    if (catId === 'DRINKS') return text.includes('drink') || text.includes('tea') || text.includes('চা') || text.includes('juice') || text.includes('কোক') || text.includes('পানি');
+    if (catId === 'BEAUTY') return text.includes('soap') || text.includes('সাবান') || text.includes('shampoo') || text.includes('cream') || text.includes('powder') || text.includes('পাউডার');
+    if (catId === 'CLEANING') return text.includes('dish') || text.includes('ডিশ') || text.includes('detergent') || text.includes('wheel') || text.includes('হুইল') || text.includes('rin');
+    if (catId === 'GROCERY') return !matchCategoryFilter(p, 'BEAUTY') && !matchCategoryFilter(p, 'CLEANING') && !matchCategoryFilter(p, 'ICECREAM');
+    return true;
+  }
+
+  function renderProductGrid() {
+    const grid = document.getElementById('shw-product-grid');
+    if (!grid) return;
+
+    const filtered = allProducts.filter(p => {
+      if (!p) return false;
+      const bn = (p.name || '').toLowerCase();
+      const en = (p.enName || p.nameEn || '').toLowerCase();
+      const code = (p.code || '').toLowerCase();
+      const matchQ = !searchQuery || bn.includes(searchQuery) || en.includes(searchQuery) || code.includes(searchQuery);
+      return matchQ && matchCategoryFilter(p, activeCategory);
+    });
+
+    if (filtered.length === 0) {
+      grid.innerHTML = `<div style="grid-column:1/-1; text-align:center; padding:30px; background:#fff; border-radius:8px; color:#6b7280;">কোনো পণ্য পাওয়া যায়নি। অন্য নাম লিখে খুঁজুন।</div>`;
+      return;
+    }
+
+    grid.innerHTML = filtered.slice(0, 60).map(p => {
+      const pCode = p.code || p.id || p.name;
+      const title = portalLang === 'en' ? (p.enName || p.name) : (p.name || p.enName);
+      const price = parseFloat(p.sellPrice || p.price || 0);
+      const inCart = cart.find(c => c.code === pCode);
+      const imgHtml = p.image ? `<img src="${p.image}" alt="">` : getProductEmoji(p);
+
+      return `
+        <div class="shw-prod-card">
+          <span class="shw-badge-top">Most Picked</span>
+          <div>
+            <div class="shw-prod-img">${imgHtml}</div>
+            <div class="shw-deliv-tag">Delivery 1-2 hours</div>
+            <div class="shw-prod-title">${title}</div>
+          </div>
+          <div>
+            <div class="shw-prod-price">৳${price} <small>Per Piece</small></div>
+            ${inCart ? `
+              <div class="shw-qty-box">
+                <button type="button" onclick="shwUpdateQty('${encodeURIComponent(pCode)}', -1)">−</button>
+                <span>${inCart.qty} in Bag</span>
+                <button type="button" onclick="shwUpdateQty('${encodeURIComponent(pCode)}', 1)">+</button>
+              </div>
+            ` : `
+              <button type="button" class="shw-add-btn" onclick="shwAddToBag('${encodeURIComponent(pCode)}')">+ Add to Bag</button>
+            `}
+          </div>
+        </div>
+      `;
+    }).join('');
+  }
+
+  function renderCartDrawer() {
+    const body = document.getElementById('shw-drawer-body');
+    const foot = document.getElementById('shw-drawer-foot');
+    const countEl = document.getElementById('shw-bag-count');
+    const totalEl = document.getElementById('shw-bag-total');
+
+    const totalQty = cart.reduce((s, item) => s + item.qty, 0);
+    const subTotal = cart.reduce((s, item) => s + (item.price * item.qty), 0);
+    const z = zones.find(item => item.id === selectedZoneId) || zones[0];
+    const delivFee = totalQty > 0 && z ? Number(z.fee) : 0;
+    const grandTotal = subTotal + delivFee;
+
+    if (countEl) countEl.innerText = `${totalQty} Items`;
+    if (totalEl) totalEl.innerText = `৳${subTotal}`;
+    if (!body || !foot) return;
+
+    if (cart.length === 0) {
+      body.innerHTML = `<div style="text-align:center; padding:40px 10px; color:#6b7280;">আপনার শপিং ব্যাগটি খালি। পণ্য যোগ করতে <b>+ Add to Bag</b> বাটনে চাপুন।</div>`;
+      foot.innerHTML = '';
+      return;
+    }
+
+    body.innerHTML = `
+      <div style="margin-bottom:12px;">
+        ${cart.map(item => `
+          <div style="display:flex; justify-content:space-between; align-items:center; padding:8px 0; border-bottom:1px solid #f3f4f6;">
+            <div style="flex:1; padding-right:8px;">
+              <div style="font-weight:700; font-size:13px;">${item.name}</div>
+              <div style="font-size:12px; color:#6b7280;">৳${item.price} × ${item.qty} = <b>৳${item.price * item.qty}</b></div>
+            </div>
+            <div style="display:flex; align-items:center; gap:6px;">
+              <button type="button" onclick="shwUpdateQty('${encodeURIComponent(item.code)}', -1)" style="width:26px; height:26px; border:1px solid #d1d5db; border-radius:4px; background:#fff; cursor:pointer;">−</button>
+              <b>${item.qty}</b>
+              <button type="button" onclick="shwUpdateQty('${encodeURIComponent(item.code)}', 1)" style="width:26px; height:26px; border:1px solid #d1d5db; border-radius:4px; background:#fff; cursor:pointer;">+</button>
+            </div>
+          </div>
+        `).join('')}
+      </div>
+
+      <!-- কাস্টমার ও এলাকা তথ্য -->
+      <div style="background:#f8fafc; padding:10px; border-radius:8px; border:1px solid #e2e8f0; margin-bottom:10px;">
+        <label style="font-size:12px; font-weight:700; display:block; margin-bottom:4px;">📍 ডেলিভারি এলাকা নির্বাচন করুন *</label>
+        <select onchange="shwChangeZone(this.value)" style="width:100%; padding:8px; border-radius:6px; border:1px solid #cbd5e1; margin-bottom:8px; font-weight:600;">
+          ${zones.map(zn => `<option value="${zn.id}" ${zn.id === selectedZoneId ? 'selected' : ''}>${zn.name} — ${Number(zn.fee) === 0 ? 'ফ্রি (০৳)' : zn.fee + '৳'}</option>`).join('')}
+        </select>
+
+        <input type="text" id="shw-co-name" value="${customerProfile.name || ''}" placeholder="আপনার নাম *" style="width:100%; padding:8px; border:1px solid #cbd5e1; border-radius:6px; margin-bottom:6px;">
+        <input type="tel" id="shw-co-phone" value="${customerProfile.phone || ''}" placeholder="মোবাইল নম্বর (01XXXXXXXXX) *" style="width:100%; padding:8px; border:1px solid #cbd5e1; border-radius:6px; margin-bottom:6px;">
+        <input type="text" id="shw-co-addr" value="${customerProfile.address || ''}" placeholder="বিস্তারিত ঠিকানা" style="width:100%; padding:8px; border:1px solid #cbd5e1; border-radius:6px;">
+      </div>
+
+      <!-- পেমেন্ট মাধ্যম (Cash / bKash / Nagad) -->
+      <div style="background:#fff1f2; padding:10px; border-radius:8px; border:1px solid #fecdd3;">
+        <div style="font-size:12.5px; font-weight:700; margin-bottom:6px;">💳 পেমেন্ট মাধ্যম বেছে নিন:</div>
+        <div style="display:grid; grid-template-columns:1fr 1fr 1fr; gap:6px; margin-bottom:8px;">
+          <button type="button" onclick="shwSetPayMethod('Cash')" style="padding:7px; border-radius:6px; border:1px solid #dc2626; background:${payMethod === 'Cash' ? '#dc2626' : '#fff'}; color:${payMethod === 'Cash' ? '#fff' : '#111'}; font-weight:700; cursor:pointer;">💵 ক্যাশ</button>
+          <button type="button" onclick="shwSetPayMethod('bKash')" style="padding:7px; border-radius:6px; border:1px solid #e11d48; background:${payMethod === 'bKash' ? '#e11d48' : '#fff'}; color:${payMethod === 'bKash' ? '#fff' : '#111'}; font-weight:700; cursor:pointer;">📱 বিকাশ</button>
+          <button type="button" onclick="shwSetPayMethod('Nagad')" style="padding:7px; border-radius:6px; border:1px solid #ea580c; background:${payMethod === 'Nagad' ? '#ea580c' : '#fff'}; color:${payMethod === 'Nagad' ? '#fff' : '#111'}; font-weight:700; cursor:pointer;">📲 নগদ</button>
+        </div>
+
+        ${payMethod !== 'Cash' ? `
+          <div style="background:#fff; padding:8px; border-radius:6px; font-size:12px;">
+            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;">
+              <b style="color:#be123c;">${payMethod} নম্বর: ${payMethod === 'bKash' ? bkashNumber : nagadNumber}</b>
+              <button type="button" onclick="navigator.clipboard.writeText('${payMethod === 'bKash' ? bkashNumber : nagadNumber}'); alert('✅ নম্বর কপি হয়েছে!')" style="background:#1e3a8a; color:#fff; border:none; padding:3px 8px; border-radius:4px; font-size:11px; cursor:pointer;">📋 কপি</button>
+            </div>
+            <input type="tel" id="shw-pay-sender" placeholder="যে নম্বর থেকে পাঠিয়েছেন *" style="width:100%; padding:7px; border:1px solid #cbd5e1; border-radius:5px; margin-bottom:5px;">
+            <input type="text" id="shw-pay-trx" placeholder="Transaction ID (TrxID) *" style="width:100%; padding:7px; border:1px solid #cbd5e1; border-radius:5px;">
+          </div>
+        ` : ''}
+      </div>
+    `;
+
+    foot.innerHTML = `
+      <div style="font-size:13px; margin-bottom:8px;">
+        <div style="display:flex; justify-content:space-between;"><span>পণ্যের মোট মূল্য:</span><b>৳${subTotal}</b></div>
+        <div style="display:flex; justify-content:space-between;"><span>ডেলিভারি চার্জ (${z ? z.name : ''}):</span><b>৳${delivFee}</b></div>
+        <div style="display:flex; justify-content:space-between; font-size:16px; color:#dc2626; border-top:1px solid #e5e7eb; padding-top:6px; margin-top:4px;">
+          <b>সর্বমোট বিল:</b><b>৳${grandTotal}</b>
+        </div>
+      </div>
+      <button type="button" onclick="shwSubmitOrder()" style="width:100%; background:#16a34a; color:#fff; border:none; padding:12px; border-radius:8px; font-size:15px; font-weight:800; cursor:pointer;">✅ অর্ডার কনফার্ম করুন</button>
+    `;
+  }
+
+  // ইন্টারঅ্যাক্টিভ ফাংশনসমূহ
+  window.shwAddToBag = function(encCode) {
+    const code = decodeURIComponent(encCode);
+    const p = allProducts.find(item => String(item.code || item.id || item.name) === code);
+    if (!p) return;
+    const existing = cart.find(c => c.code === code);
+    if (existing) existing.qty += 1;
+    else cart.push({ code: code, name: p.name, price: parseFloat(p.sellPrice || p.price || 0), qty: 1 });
+    localStorage.setItem('shw_portal_cart', JSON.stringify(cart));
+    renderProductGrid();
+    renderCartDrawer();
+  };
+
+  window.shwUpdateQty = function(encCode, delta) {
+    const code = decodeURIComponent(encCode);
+    const idx = cart.findIndex(c => c.code === code);
+    if (idx === -1) return;
+    cart[idx].qty += delta;
+    if (cart[idx].qty <= 0) cart.splice(idx, 1);
+    localStorage.setItem('shw_portal_cart', JSON.stringify(cart));
+    renderProductGrid();
+    renderCartDrawer();
+  };
+
+  window.shwSelectCat = function(catId, el) {
+    activeCategory = catId;
+    document.querySelectorAll('.shw-subnav-link').forEach(n => n.classList.remove('active'));
+    if (el) el.classList.add('active');
+    renderSidebarCategories();
+    renderProductGrid();
+  };
+
+  window.shwOnSearch = function(val) {
+    searchQuery = (val || '').trim().toLowerCase();
+    renderProductGrid();
+  };
+
+  window.shwResetHome = function() {
+    activeCategory = 'ALL';
+    searchQuery = '';
+    const inp = document.getElementById('shw-search-input');
+    if (inp) inp.value = '';
+    renderSidebarCategories();
+    renderProductGrid();
+  };
+
+  window.shwToggleLang = function() {
+    portalLang = portalLang === 'bn' ? 'en' : 'bn';
+    localStorage.setItem('shw_portal_lang', portalLang);
+    buildShwapnoPortalUI();
+  };
+
+  window.shwToggleMobileSidebar = function() {
+    const sb = document.getElementById('shw-sidebar-cats');
+    if (sb) sb.classList.toggle('mobile-open');
+  };
+
+  window.shwToggleCart = function(open) {
+    const dr = document.getElementById('shw-cart-drawer');
+    const bd = document.getElementById('shw-drawer-backdrop');
+    if (dr) dr.classList.toggle('open', open);
+    if (bd) bd.style.display = open ? 'block' : 'none';
+  };
+
+  window.shwOpenLoginModal = function() { document.getElementById('shw-login-modal').style.display = 'flex'; };
+  window.shwCloseModal = function(id) { document.getElementById(id).style.display = 'none'; };
+
+  window.shwSaveCustomerProfile = function() {
+    const name = document.getElementById('shw-inp-name').value.trim();
+    const phone = document.getElementById('shw-inp-phone').value.trim();
+    const address = document.getElementById('shw-inp-addr').value.trim();
+    if (!name || !phone) return alert('⚠️ নাম এবং মোবাইল নম্বর অবশ্যই দিন!');
+    customerProfile = { name, phone, address };
+    localStorage.setItem('shw_portal_customer', JSON.stringify(customerProfile));
+    shwCloseModal('shw-login-modal');
+    buildShwapnoPortalUI();
+  };
+
+  window.shwOpenZoneModal = function() {
+    const list = document.getElementById('shw-zone-list-btns');
+    list.innerHTML = zones.map(z => `
+      <button type="button" onclick="shwChangeZone('${z.id}'); shwCloseModal('shw-zone-modal')" style="padding:10px; border:1px solid #e5e7eb; border-radius:8px; background:${z.id === selectedZoneId ? '#fef2f2' : '#fff'}; text-align:left; font-weight:700; cursor:pointer; display:flex; justify-content:space-between;">
+        <span>📍 ${z.name}</span>
+        <span style="color:#dc2626;">${Number(z.fee) === 0 ? 'ফ্রি' : z.fee + ' ৳'}</span>
+      </button>
+    `).join('');
+    document.getElementById('shw-zone-modal').style.display = 'flex';
+  };
+
+  window.shwChangeZone = function(zId) {
+    selectedZoneId = zId;
+    localStorage.setItem('pos_co_saved_zone_id', zId);
+    updateHeaderZoneLabel();
+    renderCartDrawer();
+  };
+
+  window.shwSetPayMethod = function(m) {
+    payMethod = m;
+    renderCartDrawer();
+  };
+
+  window.shwSubmitOrder = async function() {
+    const name = (document.getElementById('shw-co-name')?.value || '').trim();
+    const phone = (document.getElementById('shw-co-phone')?.value || '').trim();
+    const address = (document.getElementById('shw-co-addr')?.value || '').trim();
+    if (!name || !phone) return alert('⚠️ অর্ডার কনফার্ম করতে আপনার নাম ও মোবাইল নম্বর দিন!');
+
+    let senderNo = '', trxId = '';
+    if (payMethod !== 'Cash') {
+      senderNo = (document.getElementById('shw-pay-sender')?.value || '').trim();
+      trxId = (document.getElementById('shw-pay-trx')?.value || '').trim();
+      if (!senderNo || !trxId) return alert(`⚠️ ${payMethod} প্রেরক নম্বর এবং TrxID দিন!`);
+    }
+
+    customerProfile = { name, phone, address };
+    localStorage.setItem('shw_portal_customer', JSON.stringify(customerProfile));
+
+    const z = zones.find(item => item.id === selectedZoneId) || zones[0];
+    const subTotal = cart.reduce((s, item) => s + (item.price * item.qty), 0);
+    const delivFee = z ? Number(z.fee) : 0;
+
+    const newOrder = {
+      id: 'ORD-' + Date.now().toString().slice(-6),
+      date: new Date().toLocaleString('bn-BD'),
+      timestamp: Date.now(),
+      customerName: name,
+      customerPhone: phone,
+      address: `${z ? z.name : ''} ${address ? '(' + address + ')' : ''}`,
+      deliveryZone: z ? z.name : '',
+      deliveryFee: delivFee,
+      items: cart.map(c => ({ code: c.code, name: c.name, price: c.price, qty: c.qty, total: c.price * c.qty })),
+      subTotal: subTotal,
+      total: subTotal + delivFee,
+      paymentMethod: payMethod,
+      senderNumber: senderNo,
+      trxId: trxId,
+      status: 'Pending'
+    };
+
+    try {
+      const res = await fetch(ONLINE_ORDERS_URL + '?t=' + Date.now());
+      const cloudData = (await res.json()) || {};
+      const ordersArr = Array.isArray(cloudData.orders) ? cloudData.orders : [];
+      ordersArr.unshift(newOrder);
+      cloudData.orders = ordersArr;
+
+      await fetch(ONLINE_ORDERS_URL, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(cloudData)
+      });
+
+      cart = [];
+      localStorage.setItem('shw_portal_cart', '[]');
+      shwToggleCart(false);
+      renderProductGrid();
+      renderCartDrawer();
+      alert(`🎉 ধন্যবাদ ${name}! আপনার অর্ডার (${newOrder.id}) সফলভাবে গৃহীত হয়েছে।`);
+    } catch (e) {
+      alert('⚠️ ইন্টারনেট সংযোগ পরীক্ষা করে আবার চেষ্টা করুন!');
+    }
+  };
+
+  window.shwOpenMyOrdersModal = async function() {
+    document.getElementById('shw-orders-modal').style.display = 'flex';
+    const box = document.getElementById('shw-my-orders-list');
+    if (!customerProfile.phone) {
+      box.innerHTML = 'আগে ওপরে <b>Sign in</b> বাটনে ক্লিক করে আপনার মোবাইল নম্বর সেভ করুন।';
+      return;
+    }
+    try {
+      const res = await fetch(ONLINE_ORDERS_URL + '?t=' + Date.now());
+      const cloudData = await res.json();
+      const orders = (cloudData && Array.isArray(cloudData.orders)) ? cloudData.orders : [];
+      const mine = orders.filter(o => (o.customerPhone || '').includes(customerProfile.phone.slice(-8)));
+      if (mine.length === 0) {
+        box.innerHTML = 'আপনার কোনো পূর্ববর্তী অর্ডার পাওয়া যায়নি।';
+        return;
+      }
+      box.innerHTML = mine.slice(0, 15).map(o => `
+        <div style="border:1px solid #e5e7eb; border-radius:8px; padding:10px; margin-bottom:8px;">
+          <div style="display:flex; justify-content:space-between;"><b>${o.id}</b><span style="color:#16a34a; font-weight:700;">${o.status || 'Pending'}</span></div>
+          <div style="font-size:11.5px; color:#6b7280;">${o.date}</div>
+          <div style="margin-top:4px;">মোট বিল: <b>৳${o.total}</b> (${o.paymentMethod})</div>
+        </div>
+      `).join('');
+    } catch (e) {
+      box.innerHTML = 'অর্ডার তথ্য লোড করা যায়নি।';
+    }
+  };
+
+  // ক্লাউড থেকে লাইভ পণ্য ও এলাকা তালিকা লোড করা
+  async function syncPortalLiveData() {
+    try {
+      const [zRes, pRes] = await Promise.all([
+        fetch(ONLINE_ORDERS_URL + '?t=' + Date.now()),
+        allProducts.length === 0 ? fetch(MASTER_SYNC_URL + '?t=' + Date.now()) : Promise.resolve(null)
+      ]);
+      const zData = await zRes.json();
+      if (zData && Array.isArray(zData.zones) && zData.zones.length > 0) {
+        zones = zData.zones;
+        localStorage.setItem('pos_delivery_zones', JSON.stringify(zones));
+      }
+      if (pRes) {
+        const mData = await pRes.json();
+        if (mData && Array.isArray(mData.products)) {
+          allProducts = mData.products;
+        }
+      }
+    } catch (e) {}
+    buildShwapnoPortalUI();
+  }
+
+  buildShwapnoPortalUI();
+  syncPortalLiveData();
+})();
+</script>
 
 </body>
 </html>
