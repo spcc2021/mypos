@@ -42717,7 +42717,6 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
       mData.pos_customer_online_orders = JSON.stringify(cloudData.orders);
       mData.pos_deleted_online_order_ids = JSON.stringify(cloudData.deletedOrderIds);
       mData._lastUpdated = Date.now();
-
       await fetch(URL_MAIN_VAULT, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
@@ -42750,42 +42749,36 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
   }
 })();
 </script>
-<!-- ==================== নিচের ব্যাজ বন্ধ + অযথা সেভ লুপ বন্ধ + ওপরের ব্যাজের সাথে কানেক্ট ==================== -->
+<!-- ==================== নিরাপদ সমাধান: মূল ট্যাব অক্ষত রেখে ব্যাকআপ ব্যাজ আপডেট ও সেভ লুপ বন্ধ ==================== -->
 <style>
-  /* নিচের ভাসমান ব্যাজটি সম্পূর্ণ বন্ধ রাখা */
   #universal-cloud-guard-badge {
     display: none !important;
     visibility: hidden !important;
-    opacity: 0 !important;
   }
 </style>
 
 <script>
-(function connectToTopBackupBadgeAndStopSaveLoop() {
-  // ১. নিচের ভাসমান ব্যাজটি থাকলে DOM থেকে মুছে ফেলা
+(function safeHeaderBackupStatusUpdater() {
   function removeBottomBadge() {
     const b = document.getElementById('universal-cloud-guard-badge');
     if (b) b.remove();
   }
   removeBottomBadge();
 
-  // ২. ওপরের হেডারের আসল সবুজ ব্যাজটির ("☁️ অটো-ব্যাকআপ চালু | লাস্ট আপডেট...") সময় আপডেট করা
-  function updateTopHeaderBackupStatus(customText) {
-    const topBtn = Array.from(document.querySelectorAll('.navbar button, .navbar span, .navbar div')).find(el => {
-      const t = (el.textContent || '').trim();
-      return t.includes('অটো-ব্যাকআপ চালু') || t.includes('লাস্ট আপডেট');
-    });
-    if (!topBtn) return;
+  // শুধুমাত্র নির্দিষ্ট ব্যাকআপ বাটনটিকেই টার্গেট করা (কখনোই .nav-tabs বা ট্যাব ডিভকে স্পর্শ করবে না)
+  function updateOnlyBackupBadge() {
+    const targetBtn = document.getElementById('auto-backup-status-badge') ||
+      Array.from(document.querySelectorAll('.navbar button, .navbar span')).find(el => {
+        if (el.querySelector('button') || el.classList.contains('nav-tabs') || el.classList.contains('nav-btn')) return false;
+        const t = (el.textContent || '').trim();
+        return t.includes('অটো-ব্যাকআপ চালু') || t.includes('লাস্ট আপডেট');
+      });
 
-    if (customText) {
-      topBtn.innerHTML = customText;
-    } else {
-      const nowTime = new Date().toLocaleTimeString('bn-BD', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
-      topBtn.innerHTML = `☁️ অটো-ব্যাকআপ চালু | লাস্ট আপডেট: ${nowTime}`;
-    }
+    if (!targetBtn) return;
+    const nowTime = new Date().toLocaleTimeString('bn-BD', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+    targetBtn.innerHTML = `☁️ অটো-ব্যাকআপ চালু | লাস্ট আপডেট: ${nowTime}`;
   }
 
-  // ৩. একই ডাটা বারবার সেভ হওয়ার লুপ বন্ধ করা (শুধুমাত্র ডাটা সত্যিকার অর্থে বদলালেই ক্লাউডে যাবে)
   let lastSavedDataFingerprint = '';
   const origFetch = window.fetch;
 
@@ -42793,26 +42786,22 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
     const urlStr = String(url || '');
     const method = (options && options.method) ? options.method.toUpperCase() : 'GET';
 
-    // pos_backup_live.json এ PUT রিকোয়েস্ট গেলে আগে চেক করবে ডাটা আসলেই বদলেছে কি না
     if (method === 'PUT' && urlStr.includes('pos_backup_live.json') && options && options.body) {
       try {
         const parsed = JSON.parse(options.body);
-        // _lastUpdated বাদ দিয়ে বাকি আসল ডাটার ফিঙ্গারপ্রিন্ট তৈরি
         const copy = Object.assign({}, parsed);
         delete copy._lastUpdated;
         const currentFingerprint = JSON.stringify(copy);
 
-        // যদি আগের সেভ করা ডাটার সাথে হুবহু মিলে যায়, তবে অযথা বারবার সেভ করবে না
         if (currentFingerprint === lastSavedDataFingerprint) {
           return Promise.resolve(new Response(options.body, { status: 200 }));
         }
         lastSavedDataFingerprint = currentFingerprint;
       } catch (e) {}
 
-      // নতুন ডাটা সেভ হলে ওপরের ব্যাজে আপডেট দেখানো
       return origFetch.apply(this, arguments).then(res => {
         if (res && res.ok) {
-          updateTopHeaderBackupStatus();
+          updateOnlyBackupBadge();
         }
         return res;
       });
