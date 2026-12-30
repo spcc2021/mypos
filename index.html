@@ -43464,6 +43464,129 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
   setInterval(applyCustomerSavedZoneAutomatically, 800);
 })();
 </script>
+<!-- ==================== ০-সেকেন্ড স্থির বাটন + 'বেকিং কর্ণার POS 58mm Ready'-এর পাশে ব্যাকআপ ব্যাজ ==================== -->
+<style>
+  /* লোড হওয়ার সাথে সাথেই মেনুবার ও বাটনগুলোকে একদম স্থির রাখা */
+  .navbar .nav-btn,
+  #nav-btn-icecream-main,
+  #nav-btn-online-orders,
+  #btn-all-functions-tab {
+    transition: none !important;
+    animation: none !important;
+  }
+
+  /* 'বেকিং কর্ণার POS 58mm Ready'-এর পাশে বসানো ব্যাকআপ ব্যাজের ডিজাইন */
+  #brand-cloud-backup-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    background: #065f46;
+    color: #a7f3d0;
+    border: 1px solid #34d399;
+    padding: 3px 10px;
+    border-radius: 14px;
+    font-size: 11.5px;
+    font-weight: 700;
+    margin-left: 8px;
+    vertical-align: middle;
+    white-space: nowrap;
+    box-shadow: 0 1px 4px rgba(0, 0, 0, 0.2);
+  }
+</style>
+
+<script>
+(function placeBackupBesideBrandAndFreezeButtons() {
+  const isPortal = window.location.search.toLowerCase().includes('order') ||
+                   window.location.search.toLowerCase().includes('shop') ||
+                   window.location.search.toLowerCase().includes('ice');
+  if (isPortal) return;
+
+  // ১. ব্যাকআপ ব্যাজটিকে 'বেকিং কর্ণার POS 58mm Ready'-এর ঠিক পাশে বসানো এবং নিচের ট্যাব বার থেকে সরানো
+  function mountBackupBadgeBeside58mm(customStatusText) {
+    const navbar = document.querySelector('.navbar');
+    if (!navbar) return;
+
+    // নীল মেনুবারের ভেতরে পুরোনো ব্যাকআপ ব্যাজ বা বাটন থাকলে সেটিকে লুকিয়ে ফেলা (যাতে ট্যাব বার লম্বা বা নড়াচড়া না করে)
+    Array.from(navbar.querySelectorAll('button, span, div')).forEach(el => {
+      if (el.id === 'brand-cloud-backup-pill' || el.classList.contains('nav-tabs') || el.querySelector('.nav-tabs')) return;
+      const t = (el.textContent || '').trim();
+      if ((t.includes('অটো-ব্যাকআপ চালু') || t.includes('লাস্ট আপডেট:')) && !el.closest('#brand-cloud-backup-pill')) {
+        el.style.display = 'none';
+      }
+    });
+
+    // '58mm Ready' বা 'বেকিং কর্ণার POS' লেখাটি খুঁজে বের করা
+    const brandTargets = Array.from(navbar.querySelectorAll('span, small, div, h1, h2, strong, b'));
+    const readyBadge = brandTargets.find(el => (el.textContent || '').trim().includes('58mm Ready') && el.children.length === 0) ||
+                       brandTargets.find(el => (el.textContent || '').trim().includes('বেকিং কর্ণার POS') && el.children.length <= 2);
+
+    if (!readyBadge) return;
+
+    let pill = document.getElementById('brand-cloud-backup-pill');
+    if (!pill) {
+      pill = document.createElement('span');
+      pill.id = 'brand-cloud-backup-pill';
+      const nowTime = new Date().toLocaleTimeString('bn-BD', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+      pill.innerHTML = customStatusText || `☁️ অটো-ব্যাকআপ চালু | ${nowTime}`;
+      readyBadge.insertAdjacentElement('afterend', pill);
+    } else if (customStatusText) {
+      pill.innerHTML = customStatusText;
+    }
+  }
+
+  // ২. প্রথম ১.৫ সেকেন্ডের মধ্যেই বাটন ও মেনুবারকে স্থির (Freeze) করে দেওয়া যাতে আর দেরি করে না নড়ে
+  function freezeNavbarLayout() {
+    const navTabs = document.querySelector('.navbar .nav-tabs');
+    if (!navTabs) return;
+
+    const iceBtn = document.getElementById('nav-btn-icecream-main');
+    const bakeBtn = Array.from(navTabs.querySelectorAll('.nav-btn')).find(b => (b.innerText || '').includes('বেকিং'));
+    if (iceBtn && bakeBtn && bakeBtn.nextElementSibling !== iceBtn) {
+      navTabs.insertBefore(iceBtn, bakeBtn.nextSibling);
+    }
+
+    // মেনুবারের ভেতরে আর কোনো অপ্রয়োজনীয় DOM পরিবর্তন হতে না দেওয়া
+    if (!navTabs._frozen) {
+      navTabs._frozen = true;
+      const freezeObs = new MutationObserver(() => {
+        const b = document.getElementById('universal-cloud-guard-badge');
+        if (b) b.remove();
+      });
+      freezeObs.observe(navTabs, { childList: true });
+    }
+  }
+
+  // ৩. শুধুমাত্র ক্লাউড ব্যাকআপ সেভ হলেই '58mm Ready'-এর পাশের ব্যাজটি আপডেট হবে
+  const prevFetch = window.fetch;
+  window.fetch = function(url, options) {
+    const urlStr = String(url || '');
+    const method = (options && options.method) ? options.method.toUpperCase() : 'GET';
+
+    if (method === 'PUT' && urlStr.includes('pos_backup_live.json')) {
+      mountBackupBadgeBeside58mm('🔄 ব্যাকআপ সেভ হচ্ছে...');
+      return prevFetch.apply(this, arguments).then(res => {
+        if (res && res.ok) {
+          const t = new Date().toLocaleTimeString('bn-BD', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+          mountBackupBadgeBeside58mm(`☁️ অটো-ব্যাকআপ চালু | ${t}`);
+        }
+        return res;
+      });
+    }
+    return prevFetch.apply(this, arguments);
+  };
+
+  // পেজ লোড হওয়ার সাথে সাথে ০.২ সেকেন্ড ও ১ সেকেন্ডে একবারেই সেট করে দেওয়া
+  setTimeout(() => {
+    mountBackupBadgeBeside58mm();
+    freezeNavbarLayout();
+  }, 200);
+
+  setTimeout(() => {
+    mountBackupBadgeBeside58mm();
+    freezeNavbarLayout();
+  }, 1000);
+})();
+</script>
 
 </body>
 </html>
