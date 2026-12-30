@@ -48989,6 +48989,101 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
   setTimeout(() => syncCatalogExactState(false), 500);
 })();
 </script>
+<!-- ==================== চূড়ান্ত সমাধান: উভয় ক্লাউড ভল্ট থেকে ডিলিট করা কেক ক্যাটালগ স্থায়ীভাবে মুছে ফেলা ==================== -->
+<script>
+(function purgeDeletedCakeCatalogFromAllClouds() {
+  const FB_HOST = "mysupershoppos-default-rtdb." + "firebaseio.com";
+  const URL_ORDERS_VAULT = "https://" + FB_HOST + "/pos_online_orders_live.json";
+  const URL_MAIN_VAULT = "https://" + FB_HOST + "/pos_backup_live.json";
+
+  const isOrderMode = window.location.search.toLowerCase().includes('order') ||
+                      window.location.hash.toLowerCase().includes('order');
+
+  // উভয় ক্লাউড ভল্টে বর্তমান ক্যাটালগ তালিকা জোরপূর্বক আপডেট করা
+  async function overwriteBothCloudsCatalog(cleanList) {
+    if (!navigator.onLine) return;
+    const arr = Array.isArray(cleanList) ? cleanList : [];
+    const nowTs = Date.now();
+
+    try {
+      // ১. pos_online_orders_live.json আপডেট
+      const oRes = await fetch(URL_ORDERS_VAULT + '?t=' + nowTs);
+      const oData = (await oRes.json()) || {};
+      oData.cakeCatalog = arr;
+      oData.updatedAt = nowTs;
+      await fetch(URL_ORDERS_VAULT, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(oData)
+      });
+
+      // ২. pos_backup_live.json আপডেট (যাতে এখান থেকে পুরোনো ক্যাটালগ আর না নামে)
+      const mRes = await fetch(URL_MAIN_VAULT + '?t=' + nowTs);
+      const mData = (await mRes.json()) || {};
+      mData.pos_cake_catalog = JSON.stringify(arr);
+      mData._lastUpdated = nowTs;
+      await fetch(URL_MAIN_VAULT, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(mData)
+      });
+    } catch (e) {}
+  }
+
+  // কাস্টমার পোর্টাল (?order): সর্বদা ক্লাউডের সর্বশেষ cakeCatalog মেনে চলবে
+  if (isOrderMode) {
+    async function enforceLatestCatalogInPortal() {
+      if (!navigator.onLine) return;
+      try {
+        const res = await fetch(URL_ORDERS_VAULT + '?t=' + Date.now());
+        const cloud = (await res.json()) || {};
+        if (Array.isArray(cloud.cakeCatalog)) {
+          window.posCakeCatalog = cloud.cakeCatalog;
+          Storage.prototype.setItem.call(localStorage, 'pos_cake_catalog', JSON.stringify(cloud.cakeCatalog));
+          if (typeof window.renderPortalCakeSection === 'function') {
+            window.renderPortalCakeSection();
+          }
+        }
+      } catch (e) {}
+    }
+
+    setTimeout(enforceLatestCatalogInPortal, 600);
+    setTimeout(enforceLatestCatalogInPortal, 1800);
+    return;
+  }
+
+  // মূল সাইট: ডিলিট ও সেভ ফাংশনকে সরাসরি overwriteBothCloudsCatalog এর সাথে যুক্ত করা
+  window.bkRemoveCatalogById = async function(itemId) {
+    if (!confirm('⚠️ আপনি কি নিশ্চিত এই কেকটি মূল সাইট ও কাস্টমার পোর্টাল থেকে স্থায়ীভাবে মুছে ফেলতে চান?')) return;
+    const list = JSON.parse(localStorage.getItem('pos_cake_catalog') || '[]');
+    const remaining = list.filter(c => String(c.id) !== String(itemId));
+
+    Storage.prototype.setItem.call(localStorage, 'pos_cake_catalog', JSON.stringify(remaining));
+    window.posCakeCatalog = remaining;
+
+    if (typeof window.renderCleanCatalogTableOnly === 'function') window.renderCleanCatalogTableOnly();
+    await overwriteBothCloudsCatalog(remaining);
+  };
+
+  const prevSave = window.bkSaveNewCatalogItem;
+  if (typeof prevSave === 'function' && !prevSave._bothCloudsHooked) {
+    window.bkSaveNewCatalogItem = async function() {
+      await prevSave.apply(this, arguments);
+      const latest = JSON.parse(localStorage.getItem('pos_cake_catalog') || '[]');
+      await overwriteBothCloudsCatalog(latest);
+    };
+    window.bkSaveNewCatalogItem._bothCloudsHooked = true;
+  }
+
+  // যদি মূল সাইটের ক্যাটালগ বর্তমানে খালি ([]) থাকে, তবে ক্লাউড থেকে পুরোনো আইটেমটি মুছে ফেলা
+  setTimeout(() => {
+    const currentLocal = JSON.parse(localStorage.getItem('pos_cake_catalog') || '[]');
+    if (Array.isArray(currentLocal) && currentLocal.length === 0) {
+      overwriteBothCloudsCatalog([]);
+    }
+  }, 1500);
+})();
+</script>
 
 </body>
 </html>
