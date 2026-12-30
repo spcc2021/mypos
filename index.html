@@ -48534,5 +48534,347 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
 })();
 </script>
 
+<!-- ==================== ফ্লেভার ও ওজন/পাউন্ড সম্পূর্ণ ফিক্স (মূল POS ক্যাটালগ + কাস্টমার পোর্টাল ?order) ==================== -->
+<script>
+(function fixAllCakeFlavorsAndWeightsEverywhere() {
+  const FB_HOST = "mysupershoppos-default-rtdb." + "firebaseio.com";
+  const URL_ORDERS_VAULT = "https://" + FB_HOST + "/pos_online_orders_live.json";
+
+  const isOrderMode = window.location.search.toLowerCase().includes('order') ||
+                      window.location.hash.toLowerCase().includes('order');
+
+  const DEFAULT_FLAVORS = [
+    'ভ্যানিলা ক্রিম কেক (Vanilla)',
+    'চকলেট ফাজ কেক (Chocolate)',
+    'ব্ল্যাক ফরেস্ট কেক (Black Forest)',
+    'রেড ভেলভেট কেক (Red Velvet)',
+    'বাটারস্কচ কেক (Butterscotch)',
+    'স্ট্রবেরি কেক (Strawberry)',
+    'হোয়াইট ফরেস্ট কেক (White Forest)',
+    'ম্যাঙ্গো ক্রিম কেক (Mango)',
+    'কাস্টম থিম কেক (Custom Theme)'
+  ];
+
+  const DEFAULT_WEIGHTS = [
+    'হাফ পাউন্ড (Half Pound)',
+    '১ পাউন্ড (1 Pound)',
+    'দেড় পাউন্ড (1.5 Pounds)',
+    '২ পাউন্ড (2 Pounds)',
+    '৩ পাউন্ড (3 Pounds)',
+    '৪ পাউন্ড (4 Pounds)',
+    '৫ পাউন্ড (5 Pounds)'
+  ];
+
+  // ১. মূল সফটওয়্যারের সব উৎস থেকে সব ফ্লেভার ও ওজন বের করা
+  function getGuaranteedFlavorsAndWeights() {
+    const flavors = [];
+    const weights = [];
+
+    function addF(val) {
+      const s = String(typeof val === 'object' ? (val.name || val.flavor || val.txt || val.val || '') : (val || '')).trim();
+      if (s && !s.includes('নির্বাচন') && !s.includes('বাছুন') && !s.includes('Select') && !flavors.includes(s)) {
+        flavors.push(s);
+      }
+    }
+    function addW(val) {
+      const s = String(typeof val === 'object' ? (val.name || val.weight || val.txt || val.val || '') : (val || '')).trim();
+      if (s && !s.includes('নির্বাচন') && !s.includes('বাছুন') && !s.includes('Select') && !weights.includes(s)) {
+        weights.push(s);
+      }
+    }
+
+    // ক. লোকাল স্টোরেজে থাকা যেকোনো ফ্লেভার/ওজন কী থেকে নেওয়া
+    ['pos_cake_flavors', 'cakeFlavors', 'baking_flavors', 'pos_exact_native_flavors', 'pos_custom_added_cake_flavors'].forEach(k => {
+      try {
+        const arr = JSON.parse(localStorage.getItem(k) || '[]');
+        if (Array.isArray(arr)) arr.forEach(addF);
+      } catch (e) {}
+    });
+
+    ['pos_cake_weights', 'cakeWeights', 'pos_exact_native_weights', 'pos_custom_added_cake_weights'].forEach(k => {
+      try {
+        const arr = JSON.parse(localStorage.getItem(k) || '[]');
+        if (Array.isArray(arr)) arr.forEach(addW);
+      } catch (e) {}
+    });
+
+    // খ. মূল বেকিং এন্ট্রি ফর্মের ভেতরে কোনো select বা datalist থাকলে সেখান থেকে নেওয়া
+    const entryHeading = Array.from(document.querySelectorAll('h2, h3, .card-header')).find(el =>
+      (el.textContent || '').includes('কেক বিক্রি বা কাস্টম অর্ডার এন্ট্রি')
+    );
+    const entryCard = entryHeading ? (entryHeading.closest('.card') || entryHeading.parentElement.parentElement) : null;
+    if (entryCard) {
+      entryCard.querySelectorAll('select, datalist').forEach(el => {
+        if (el.closest('#bk-extra-panels-host')) return;
+        const lbl = (el.parentElement?.textContent || '').toLowerCase();
+        const opts = Array.from(el.options || el.querySelectorAll('option')).map(o => (o.textContent || o.value || '').trim());
+        if (lbl.includes('ফ্লেভার') || lbl.includes('কেকের নাম')) opts.forEach(addF);
+        if (lbl.includes('ওজন') || lbl.includes('পাউন্ড')) opts.forEach(addW);
+      });
+    }
+
+    // গ. ক্যাটালগ বা পুরোনো কেক অর্ডারে ব্যবহৃত ফ্লেভারগুলোও যুক্ত রাখা
+    try {
+      const cat = JSON.parse(localStorage.getItem('pos_cake_catalog') || '[]');
+      if (Array.isArray(cat)) cat.forEach(c => { addF(c.flavor || c.name); addW(c.weight); });
+    } catch (e) {}
+
+    // ঘ. যদি ফ্লেভার তালিকা খালি থাকে তবে স্ট্যান্ডার্ড ফ্লেভারগুলো যোগ করা
+    if (flavors.length === 0) DEFAULT_FLAVORS.forEach(addF);
+    if (weights.length === 0) DEFAULT_WEIGHTS.forEach(addW);
+
+    return { flavors, weights };
+  }
+
+  // ২. কাস্টমার অর্ডার পোর্টাল (?order): ক্লাউড থেকে ফ্লেভার ও ওজন নামিয়ে ড্রপডাউনে বসানো
+  if (isOrderMode) {
+    async function loadAndPopulatePortalCakeDropdowns() {
+      let { flavors, weights } = getGuaranteedFlavorsAndWeights();
+
+      if (navigator.onLine) {
+        try {
+          const res = await fetch(URL_ORDERS_VAULT + '?t=' + Date.now());
+          const cloud = (await res.json()) || {};
+
+          if (Array.isArray(cloud.exactNativeFlavors) && cloud.exactNativeFlavors.length > 0) {
+            const cf = cloud.exactNativeFlavors.map(x => typeof x === 'string' ? x : (x.txt || x.val)).filter(Boolean);
+            if (cf.length > 0) {
+              flavors = cf;
+              Storage.prototype.setItem.call(localStorage, 'pos_exact_native_flavors', JSON.stringify(cloud.exactNativeFlavors));
+            }
+          }
+          if (Array.isArray(cloud.exactNativeWeights) && cloud.exactNativeWeights.length > 0) {
+            const cw = cloud.exactNativeWeights.map(x => typeof x === 'string' ? x : (x.txt || x.val)).filter(Boolean);
+            if (cw.length > 0) {
+              weights = cw;
+              Storage.prototype.setItem.call(localStorage, 'pos_exact_native_weights', JSON.stringify(cloud.exactNativeWeights));
+            }
+          }
+          if (Array.isArray(cloud.cakeCatalog)) {
+            window.posCakeCatalog = cloud.cakeCatalog;
+            Storage.prototype.setItem.call(localStorage, 'pos_cake_catalog', JSON.stringify(cloud.cakeCatalog));
+          }
+          if (Array.isArray(cloud.cakeAddons)) {
+            window.posCakeAddons = cloud.cakeAddons;
+            Storage.prototype.setItem.call(localStorage, 'pos_cake_addons', JSON.stringify(cloud.cakeAddons));
+          }
+        } catch (e) {}
+      }
+
+      window.posNativeCakeFlavors = flavors;
+      window.posNativeCakeWeights = weights;
+
+      const fSel = document.getElementById('ck-flavor');
+      const wSel = document.getElementById('ck-weight-sel');
+
+      if (fSel) {
+        const cur = fSel.value;
+        fSel.innerHTML = '<option value="">-- কেকের ফ্লেভার / নাম নির্বাচন করুন --</option>' +
+          flavors.map(f => `<option value="${f}">${f}</option>`).join('');
+        if (cur && flavors.includes(cur)) fSel.value = cur;
+      }
+
+      if (wSel) {
+        const curW = wSel.value;
+        wSel.innerHTML = weights.map(w => `<option value="${w}">${w}</option>`).join('');
+        if (curW && weights.includes(curW)) wSel.value = curW;
+      }
+    }
+
+    // পোর্টালের কেক সেকশন খুললেই ড্রপডাউন পূরণ করা
+    const origOpenCakeSec = window.openPortalCakeSection;
+    window.openPortalCakeSection = function() {
+      if (typeof origOpenCakeSec === 'function') origOpenCakeSec.apply(this, arguments);
+      loadAndPopulatePortalCakeDropdowns();
+    };
+
+    setTimeout(loadAndPopulatePortalCakeDropdowns, 700);
+    setInterval(() => {
+      const fSel = document.getElementById('ck-flavor');
+      if (fSel && fSel.options.length <= 1) {
+        const { flavors, weights } = getGuaranteedFlavorsAndWeights();
+        fSel.innerHTML = '<option value="">-- কেকের ফ্লেভার / নাম নির্বাচন করুন --</option>' +
+          flavors.map(f => `<option value="${f}">${f}</option>`).join('');
+        const wSel = document.getElementById('ck-weight-sel');
+        if (wSel && wSel.options.length === 0) {
+          wSel.innerHTML = weights.map(w => `<option value="${w}">${w}</option>`).join('');
+        }
+      }
+    }, 600);
+    return;
+  }
+
+  // ৩. মূল POS সাইট: ক্যাটালগ ও সেটিংসে ফ্লেভার ও ওজন নিশ্চিতভাবে বসানো এবং ক্লাউডে সিঙ্ক রাখা
+  function updateMainCatalogAndSettingsSelects() {
+    const { flavors, weights } = getGuaranteedFlavorsAndWeights();
+
+    const fSel = document.getElementById('bk-cat-flavor-sel');
+    const wSel = document.getElementById('bk-cat-weight-sel');
+
+    if (fSel) {
+      const prevF = fSel.value;
+      fSel.innerHTML = '<option value="">-- কেকের ফ্লেভার / নাম বেছে নিন --</option>' +
+        flavors.map(f => `<option value="${f}">${f}</option>`).join('');
+      if (prevF && flavors.includes(prevF)) fSel.value = prevF;
+    }
+
+    if (wSel) {
+      const prevW = wSel.value;
+      wSel.innerHTML = '<option value="">-- ওজন / পাউন্ড বেছে নিন --</option>' +
+        weights.map(w => `<option value="${w}">${w}</option>`).join('');
+      if (prevW && weights.includes(prevW)) wSel.value = prevW;
+    }
+
+    // ক্লাউডেও সিঙ্ক রাখা যাতে কাস্টমার পোর্টাল (?order) সাথে সাথে পায়
+    if (navigator.onLine && !window._cakeOptsSyncedOnce) {
+      window._cakeOptsSyncedOnce = true;
+      fetch(URL_ORDERS_VAULT + '?t=' + Date.now())
+        .then(r => r.json())
+        .then(d => {
+          const payload = d || {};
+          payload.exactNativeFlavors = flavors.map(x => ({ val: x, txt: x }));
+          payload.exactNativeWeights = weights.map(x => ({ val: x, txt: x }));
+          return fetch(URL_ORDERS_VAULT, {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload)
+          });
+        }).catch(() => {});
+    }
+  }
+
+  const prevRenderCat = window.renderCleanCatalogTableOnly;
+  window.renderCleanCatalogTableOnly = function() {
+    if (typeof prevRenderCat === 'function') prevRenderCat.apply(this, arguments);
+    updateMainCatalogAndSettingsSelects();
+  };
+
+  setTimeout(updateMainCatalogAndSettingsSelects, 800);
+  setInterval(updateMainCatalogAndSettingsSelects, 2000);
+})();
+</script>
+<!-- ==================== সর্বজনীন কাস্টমার সংগ্রহ ফিক্স (WhatsApp মার্কেটিং প্যানেলে ১০০% কাস্টমার) ==================== -->
+<script>
+(function collectEverySingleCustomerForWhatsApp() {
+  const isOrderMode = window.location.search.toLowerCase().includes('order') ||
+                      window.location.hash.toLowerCase().includes('order');
+  if (isOrderMode) return;
+
+  function cleanPh10(raw) {
+    const bn = { '০':'0','১':'1','২':'2','৩':'3','৪':'4','৫':'5','৬':'6','৭':'7','৮':'8','৯':'9' };
+    const d = String(raw || '').replace(/[০-৯]/g, c => bn[c]).replace(/[^0-9]/g, '');
+    return d.length >= 10 ? d.slice(-10) : '';
+  }
+
+  function getAllSoftwareCustomersUnified() {
+    const map = new Map();
+
+    function pushCustomer(name, phone, tag) {
+      const p10 = cleanPh10(phone);
+      if (!p10) return;
+      const cleanName = String(name || '').trim();
+      if (!map.has(p10)) {
+        map.set(p10, {
+          name: cleanName || 'সম্মানিত কাস্টমার',
+          phone: '0' + p10,
+          tag: tag || 'কাস্টমার'
+        });
+      } else {
+        // আগে নাম না থাকলে বা "সম্মানিত কাস্টমার" থাকলে আসল নাম আপডেট করা
+        const ex = map.get(p10);
+        if (cleanName && (ex.name === 'সম্মানিত কাস্টমার' || ex.name === 'কাস্টমার')) {
+          ex.name = cleanName;
+        }
+      }
+    }
+
+    // ১. মূল সফটওয়্যারের গ্লোবাল savedCustomers ও localStorage থেকে
+    if (Array.isArray(window.savedCustomers)) {
+      window.savedCustomers.forEach(c => pushCustomer(c.name, c.phone || c.mobile, 'মূল কাস্টমার তালিকা'));
+    }
+    ['pos_saved_customers', 'savedCustomers', 'pos_customers', 'customers', 'pos_baking_customers', 'baking_customers'].forEach(key => {
+      try {
+        const arr = JSON.parse(localStorage.getItem(key) || '[]');
+        if (Array.isArray(arr)) {
+          arr.forEach(c => pushCustomer(c.name || c.customerName || c.customer, c.phone || c.mobile || c.customerPhone, 'সেভ করা কাস্টমার'));
+        }
+      } catch (e) {}
+    });
+
+    // ২. বেকিং ও কেকের অনলাইন এবং অফলাইন সব অর্ডার থেকে
+    ['pos_online_cake_orders', 'pos_cake_orders', 'baking_orders'].forEach(key => {
+      try {
+        const arr = JSON.parse(localStorage.getItem(key) || '[]');
+        if (Array.isArray(arr)) {
+          arr.forEach(o => pushCustomer(o.customerName || o.customer, o.customerPhone || o.phone, 'কেক ও বেকিং কাস্টমার'));
+        }
+      } catch (e) {}
+    });
+
+    // ৩. সাধারণ বিক্রয় (Sales) ও অনলাইন সুপারশপ অর্ডার থেকে
+    ['pos_sales', 'pos_customer_online_orders'].forEach(key => {
+      try {
+        const arr = JSON.parse(localStorage.getItem(key) || '[]');
+        if (Array.isArray(arr)) {
+          arr.forEach(s => pushCustomer(s.customerName || s.custName || s.customer, s.customerPhone || s.custPhone || s.phone, 'সুপারশপ কাস্টমার'));
+        }
+      } catch (e) {}
+    });
+
+    // ৪. স্ক্রিনে থাকা "সেভ করা বেকিং কাস্টমার" ও মূল কাস্টমার টেবিলের DOM থেকেও সরাসরি স্ক্যান করা
+    document.querySelectorAll('#saved-customers-tbody tr, #baking-tab table tbody tr, #bk-extra-panels-host table tbody tr').forEach(tr => {
+      const cells = Array.from(tr.cells).map(td => (td.textContent || '').trim());
+      const rowTxt = cells.join(' ');
+      const phMatch = rowTxt.match(/(?:01|\+8801)[0-9০-৯]{9}/);
+      if (phMatch) {
+        const possibleName = cells.find(c => c && !c.includes(phMatch[0]) && !/^[0-9০-৯\s৳.-]+$/.test(c) && c.length > 1 && c.length < 40);
+        pushCustomer(possibleName, phMatch[0], 'বেকিং / শপ কাস্টমার');
+      }
+    });
+
+    return Array.from(map.values());
+  }
+
+  // টেবিল রেন্ডার ফাংশনটি ওভাররাইড করা যাতে ১০০% কাস্টমার দেখায়
+  window.renderBakingOfferCustomerTable = function() {
+    const tbody = document.getElementById('bk-offer-customers-tbody');
+    const countBadge = document.getElementById('bk-offer-cust-count');
+    if (!tbody) return;
+
+    const query = (document.getElementById('bk-offer-search-inp')?.value || '').trim().toLowerCase();
+    const allCusts = getAllSoftwareCustomersUnified();
+    const filtered = query
+      ? allCusts.filter(c => c.name.toLowerCase().includes(query) || c.phone.includes(query))
+      : allCusts;
+
+    if (countBadge) countBadge.innerText = `মোট ${allCusts.length} জন কাস্টমার`;
+
+    if (filtered.length === 0) {
+      tbody.innerHTML = '<tr><td colspan="4" style="text-align:center; padding:16px; color:#64748b;">কোনো কাস্টমার পাওয়া যায়নি।</td></tr>';
+      return;
+    }
+
+    tbody.innerHTML = filtered.map(c => `
+      <tr>
+        <td><b>${c.name}</b></td>
+        <td>${c.phone}</td>
+        <td><span style="background:#fdf2f8; color:#be185d; padding:2px 7px; border-radius:4px; font-size:11.5px;">${c.tag}</span></td>
+        <td>
+          <button type="button" class="btn btn-success btn-sm" style="background:#16a34a; font-weight:bold;" onclick="sendBakingWhatsAppOfferTo('${c.name.replace(/'/g, "\\'")}', '${c.phone}')">
+            💬 WhatsApp পাঠান
+          </button>
+        </td>
+      </tr>
+    `).join('');
+  };
+
+  setTimeout(() => {
+    if (typeof window.renderBakingOfferCustomerTable === 'function') {
+      window.renderBakingOfferCustomerTable();
+    }
+  }, 1100);
+})();
+</script>
+
 </body>
 </html>
