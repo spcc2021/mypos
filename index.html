@@ -48289,6 +48289,250 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
   setInterval(syncCakeOrderCustomersToMainPOS, 8000);
 })();
 </script>
+<!-- ==================== চূড়ান্ত ফিক্স: কেক ক্যাটালগ ফ্লেভার/ওজন ড্রপডাউন + স্থায়ী যোগ ও ডিলিট ==================== -->
+<script>
+(function fixCakeCatalogDropdownsAndPermanentSync() {
+  const FB_HOST = "mysupershoppos-default-rtdb." + "firebaseio.com";
+  const URL_ORDERS_VAULT = "https://" + FB_HOST + "/pos_online_orders_live.json";
+
+  const isOrderMode = window.location.search.toLowerCase().includes('order') ||
+                      window.location.hash.toLowerCase().includes('order');
+
+  function getDeletedCatalogIds() {
+    const arr = JSON.parse(localStorage.getItem('pos_deleted_cake_catalog_ids') || '[]');
+    return new Set(Array.isArray(arr) ? arr.map(String) : []);
+  }
+
+  function addDeletedCatalogId(id) {
+    const set = getDeletedCatalogIds();
+    set.add(String(id));
+    Storage.prototype.setItem.call(localStorage, 'pos_deleted_cake_catalog_ids', JSON.stringify(Array.from(set).slice(-500)));
+    return set;
+  }
+
+  // ১. মূল ফর্ম (লুকানো থাকলেও) + সেটিংস থেকে সব ফ্লেভার ও ওজন/পাউন্ড নিশ্চিতভাবে বের করা
+  function collectAllValidFlavorsAndWeights() {
+    const flavors = [];
+    const weights = [];
+
+    // মূল এন্ট্রি কার্ড খুঁজে বের করা (display:none হলেও querySelectorAll কাজ করে)
+    const entryHeading = Array.from(document.querySelectorAll('h2, h3, .card-header')).find(el =>
+      (el.textContent || '').includes('কেক বিক্রি বা কাস্টম অর্ডার এন্ট্রি')
+    );
+    const entryCard = entryHeading ? (entryHeading.closest('.card') || entryHeading.parentElement.parentElement) : document;
+
+    entryCard.querySelectorAll('select, datalist').forEach(el => {
+      if (el.closest('#bk-extra-panels-host')) return;
+      const contextTxt = ((el.id || '') + ' ' + (el.name || '') + ' ' + (el.parentElement?.textContent || '')).toLowerCase();
+      const opts = Array.from(el.options || el.querySelectorAll('option'))
+        .map(o => (o.textContent || o.value || '').trim())
+        .filter(txt => txt && !txt.includes('নির্বাচন') && !txt.includes('বাছুন') && !txt.includes('Select'));
+
+      if (opts.length === 0) return;
+      const joined = opts.join(' ').toLowerCase();
+
+      if (contextTxt.includes('ওজন') || contextTxt.includes('পাউন্ড') || joined.includes('পাউন্ড') || joined.includes('হাফ পাউন্ড') || joined.includes('pound')) {
+        opts.forEach(w => { if (!weights.includes(w)) weights.push(w); });
+      } else if (contextTxt.includes('ফ্লেভার') || contextTxt.includes('কেক') || joined.includes('চকলেট') || joined.includes('ভ্যানিলা')) {
+        opts.forEach(f => { if (!flavors.includes(f)) flavors.push(f); });
+      }
+    });
+
+    // লোকাল স্টোরেজে আগে সেভ করা তালিকা ও সেটিংস থেকে যোগ করা তালিকা যুক্ত করা
+    const savedF = JSON.parse(localStorage.getItem('pos_exact_native_flavors') || '[]').map(x => typeof x === 'string' ? x : x.txt);
+    const savedW = JSON.parse(localStorage.getItem('pos_exact_native_weights') || '[]').map(x => typeof x === 'string' ? x : x.txt);
+    const customF = JSON.parse(localStorage.getItem('pos_custom_added_cake_flavors') || '[]');
+    const customW = JSON.parse(localStorage.getItem('pos_custom_added_cake_weights') || '[]');
+
+    [...savedF, ...customF].forEach(f => { if (f && !flavors.includes(f)) flavors.push(f); });
+    [...savedW, ...customW].forEach(w => { if (w && !weights.includes(w)) weights.push(w); });
+
+    // যদি একদমই খালি থাকে তবে মূল স্ট্যান্ডার্ড অপশনগুলো দেওয়া
+    if (flavors.length === 0) {
+      ['ভ্যানিলা (Vanilla)', 'চকলেট (Chocolate)', 'ব্ল্যাক ফরেস্ট (Black Forest)', 'রেড ভেলভেট (Red Velvet)', 'বাটারস্কচ (Butterscotch)', 'স্ট্রবেরি (Strawberry)'].forEach(f => flavors.push(f));
+    }
+    if (weights.length === 0) {
+      ['হাফ পাউন্ড (Half Pound)', '১ পাউন্ড (1 Pound)', 'দেড় পাউন্ড (1.5 Pounds)', '২ পাউন্ড (2 Pounds)', '৩ পাউন্ড (3 Pounds)', '৪ পাউন্ড (4 Pounds)', '৫ পাউন্ড (5 Pounds)'].forEach(w => weights.push(w));
+    }
+
+    return { flavors, weights };
+  }
+
+  // ২. ক্যাটালগের ফ্লেভার ও ওজন ড্রপডাউন সবসময় সচল ও পূর্ণ রাখা
+  function populateCatalogDropdownsNow() {
+    const fSel = document.getElementById('bk-cat-flavor-sel');
+    const wSel = document.getElementById('bk-cat-weight-sel');
+    if (!fSel && !wSel) return;
+
+    const { flavors, weights } = collectAllValidFlavorsAndWeights();
+
+    if (fSel) {
+      const curF = fSel.value;
+      fSel.innerHTML = '<option value="">-- কেকের ফ্লেভার / নাম বেছে নিন --</option>' +
+        flavors.map(f => `<option value="${f}">${f}</option>`).join('');
+      if (curF && flavors.includes(curF)) fSel.value = curF;
+    }
+
+    if (wSel) {
+      const curW = wSel.value;
+      wSel.innerHTML = '<option value="">-- ওজন / পাউন্ড বেছে নিন --</option>' +
+        weights.map(w => `<option value="${w}">${w}</option>`).join('');
+      if (curW && weights.includes(curW)) wSel.value = curW;
+    }
+  }
+
+  // ৩. ক্যাটালগ ক্লাউডের সাথে নিরাপদ সিঙ্ক (ডিলিট করা আইটেম আর কখনো ফিরবে না)
+  let catalogSyncLock = false;
+  async function syncCatalogSafeWithCloud(forcePush) {
+    if (!navigator.onLine || catalogSyncLock) return;
+    catalogSyncLock = true;
+
+    try {
+      const delSet = getDeletedCatalogIds();
+      let localList = JSON.parse(localStorage.getItem('pos_cake_catalog') || '[]');
+      localList = Array.isArray(localList) ? localList.filter(c => c && !delSet.has(String(c.id))) : [];
+
+      const res = await fetch(URL_ORDERS_VAULT + '?t=' + Date.now());
+      const cloud = (await res.json()) || {};
+
+      if (Array.isArray(cloud.deletedCakeCatalogIds)) {
+        cloud.deletedCakeCatalogIds.forEach(id => delSet.add(String(id)));
+        Storage.prototype.setItem.call(localStorage, 'pos_deleted_cake_catalog_ids', JSON.stringify(Array.from(delSet).slice(-500)));
+      }
+
+      if (forcePush) {
+        localList = localList.filter(c => c && !delSet.has(String(c.id)));
+        Storage.prototype.setItem.call(localStorage, 'pos_cake_catalog', JSON.stringify(localList));
+        window.posCakeCatalog = localList;
+
+        const { flavors, weights } = collectAllValidFlavorsAndWeights();
+        cloud.cakeCatalog = localList;
+        cloud.deletedCakeCatalogIds = Array.from(delSet).slice(-500);
+        cloud.exactNativeFlavors = flavors.map(x => ({ val: x, txt: x }));
+        cloud.exactNativeWeights = weights.map(x => ({ val: x, txt: x }));
+        cloud.updatedAt = Date.now();
+
+        await fetch(URL_ORDERS_VAULT, {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(cloud)
+        });
+      } else {
+        const cloudList = Array.isArray(cloud.cakeCatalog)
+          ? cloud.cakeCatalog.filter(c => c && !delSet.has(String(c.id)))
+          : [];
+        const finalMerged = cloudList.length > 0 ? cloudList : localList;
+        Storage.prototype.setItem.call(localStorage, 'pos_cake_catalog', JSON.stringify(finalMerged));
+        window.posCakeCatalog = finalMerged;
+      }
+
+      if (!isOrderMode && typeof window.renderCleanCatalogTableOnly === 'function') {
+        window.renderCleanCatalogTableOnly();
+      }
+    } catch (e) {
+    } finally {
+      catalogSyncLock = false;
+    }
+  }
+
+  // পুরোনো syncCakeSystemWithCloud কে ওভাররাইড করা যাতে সেটি ডিলিট করা ক্যাটালগ আইটেম ফিরিয়ে না আনে
+  const oldCakeSync = window.syncCakeSystemWithCloud;
+  window.syncCakeSystemWithCloud = async function(forcePush) {
+    if (typeof oldCakeSync === 'function') await oldCakeSync.apply(this, arguments);
+    await syncCatalogSafeWithCloud(forcePush);
+  };
+
+  if (isOrderMode) return;
+
+  window.renderCleanCatalogTableOnly = function() {
+    populateCatalogDropdownsNow();
+    const catBody = document.getElementById('bk-catalog-table-body');
+    if (!catBody) return;
+
+    const delSet = getDeletedCatalogIds();
+    const list = JSON.parse(localStorage.getItem('pos_cake_catalog') || '[]').filter(c => c && !delSet.has(String(c.id)));
+
+    catBody.innerHTML = list.map(c => `
+      <tr>
+        <td>${c.image ? `<img src="${c.image}" style="width:42px; height:42px; object-fit:cover; border-radius:6px;">` : '🎂'}</td>
+        <td><b>${c.flavor || c.name}</b></td>
+        <td><span style="background:#e0f2fe; color:#0369a1; padding:2px 7px; border-radius:5px; font-weight:bold; font-size:12px;">${c.weight || '১ পাউন্ড'}</span></td>
+        <td style="color:#be185d; font-weight:bold;">৳${c.price || c.pricePerLb}</td>
+        <td>${c.desc || '-'}</td>
+        <td><button type="button" class="btn btn-danger btn-sm" onclick="bkRemoveCatalogById('${c.id}')">🗑️</button></td>
+      </tr>
+    `).join('') || '<tr><td colspan="6" style="text-align:center; color:#64748b; padding:10px;">ক্যাটালগে এখনো কোনো কেক যোগ করা হয়নি।</td></tr>';
+  };
+
+  // ৪. স্থায়ী যোগ (Save) ফাংশন
+  window.bkSaveNewCatalogItem = async function() {
+    const flavor = (document.getElementById('bk-cat-flavor-sel')?.value || '').trim();
+    const weight = (document.getElementById('bk-cat-weight-sel')?.value || '').trim();
+    const price = parseFloat(document.getElementById('bk-cat-price-inp')?.value) || 0;
+    const desc = (document.getElementById('bk-cat-desc-inp')?.value || '').trim();
+    const image = (document.getElementById('bk-cat-img-inp')?.value || '').trim();
+
+    if (!flavor || !weight || price <= 0) {
+      return alert('⚠️ অনুগ্রহ করে ১. ফ্লেভার, ২. ওজন / পাউন্ড এবং ৩. মূল্য (৳) নির্বাচন করুন!');
+    }
+
+    const delSet = getDeletedCatalogIds();
+    const list = JSON.parse(localStorage.getItem('pos_cake_catalog') || '[]').filter(c => c && !delSet.has(String(c.id)));
+
+    const newItem = {
+      id: 'CAKE_' + Date.now(),
+      name: flavor,
+      flavor: flavor,
+      weight: weight,
+      price: price,
+      pricePerLb: price,
+      desc: desc,
+      image: image
+    };
+
+    list.unshift(newItem);
+    Storage.prototype.setItem.call(localStorage, 'pos_cake_catalog', JSON.stringify(list));
+    window.posCakeCatalog = list;
+
+    document.getElementById('bk-cat-price-inp').value = '';
+    document.getElementById('bk-cat-desc-inp').value = '';
+    document.getElementById('bk-cat-img-inp').value = '';
+
+    window.renderCleanCatalogTableOnly();
+    await syncCatalogSafeWithCloud(true);
+    alert(`✅ "${flavor}" (${weight} — ৳${price}) স্থায়ীভাবে ক্যাটালগে সেভ হয়েছে!`);
+  };
+
+  // ৫. স্থায়ী ডিলিট (Permanent Delete by ID) ফাংশন
+  window.bkRemoveCatalogById = async function(itemId) {
+    const cleanId = String(itemId);
+    if (!confirm('⚠️ আপনি কি নিশ্চিত এই কেকটি ক্যাটালগ থেকে স্থায়ীভাবে মুছে ফেলতে চান?')) return;
+
+    const delSet = addDeletedCatalogId(cleanId);
+    const list = JSON.parse(localStorage.getItem('pos_cake_catalog') || '[]').filter(c => c && !delSet.has(String(c.id)));
+
+    Storage.prototype.setItem.call(localStorage, 'pos_cake_catalog', JSON.stringify(list));
+    window.posCakeCatalog = list;
+
+    window.renderCleanCatalogTableOnly();
+    await syncCatalogSafeWithCloud(true);
+  };
+
+  // ক্যাটালগ মেনু খুললেই ড্রপডাউন ও টেবিল তাৎক্ষণিক আপডেট রাখা
+  const prevOpenSub = window.onBakingSubSectionOpened;
+  window.onBakingSubSectionOpened = function(groupKey) {
+    if (typeof prevOpenSub === 'function') prevOpenSub.apply(this, arguments);
+    if (groupKey === 'catalog') {
+      window.renderCleanCatalogTableOnly();
+    }
+  };
+
+  setTimeout(() => {
+    populateCatalogDropdownsNow();
+    window.renderCleanCatalogTableOnly();
+  }, 900);
+})();
+</script>
 
 </body>
 </html>
