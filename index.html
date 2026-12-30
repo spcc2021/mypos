@@ -46788,6 +46788,1507 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
   });
 })();
 </script>
+<!-- ==================== বেকিং ও কেক মডিউল (ধাপ ১ / ৩: পরিপাটি টপ-বার ও ড্রপডাউন মেনু কাঠামো) ==================== -->
+<style>
+  #bk-clean-topbar {
+    background: linear-gradient(135deg, #be185d 0%, #831843 100%);
+    color: #ffffff;
+    padding: 11px 16px;
+    border-radius: 10px;
+    margin-bottom: 14px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 10px;
+    box-shadow: 0 4px 12px rgba(190, 24, 93, 0.25);
+  }
+  .bk-bar-actions {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+  .bk-entry-tab-btn {
+    background: #ffffff;
+    color: #be185d;
+    border: none;
+    padding: 8px 14px;
+    border-radius: 8px;
+    font-weight: 800;
+    font-size: 13.5px;
+    cursor: pointer;
+    box-shadow: 0 2px 5px rgba(0, 0, 0, 0.15);
+  }
+  .bk-entry-tab-btn.active {
+    background: #fde047;
+    color: #1e293b;
+  }
+  .bk-dd-wrapper {
+    position: relative;
+    display: inline-block;
+  }
+  .bk-dd-btn {
+    background: #f59e0b;
+    color: #0f172a;
+    border: none;
+    padding: 8px 14px;
+    border-radius: 8px;
+    font-weight: 800;
+    font-size: 13.5px;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .bk-dd-list {
+    display: none;
+    position: absolute;
+    top: 100%;
+    right: 0;
+    margin-top: 6px;
+    background: #ffffff;
+    border: 1.5px solid #cbd5e1;
+    border-radius: 10px;
+    min-width: 285px;
+    max-width: 92vw;
+    box-shadow: 0 12px 30px rgba(0, 0, 0, 0.25);
+    z-index: 99999;
+    overflow: hidden;
+  }
+  .bk-dd-wrapper.open .bk-dd-list {
+    display: block;
+  }
+  .bk-dd-item {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    width: 100%;
+    text-align: left;
+    padding: 10px 14px;
+    background: #ffffff;
+    color: #1e293b;
+    border: none;
+    border-bottom: 1px solid #f1f5f9;
+    font-size: 13px;
+    font-weight: 700;
+    cursor: pointer;
+  }
+  .bk-dd-item:hover {
+    background: #fdf2f8;
+    color: #be185d;
+  }
+  .bk-dd-item.settings-last {
+    background: #f8fafc;
+    color: #0f172a;
+    border-top: 2px solid #cbd5e1;
+    font-weight: 800;
+  }
+  .bk-panel-slot {
+    display: none;
+  }
+  .bk-panel-slot.active {
+    display: block;
+  }
+</style>
+
+<script>
+(function initCleanBakingNavigationStep1() {
+  const isOrderMode = window.location.search.toLowerCase().includes('order') ||
+                      window.location.hash.toLowerCase().includes('order');
+  if (isOrderMode) return;
+
+  // আসল বেকিং ট্যাব কন্টেইনার শনাক্ত করা
+  window.findBakingTabRoot = function() {
+    const byId = document.getElementById('baking-tab');
+    if (byId) return byId;
+
+    const h = Array.from(document.querySelectorAll('h1, h2, h3, .card-header')).find(el =>
+      (el.textContent || '').includes('কেক বিক্রি বা কাস্টম অর্ডার এন্ট্রি')
+    );
+    return h ? (h.closest('.tab-content') || h.parentElement.parentElement) : null;
+  };
+
+  // বিদ্যমান কার্ডগুলোকে সেকশন অনুযায়ী ট্যাগ করা
+  function tagExistingBakingCards(root) {
+    if (!root) return;
+    Array.from(root.children).forEach(el => {
+      if (el.id === 'bk-clean-topbar' || el.id === 'bk-extra-panels-host') return;
+      const t = (el.textContent || '').trim();
+
+      if (t.includes('বেকিং অর্ডার ও বিক্রির তালিকা')) {
+        el.dataset.bkGroup = 'order-list';
+      } else if (t.includes('দৈনিক ক্যাশ ক্লোজিং') || t.includes('পেমেন্ট হিসাব')) {
+        el.dataset.bkGroup = 'cash-closing';
+      } else if (t.includes('সেভ করা বেকিং কাস্টমার') || t.includes('বেকিং কাস্টমার')) {
+        el.dataset.bkGroup = 'customers';
+      } else if (t.includes('অফার ও মূল্যছাড়') || t.includes('WhatsApp')) {
+        el.dataset.bkGroup = 'offers';
+      } else if (t.includes('সেটিং') || t.includes('ফ্লেভার তালিকা') || t.includes('ব্যাকআপ')) {
+        el.dataset.bkGroup = 'settings';
+      } else {
+        // সামারি বক্স ও মূল কেক বিক্রি / কাস্টম অর্ডার এন্ট্রি ফর্ম
+        el.dataset.bkGroup = 'entry';
+      }
+    });
+  }
+
+  // সেকশন পরিবর্তন ফাংশন
+  window.openBakingMenuSection = function(groupKey) {
+    const root = window.findBakingTabRoot();
+    if (!root) return;
+
+    const dd = document.getElementById('bk-dd-wrapper');
+    if (dd) dd.classList.remove('open');
+
+    const entryBtn = document.getElementById('bk-btn-entry-tab');
+    if (entryBtn) entryBtn.classList.toggle('active', groupKey === 'entry');
+
+    tagExistingBakingCards(root);
+
+    Array.from(root.children).forEach(el => {
+      if (el.id === 'bk-clean-topbar' || el.id === 'bk-extra-panels-host') return;
+      el.style.display = (el.dataset.bkGroup === groupKey) ? 'block' : 'none';
+    });
+
+    document.querySelectorAll('#bk-extra-panels-host .bk-panel-slot').forEach(slot => {
+      slot.classList.toggle('active', slot.dataset.slotKey === groupKey);
+    });
+
+    if (typeof window.onBakingSubSectionOpened === 'function') {
+      window.onBakingSubSectionOpened(groupKey);
+    }
+  };
+
+  // টপ-বার তৈরি ও বসানো
+  window.mountCleanBakingTopBar = function() {
+    const root = window.findBakingTabRoot();
+    if (!root) return;
+
+    tagExistingBakingCards(root);
+
+    if (!document.getElementById('bk-clean-topbar')) {
+      const bar = document.createElement('div');
+      bar.id = 'bk-clean-topbar';
+      bar.innerHTML = `
+        <strong style="font-size:17px;">🎂 বেকিং কর্ণার ও কেক স্টুডিও</strong>
+        <div class="bk-bar-actions">
+          <button type="button" id="bk-btn-entry-tab" class="bk-entry-tab-btn active" onclick="openBakingMenuSection('entry')">
+            🧾 কেক বিক্রি / অর্ডার এন্ট্রি
+          </button>
+
+          <div class="bk-dd-wrapper" id="bk-dd-wrapper">
+            <button type="button" class="bk-dd-btn" onclick="document.getElementById('bk-dd-wrapper').classList.toggle('open')">
+              📁 বেকিং মেনু ও সেটিংস <span id="bk-dd-online-badge" style="display:none; background:#dc2626; color:#fff; padding:1px 6px; border-radius:10px; font-size:11px;">0</span> ▼
+            </button>
+            <div class="bk-dd-list">
+              <button type="button" class="bk-dd-item" onclick="openBakingMenuSection('online-orders')">
+                <span>🔔 অনলাইন কাস্টম কেক অর্ডার</span>
+                <span id="bk-item-online-cnt" style="background:#dc2626; color:#fff; padding:1px 7px; border-radius:10px; font-size:11px;">0</span>
+              </button>
+              <button type="button" class="bk-dd-item" onclick="openBakingMenuSection('catalog')">
+                <span>🖼️ কাস্টমার পোর্টালের কেক ক্যাটালগ</span>
+              </button>
+              <button type="button" class="bk-dd-item" onclick="openBakingMenuSection('addons')">
+                <span>🎁 ঐচ্ছিক জিনিস (Add-ons ছবি ও দাম)</span>
+              </button>
+              <button type="button" class="bk-dd-item" onclick="openBakingMenuSection('order-list')">
+                <span>📋 বেকিং অর্ডার ও বিক্রির তালিকা</span>
+              </button>
+              <button type="button" class="bk-dd-item" onclick="openBakingMenuSection('cash-closing')">
+                <span>💰 বেকিং দৈনিক ক্যাশ ক্লোজিং ও পেমেন্ট</span>
+              </button>
+              <button type="button" class="bk-dd-item" onclick="openBakingMenuSection('customers')">
+                <span>👥 সেভ করা বেকিং কাস্টমার</span>
+              </button>
+              <button type="button" class="bk-dd-item" onclick="openBakingMenuSection('offers')">
+                <span>💬 কাস্টমারদের অফার ও মূল্যছাড় (WhatsApp)</span>
+              </button>
+              <button type="button" class="bk-dd-item settings-last" onclick="openBakingMenuSection('settings')">
+                <span>⚙️ সেটিংস ও ব্যাকআপ (সকল সেটিংস)</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      `;
+
+      root.insertBefore(bar, root.firstChild);
+
+      const host = document.createElement('div');
+      host.id = 'bk-extra-panels-host';
+      bar.insertAdjacentElement('afterend', host);
+
+      window.openBakingMenuSection('entry');
+    }
+  };
+
+  document.addEventListener('click', function(e) {
+    const wrap = document.getElementById('bk-dd-wrapper');
+    if (wrap && !wrap.contains(e.target)) wrap.classList.remove('open');
+
+    const navBtn = e.target.closest('button, .nav-btn');
+    if (navBtn && (navBtn.textContent || '').includes('বেকিং')) {
+      setTimeout(window.mountCleanBakingTopBar, 80);
+    }
+  });
+
+  setTimeout(window.mountCleanBakingTopBar, 500);
+})();
+</script>
+<!-- ==================== পরিচ্ছন্ন ফিক্স: ওপরের ২টি বাড়তি কার্ড সরানো + নিচের ৩টি হিসাব বক্স পাশাপাশি বসানো ==================== -->
+<style>
+  /* পুরোনো ওপরের ২টি বাড়তি কার্ড সম্পূর্ণ বন্ধ */
+  #upgraded-cake-catalog-card,
+  #owner-online-cake-manager-wrap {
+    display: none !important;
+  }
+
+  /* নিচের ৩টি সামারি বক্স (আজকের কেক বিক্রি, মোট বেকিং বিক্রি, পেন্ডিং অর্ডার) পাশাপাশি রাখা */
+  [data-bk-group="entry"] .summary-grid,
+  [data-bk-group="entry"] .stats-grid,
+  .bk-summary-row-3col {
+    display: grid !important;
+    grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)) !important;
+    gap: 12px !important;
+    margin-bottom: 14px !important;
+  }
+</style>
+
+<script>
+(function fixTopTwoCardsAndRowGrid() {
+  const isOrderMode = window.location.search.toLowerCase().includes('order') ||
+                      window.location.hash.toLowerCase().includes('order');
+  if (isOrderMode) return;
+
+  function cleanLayoutNow() {
+    const root = (typeof window.findBakingTabRoot === 'function')
+      ? window.findBakingTabRoot()
+      : document.getElementById('baking-tab');
+    if (!root) return;
+
+    // ১. গোলাপি টপ-বারের উপরে থাকা পুরোনো ২টি কার্ড মুছে ফেলা
+    ['upgraded-cake-catalog-card', 'owner-online-cake-manager-wrap'].forEach(id => {
+      const el = document.getElementById(id);
+      if (el) el.remove();
+    });
+
+    Array.from(root.children).forEach(ch => {
+      if (ch.id === 'bk-clean-topbar' || ch.id === 'bk-extra-panels-host') return;
+      const t = (ch.textContent || '').trim();
+      if (t.startsWith('🎂 কাস্টমার পোর্টালের কেক ক্যাটালগ') || t.startsWith('🎂 অনলাইন কাস্টম কেক অর্ডার ম্যানেজমেন্ট')) {
+        ch.remove();
+      }
+    });
+
+    // ২. গোলাপি টপ-বারকে একদম সবার উপরে (১ নম্বরে) রাখা
+    const topBar = document.getElementById('bk-clean-topbar');
+    const host = document.getElementById('bk-extra-panels-host');
+    if (topBar && root.firstElementChild !== topBar) {
+      root.insertBefore(topBar, root.firstChild);
+    }
+    if (topBar && host && topBar.nextElementSibling !== host) {
+      topBar.insertAdjacentElement('afterend', host);
+    }
+
+    // ৩. ৩টি সামারি বক্স (আজকের কেক বিক্রি, মোট বেকিং বিক্রি, পেন্ডিং অর্ডার) পাশাপাশি গ্রিড করা
+    Array.from(root.children).forEach(el => {
+      const t = (el.textContent || '');
+      if (t.includes('আজকের কেক বিক্রি') && t.includes('মোট বেকিং বিক্রি') && t.includes('পেন্ডিং')) {
+        el.classList.add('bk-summary-row-3col');
+        el.style.display = 'grid';
+      }
+    });
+  }
+
+  setTimeout(cleanLayoutNow, 250);
+  setTimeout(cleanLayoutNow, 900);
+  document.addEventListener('click', function(e) {
+    if (e.target && (e.target.textContent || '').includes('বেকিং')) {
+      setTimeout(cleanLayoutNow, 80);
+    }
+  });
+})();
+</script>
+<!-- ==================== বেকিং ও কেক মডিউল (ধাপ ২ / ২: ড্রপডাউন মেনুর সকল প্যানেল ও সেটিংস) ==================== -->
+<style>
+  .bk-card-box {
+    background: #ffffff;
+    border: 2px solid #db2777;
+    border-radius: 12px;
+    padding: 15px;
+    margin-bottom: 16px;
+    box-shadow: 0 4px 12px rgba(219, 39, 119, 0.08);
+  }
+  .bk-online-ord-card {
+    border: 1.5px solid #f472b6;
+    border-left: 6px solid #db2777;
+    border-radius: 10px;
+    padding: 12px;
+    margin-bottom: 10px;
+    background: #fdf2f8;
+  }
+  .bk-online-ord-card.urgent {
+    border-color: #ef4444;
+    border-left-color: #dc2626;
+    background: #fef2f2;
+  }
+  .bk-online-ord-card.st-confirmed, .bk-online-ord-card.st-baking, .bk-online-ord-card.st-ready {
+    border-left-color: #0284c7;
+    background: #f0f9ff;
+    border-color: #7dd3fc;
+  }
+  .bk-online-ord-card.st-completed {
+    border-left-color: #16a34a;
+    background: #f0fdf4;
+    border-color: #86efac;
+  }
+  .bk-online-ord-card.st-cancelled {
+    border-left-color: #64748b;
+    background: #f8fafc;
+    border-color: #cbd5e1;
+    opacity: 0.85;
+  }
+</style>
+
+<script>
+(function initCleanBakingPanelsStep2() {
+  const isOrderMode = window.location.search.toLowerCase().includes('order') ||
+                      window.location.hash.toLowerCase().includes('order');
+  if (isOrderMode) return;
+
+  const FB_HOST = "mysupershoppos-default-rtdb." + "firebaseio.com";
+  const URL_ORDERS_VAULT = "https://" + FB_HOST + "/pos_online_orders_live.json";
+
+  // ১. মূল বেকিং ফর্ম থেকে হুবহু ফ্লেভার ও ওজন/পাউন্ড সংগ্রহ ও কাস্টম মান সিঙ্ক
+  function syncExactBakingDropdownOptions() {
+    const flavors = [];
+    const weights = [];
+
+    const entryHeading = Array.from(document.querySelectorAll('h2, h3, .card-header')).find(el =>
+      (el.textContent || '').includes('কেক বিক্রি বা কাস্টম অর্ডার এন্ট্রি')
+    );
+    const entryCard = entryHeading ? (entryHeading.closest('.card') || entryHeading.parentElement.parentElement) : null;
+
+    if (entryCard) {
+      entryCard.querySelectorAll('label').forEach(lbl => {
+        if (lbl.closest('#bk-extra-panels-host')) return;
+        const t = (lbl.textContent || '').trim();
+        const sel = lbl.parentElement ? lbl.parentElement.querySelector('select') : null;
+        if (!sel) return;
+
+        const opts = Array.from(sel.options)
+          .map(o => (o.textContent || '').trim())
+          .filter(x => x && !x.includes('নির্বাচন') && !x.includes('বাছুন'));
+
+        if (t.includes('ফ্লেভার')) {
+          opts.forEach(x => { if (!flavors.includes(x)) flavors.push(x); });
+        } else if (t.includes('ওজন') || t.includes('পাউন্ড')) {
+          opts.forEach(x => { if (!weights.includes(x)) weights.push(x); });
+        }
+      });
+    }
+
+    const customF = JSON.parse(localStorage.getItem('pos_custom_added_cake_flavors') || '[]');
+    const customW = JSON.parse(localStorage.getItem('pos_custom_added_cake_weights') || '[]');
+    customF.forEach(f => { if (f && !flavors.includes(f)) flavors.push(f); });
+    customW.forEach(w => { if (w && !weights.includes(w)) weights.push(w); });
+
+    // মূল এন্ট্রি ফর্মের ড্রপডাউনেও কাস্টম ফ্লেভার ও ওজন যোগ রাখা
+    if (entryCard) {
+      entryCard.querySelectorAll('label').forEach(lbl => {
+        if (lbl.closest('#bk-extra-panels-host')) return;
+        const t = (lbl.textContent || '').trim();
+        const sel = lbl.parentElement ? lbl.parentElement.querySelector('select') : null;
+        if (!sel) return;
+        if (t.includes('ফ্লেভার')) {
+          customF.forEach(f => {
+            if (!Array.from(sel.options).some(o => (o.textContent || '').trim() === f)) {
+              const opt = document.createElement('option');
+              opt.value = f; opt.textContent = f;
+              sel.appendChild(opt);
+            }
+          });
+        } else if (t.includes('ওজন') || t.includes('পাউন্ড')) {
+          customW.forEach(w => {
+            if (!Array.from(sel.options).some(o => (o.textContent || '').trim() === w)) {
+              const opt = document.createElement('option');
+              opt.value = w; opt.textContent = w;
+              sel.appendChild(opt);
+            }
+          });
+        }
+      });
+    }
+
+    const flavObjs = flavors.map(x => ({ val: x, txt: x }));
+    const weightObjs = weights.map(x => ({ val: x, txt: x }));
+    Storage.prototype.setItem.call(localStorage, 'pos_exact_native_flavors', JSON.stringify(flavObjs));
+    Storage.prototype.setItem.call(localStorage, 'pos_exact_native_weights', JSON.stringify(weightObjs));
+
+    return { flavors, weights };
+  }
+
+  // ২. ড্রপডাউন মেনুর সব প্যানেল তৈরি করা (#bk-extra-panels-host এর ভেতরে)
+  function ensureAllBakingSubPanelsMounted() {
+    const host = document.getElementById('bk-extra-panels-host');
+    if (!host || document.getElementById('bk-slot-online-orders')) return;
+
+    host.innerHTML = `
+      <!-- প্যানেল ১: অনলাইন কাস্টম কেক অর্ডার ম্যানেজমেন্ট -->
+      <div id="bk-slot-online-orders" class="bk-panel-slot" data-slot-key="online-orders">
+        <div class="bk-card-box">
+          <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:12px;">
+            <h2 style="margin:0; font-size:17px; color:#be185d;">🔔 অনলাইন কাস্টম কেক অর্ডার ম্যানেজমেন্ট</h2>
+            <button type="button" class="btn btn-primary btn-sm" onclick="bkPullAndRenderOnlineOrders()">🔄 ক্লাউড রিফ্রেশ করুন</button>
+          </div>
+          <div id="bk-online-orders-render-box" style="max-height:540px; overflow-y:auto;"></div>
+        </div>
+      </div>
+
+      <!-- প্যানেল ২: কাস্টমার পোর্টালের কেক ক্যাটালগ (ফ্লেভার + ওজন/পাউন্ড + পাশে মূল্য) -->
+      <div id="bk-slot-catalog" class="bk-panel-slot" data-slot-key="catalog">
+        <div class="bk-card-box" style="border-color:#7c3aed;">
+          <h2 style="margin:0 0 12px; font-size:17px; color:#5b21b6;">🖼️ কাস্টমার পোর্টালের কেক ক্যাটালগ (ফ্লেভার, ওজন / পাউন্ড ও মূল্য সেট করুন)</h2>
+          <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(175px, 1fr)); gap:8px; margin-bottom:8px;">
+            <div>
+              <label style="font-size:11.5px; font-weight:bold; color:#5b21b6;">১. কেকের নাম / ফ্লেভার *</label>
+              <select id="bk-cat-flavor-sel" style="font-weight:bold; border:1.5px solid #7c3aed;"></select>
+            </div>
+            <div>
+              <label style="font-size:11.5px; font-weight:bold; color:#0369a1;">২. ওজন / পাউন্ড *</label>
+              <select id="bk-cat-weight-sel" style="font-weight:bold; border:1.5px solid #0284c7;"></select>
+            </div>
+            <div>
+              <label style="font-size:11.5px; font-weight:bold; color:#db2777;">৩. মূল্য (৳) *</label>
+              <input type="number" id="bk-cat-price-inp" min="1" placeholder="মূল্য লিখুন (৳)" style="font-weight:bold; border:1.5px solid #db2777;">
+            </div>
+            <div>
+              <label style="font-size:11.5px; font-weight:bold;">৪. বিবরণ (ঐচ্ছিক)</label>
+              <input type="text" id="bk-cat-desc-inp" placeholder="সংক্ষিপ্ত বিবরণ">
+            </div>
+          </div>
+
+          <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap; background:#f5f3ff; padding:8px; border-radius:8px; margin-bottom:10px;">
+            <input type="file" id="bk-cat-file-picker" accept="image/*" style="display:none;" onchange="bkUploadImageToImgBB(this, 'bk-cat-img-inp', 'btn-bk-cat-img')">
+            <button type="button" id="btn-bk-cat-img" class="btn btn-success btn-sm" onclick="document.getElementById('bk-cat-file-picker').click()">📸 কেকের ছবি আপলোড (ImgBB)</button>
+            <input type="url" id="bk-cat-img-inp" placeholder="অথবা ছবির ডিরেক্ট লিংক (https://ibb.co...)" style="flex:1; min-width:200px;">
+            <button type="button" class="btn btn-primary btn-sm" style="background:#7c3aed;" onclick="bkSaveNewCatalogItem()">💾 ক্যাটালগে যোগ করুন</button>
+          </div>
+
+          <div style="overflow-x:auto;">
+            <table>
+              <thead><tr><th>ছবি</th><th>কেকের নাম / ফ্লেভার</th><th>ওজন / পাউন্ড</th><th>মূল্য (৳)</th><th>বিবরণ</th><th>অ্যাকশন</th></tr></thead>
+              <tbody id="bk-catalog-table-body"></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+
+      <!-- প্যানেল ৩: ঐচ্ছিক জিনিস (Add-ons ছবি ও দাম) -->
+      <div id="bk-slot-addons" class="bk-panel-slot" data-slot-key="addons">
+        <div class="bk-card-box" style="border-color:#0d9488;">
+          <h2 style="margin:0 0 12px; font-size:17px; color:#0f766e;">🎁 ঐচ্ছিক জিনিস (Add-ons — মোমবাতি, নাইফ, টপার ছবি ও দাম)</h2>
+          <div style="display:grid; grid-template-columns: 1.4fr 0.8fr auto; gap:8px; margin-bottom:8px;">
+            <div>
+              <label style="font-size:11.5px; font-weight:bold;">ঐচ্ছিক জিনিসের নাম *</label>
+              <input type="text" id="bk-addon-name-inp" placeholder="যেমন: ম্যাজিক মোমবাতি / Happy Birthday টপার">
+            </div>
+            <div>
+              <label style="font-size:11.5px; font-weight:bold;">দাম (৳) * (ফ্রি হলে 0 লিখুন)</label>
+              <input type="number" id="bk-addon-price-inp" min="0" value="30">
+            </div>
+            <div style="display:flex; align-items:flex-end;">
+              <input type="file" id="bk-addon-file-picker" accept="image/*" style="display:none;" onchange="bkUploadImageToImgBB(this, 'bk-addon-img-inp', 'btn-bk-addon-img')">
+              <button type="button" id="btn-bk-addon-img" class="btn btn-primary btn-sm" onclick="document.getElementById('bk-addon-file-picker').click()">📸 ছবি আপলোড</button>
+            </div>
+          </div>
+          <div style="display:flex; gap:8px; margin-bottom:10px;">
+            <input type="url" id="bk-addon-img-inp" placeholder="ছবির লিংক (আপলোড করলে অটো বসবে)" style="flex:1;">
+            <button type="button" class="btn btn-success btn-sm" style="background:#0d9488;" onclick="bkSaveNewAddonItem()">➕ ঐচ্ছিক জিনিস যোগ করুন</button>
+          </div>
+          <div style="overflow-x:auto;">
+            <table>
+              <thead><tr><th>ছবি</th><th>ঐচ্ছিক জিনিসের নাম</th><th>দাম (৳)</th><th>অ্যাকশন</th></tr></thead>
+              <tbody id="bk-addons-table-body"></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+
+      <!-- প্যানেল ৪: সবার শেষের মেনু — ⚙️ সেটিংস ও ব্যাকআপ (সকল সেটিংস) -->
+      <div id="bk-slot-settings" class="bk-panel-slot" data-slot-key="settings">
+        <div class="bk-card-box" style="border-color:#0f172a; background:#f8fafc;">
+          <h2 style="margin:0 0 12px; font-size:17px; color:#0f172a;">⚙️ বেকিং ও কেক সেটিংস (ফ্লেভার, ওজন / পাউন্ড ও ব্যাকআপ)</h2>
+
+          <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap:12px; margin-bottom:14px;">
+            <div style="background:#fff; border:1px solid #cbd5e1; border-radius:8px; padding:10px;">
+              <h3 style="margin:0 0 8px; font-size:14.5px; color:#be185d;">🍰 কেকের ফ্লেভার / নাম সেটিংস</h3>
+              <div style="display:flex; gap:6px; margin-bottom:8px;">
+                <input type="text" id="bk-new-flav-inp" placeholder="নতুন ফ্লেভার লিখুন...">
+                <button type="button" class="btn btn-success btn-sm" onclick="bkAddFlavorItem()">➕ যোগ</button>
+              </div>
+              <div id="bk-flavors-manage-list" style="max-height:190px; overflow-y:auto;"></div>
+            </div>
+
+            <div style="background:#fff; border:1px solid #cbd5e1; border-radius:8px; padding:10px;">
+              <h3 style="margin:0 0 8px; font-size:14.5px; color:#0369a1;">⚖️ কেকের ওজন ও পাউন্ড সেটিংস</h3>
+              <div style="display:flex; gap:6px; margin-bottom:8px;">
+                <input type="text" id="bk-new-wght-inp" placeholder="যেমন: ২.৫ পাউন্ড (2.5 lb)">
+                <button type="button" class="btn btn-primary btn-sm" onclick="bkAddWeightItem()">➕ যোগ</button>
+              </div>
+              <div id="bk-weights-manage-list" style="max-height:190px; overflow-y:auto;"></div>
+            </div>
+          </div>
+
+          <div style="background:#eff6ff; border:1.5px solid #93c5fd; border-radius:8px; padding:12px;">
+            <h3 style="margin:0 0 8px; font-size:15px; color:#1e3a8a;">💾 বেকিং ও কেক ডাটা ব্যাকআপ এবং রিস্টোর</h3>
+            <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
+              <button type="button" class="btn btn-primary btn-sm" onclick="bkDownloadBackupJson()">⬇️ বেকিং ব্যাকআপ ডাউনলোড (JSON)</button>
+              <input type="file" id="bk-restore-file-inp" accept=".json" style="width:auto; background:#fff; padding:4px;">
+              <button type="button" class="btn btn-warning btn-sm" onclick="bkRestoreBackupJson()">⬆️ ব্যাকআপ রিস্টোর করুন</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    `;
+  }
+
+  // ৩. ImgBB সরাসরি আপলোড হেল্পার
+  window.bkUploadImageToImgBB = async function(fileInp, targetInputId, btnId) {
+    const file = fileInp.files && fileInp.files[0];
+    if (!file) return;
+    const apiKey = (localStorage.getItem('pos_imgbb_api_key') || '').trim();
+    if (!apiKey) return alert('⚠️ আগে মূল POS-এর পণ্য ও স্টক ট্যাবে গিয়ে ImgBB API Key সেট করুন!');
+
+    const btn = document.getElementById(btnId);
+    if (btn) { btn.disabled = true; btn.innerText = '⏳ আপলোড হচ্ছে...'; }
+    try {
+      const fd = new FormData();
+      fd.append('image', file);
+      const apiEndpoint = 'https://' + ['api.', 'imgbb.', 'com/1/upload?key='].join('') + encodeURIComponent(apiKey);
+      const res = await fetch(apiEndpoint, { method: 'POST', body: fd });
+      const data = await res.json();
+      if (data?.success && data?.data?.url) {
+        document.getElementById(targetInputId).value = data.data.url;
+        alert('✅ ছবি ImgBB-তে আপলোড হয়েছে!');
+      } else {
+        alert('⚠️ আপলোড ব্যর্থ হয়েছে!');
+      }
+    } catch (e) {
+      alert('⚠️ নেটওয়ার্ক এরর!');
+    } finally {
+      if (btn) { btn.disabled = false; btn.innerText = '📸 ছবি আপলোড'; }
+    }
+  };
+
+  // ৪. ক্লাউড সিঙ্ক ও রেন্ডারিং
+  async function pushBakingConfigToCloud() {
+    if (!navigator.onLine) return;
+    try {
+      const { flavors, weights } = syncExactBakingDropdownOptions();
+      const res = await fetch(URL_ORDERS_VAULT + '?t=' + Date.now());
+      const d = (await res.json()) || {};
+      d.cakeCatalog = JSON.parse(localStorage.getItem('pos_cake_catalog') || '[]');
+      d.cakeAddons = JSON.parse(localStorage.getItem('pos_cake_addons') || '[]');
+      d.cakeOrders = JSON.parse(localStorage.getItem('pos_online_cake_orders') || '[]');
+      d.deletedCakeOrderIds = JSON.parse(localStorage.getItem('pos_deleted_cake_order_ids') || '[]');
+      d.exactNativeFlavors = flavors.map(x => ({ val: x, txt: x }));
+      d.exactNativeWeights = weights.map(x => ({ val: x, txt: x }));
+      const apiKey = (localStorage.getItem('pos_imgbb_api_key') || '').trim();
+      if (apiKey) d.sharedImgbbApiKey = apiKey;
+      d.updatedAt = Date.now();
+
+      await fetch(URL_ORDERS_VAULT, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(d)
+      });
+    } catch (e) {}
+  }
+
+  window.bkPullAndRenderOnlineOrders = async function() {
+    if (navigator.onLine) {
+      try {
+        const res = await fetch(URL_ORDERS_VAULT + '?t=' + Date.now());
+        const d = (await res.json()) || {};
+        const delSet = new Set(JSON.parse(localStorage.getItem('pos_deleted_cake_order_ids') || '[]').map(String));
+        if (Array.isArray(d.deletedCakeOrderIds)) d.deletedCakeOrderIds.forEach(id => delSet.add(String(id)));
+
+        if (Array.isArray(d.cakeOrders)) {
+          const valid = d.cakeOrders.filter(o => o && !delSet.has(String(o.id)));
+          Storage.prototype.setItem.call(localStorage, 'pos_online_cake_orders', JSON.stringify(valid));
+        }
+        if (Array.isArray(d.cakeCatalog) && d.cakeCatalog.length > 0) {
+          Storage.prototype.setItem.call(localStorage, 'pos_cake_catalog', JSON.stringify(d.cakeCatalog));
+        }
+        if (Array.isArray(d.cakeAddons) && d.cakeAddons.length > 0) {
+          Storage.prototype.setItem.call(localStorage, 'pos_cake_addons', JSON.stringify(d.cakeAddons));
+        }
+      } catch (e) {}
+    }
+    window.onBakingSubSectionOpened();
+  };
+
+  window.onBakingSubSectionOpened = function() {
+    ensureAllBakingSubPanelsMounted();
+    const { flavors, weights } = syncExactBakingDropdownOptions();
+
+    // ক্যাটালগ ড্রপডাউন
+    const fSel = document.getElementById('bk-cat-flavor-sel');
+    const wSel = document.getElementById('bk-cat-weight-sel');
+    if (fSel) {
+      const prev = fSel.value;
+      fSel.innerHTML = '<option value="">-- কেকের ফ্লেভার / নাম বেছে নিন --</option>' + flavors.map(f => `<option value="${f}">${f}</option>`).join('');
+      if (prev) fSel.value = prev;
+    }
+    if (wSel) {
+      const prevW = wSel.value;
+      wSel.innerHTML = '<option value="">-- ওজন / পাউন্ড বেছে নিন --</option>' + weights.map(w => `<option value="${w}">${w}</option>`).join('');
+      if (prevW) wSel.value = prevW;
+    }
+
+    // ক্যাটালগ টেবিল
+    const catBody = document.getElementById('bk-catalog-table-body');
+    if (catBody) {
+      const list = JSON.parse(localStorage.getItem('pos_cake_catalog') || '[]');
+      catBody.innerHTML = list.map((c, idx) => `
+        <tr>
+          <td>${c.image ? `<img src="${c.image}" style="width:42px; height:42px; object-fit:cover; border-radius:6px;">` : '🎂'}</td>
+          <td><b>${c.flavor || c.name}</b></td>
+          <td><span style="background:#e0f2fe; color:#0369a1; padding:2px 7px; border-radius:5px; font-weight:bold; font-size:12px;">${c.weight || '১ পাউন্ড'}</span></td>
+          <td style="color:#be185d; font-weight:bold;">৳${c.price || c.pricePerLb}</td>
+          <td>${c.desc || '-'}</td>
+          <td><button type="button" class="btn btn-danger btn-sm" onclick="bkRemoveCatalogItem(${idx})">🗑️</button></td>
+        </tr>
+      `).join('') || '<tr><td colspan="6" style="text-align:center; color:#64748b; padding:10px;">ক্যাটালগে এখনো কোনো কেক যোগ করা হয়নি।</td></tr>';
+    }
+
+    // অ্যাড-অন টেবিল
+    const addBody = document.getElementById('bk-addons-table-body');
+    if (addBody) {
+      const list = JSON.parse(localStorage.getItem('pos_cake_addons') || '[]');
+      addBody.innerHTML = list.map((a, idx) => `
+        <tr>
+          <td>${a.image ? `<img src="${a.image}" style="width:38px; height:38px; object-fit:cover; border-radius:6px;">` : '🎁'}</td>
+          <td><b>${a.name}</b></td>
+          <td style="color:#0f766e; font-weight:bold;">${Number(a.price) === 0 ? 'ফ্রি (০ ৳)' : '৳' + a.price}</td>
+          <td><button type="button" class="btn btn-danger btn-sm" onclick="bkRemoveAddonItem(${idx})">🗑️</button></td>
+        </tr>
+      `).join('') || '<tr><td colspan="4" style="text-align:center; color:#64748b; padding:10px;">এখনো কোনো ঐচ্ছিক জিনিস যোগ করা হয়নি।</td></tr>';
+    }
+
+    // সেটিংস ফ্লেভার ও ওজন তালিকা
+    const fListEl = document.getElementById('bk-flavors-manage-list');
+    if (fListEl) {
+      const customF = JSON.parse(localStorage.getItem('pos_custom_added_cake_flavors') || '[]');
+      fListEl.innerHTML = flavors.map(f => `
+        <div style="display:flex; justify-content:space-between; align-items:center; padding:5px 8px; border-bottom:1px solid #f1f5f9; font-size:13px;">
+          <span>🎂 <b>${f}</b></span>
+          ${customF.includes(f) ? `<button type="button" class="btn btn-danger btn-sm" style="padding:2px 7px; font-size:11px;" onclick="bkRemoveFlavorItem('${f.replace(/'/g, "\\'")}')">🗑️</button>` : '<small style="color:#64748b;">মূল</small>'}
+        </div>
+      `).join('');
+    }
+
+    const wListEl = document.getElementById('bk-weights-manage-list');
+    if (wListEl) {
+      const customW = JSON.parse(localStorage.getItem('pos_custom_added_cake_weights') || '[]');
+      wListEl.innerHTML = weights.map(w => `
+        <div style="display:flex; justify-content:space-between; align-items:center; padding:5px 8px; border-bottom:1px solid #f1f5f9; font-size:13px;">
+          <span>⚖️ <b>${w}</b></span>
+          ${customW.includes(w) ? `<button type="button" class="btn btn-danger btn-sm" style="padding:2px 7px; font-size:11px;" onclick="bkRemoveWeightItem('${w.replace(/'/g, "\\'")}')">🗑️</button>` : '<small style="color:#64748b;">মূল</small>'}
+        </div>
+      `).join('');
+    }
+
+    // অনলাইন কেক অর্ডার রেন্ডার ও ব্যাজ আপডেট
+    const orders = JSON.parse(localStorage.getItem('pos_online_cake_orders') || '[]');
+    const pCnt = orders.filter(o => o.status === 'pending').length;
+    const topB = document.getElementById('bk-dd-online-badge');
+    const itemB = document.getElementById('bk-item-online-cnt');
+    if (topB) { topB.innerText = pCnt; topB.style.display = pCnt > 0 ? 'inline-block' : 'none'; }
+    if (itemB) itemB.innerText = pCnt;
+
+    const ordBox = document.getElementById('bk-online-orders-render-box');
+    if (!ordBox) return;
+
+    if (orders.length === 0) {
+      ordBox.innerHTML = '<div style="text-align:center; padding:20px; color:#64748b; background:#f8fafc; border-radius:8px;">কাস্টমার পোর্টাল থেকে এখনো কোনো অনলাইন কেক অর্ডার আসেনি।</div>';
+      return;
+    }
+
+    const todayStr = new Date().toISOString().split('T')[0];
+    const stLabels = {
+      pending: '⏳ পেন্ডিং (অনুমোদনের অপেক্ষায়)',
+      confirmed: '✅ কনফার্মড',
+      baking: '👩‍🍳 তৈরি হচ্ছে (Baking)',
+      ready: '🎁 প্রস্তুত (Ready)',
+      completed: '✔️ সম্পন্ন',
+      cancelled: '❌ বাতিল'
+    };
+
+    ordBox.innerHTML = orders.map(o => {
+      const isUrgent = (o.deliveryDate === todayStr) && o.status !== 'completed' && o.status !== 'cancelled';
+      const cleanPh = String(o.customerPhone || '').replace(/[^0-9]/g, '');
+      const waPh = cleanPh.startsWith('01') ? '88' + cleanPh : cleanPh;
+      const waTxt = `আসসালামু আলাইকুম ${o.customerName}, বেকিং কর্ণার থেকে বলছি। আপনার কেক অর্ডার (#${o.id} - ${o.cakeFlavor}, ${o.weightLabel || o.pounds}) কনফার্ম করা হয়েছে। মোট বিল: ৳${o.totalPrice}, অগ্রিম: ৳${o.advancePaid}, বাকি: ৳${o.dueAmount}।`;
+      const waUrl = 'https://' + ['api.', 'whatsapp.', 'com/send?phone='].join('') + waPh + '&text=' + encodeURIComponent(waTxt);
+
+      return `
+        <div class="bk-online-ord-card st-${o.status} ${isUrgent ? 'urgent' : ''}">
+          <div style="display:flex; gap:12px; align-items:flex-start; flex-wrap:wrap;">
+            ${o.designImage ? `<img src="${o.designImage}" style="width:78px; height:78px; object-fit:cover; border-radius:8px; border:2px solid #db2777;">` : '<div style="width:78px; height:78px; background:#fce7f3; border-radius:8px; display:flex; align-items:center; justify-content:center; font-size:32px;">🎂</div>'}
+            <div style="flex:1; min-width:220px;">
+              <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:6px; margin-bottom:4px;">
+                <strong>#${o.id} — ${o.customerName} (📞 ${o.customerPhone}) ${isUrgent ? '<span style="background:#dc2626; color:#fff; padding:2px 6px; border-radius:4px; font-size:11px;">🔥 আজ ডেলিভারি</span>' : ''}</strong>
+                <span style="background:#fff; border:1px solid #cbd5e1; padding:2px 8px; border-radius:10px; font-size:12px; font-weight:800; color:#be185d;">${stLabels[o.status] || o.status}</span>
+              </div>
+              <div style="font-size:13px; line-height:1.55;">
+                🎂 <b>ফ্লেভার:</b> ${o.cakeFlavor} | <b>ওজন:</b> ${o.weightLabel || o.pounds} | <b>ঐচ্ছিক:</b> ${(o.addons || []).join(', ') || 'নেই'}<br>
+                ✍️ <b>কেকের ওপর লেখা:</b> <span style="background:#fef08a; padding:1px 6px; border-radius:4px; font-weight:bold;">"${o.cakeMessage || 'লেখা নেই'}"</span><br>
+                📅 <b>ডেলিভারি:</b> <b style="color:#dc2626;">${o.deliveryDate} (${o.deliveryTime})</b> | 📍 ${o.deliveryZone} (${o.address || ''})<br>
+                💰 <b>মোট:</b> ৳${o.totalPrice} | <b>অগ্রিম (${o.paymentMethod}):</b> ৳${o.advancePaid} ${o.trxId ? `(TrxID: <b>${o.trxId}</b>)` : ''} | <b style="color:#dc2626;">বাকি: ৳${o.dueAmount}</b>
+              </div>
+              <div style="display:flex; gap:6px; flex-wrap:wrap; align-items:center; margin-top:8px; padding-top:8px; border-top:1px dashed #cbd5e1;">
+                ${o.status === 'pending' ? `
+                  <button type="button" class="btn btn-success btn-sm" onclick="bkConfirmOnlineOrder('${o.id}')">✅ কনফার্ম করুন</button>
+                  <button type="button" class="btn btn-danger btn-sm" onclick="bkCancelOnlineOrder('${o.id}')">❌ বাতিল</button>
+                ` : `
+                  <select style="padding:4px 8px; font-size:12px; font-weight:bold; width:auto;" onchange="bkChangeOnlineOrderStatus('${o.id}', this.value)">
+                    <option value="confirmed" ${o.status === 'confirmed' ? 'selected' : ''}>✅ কনফার্মড</option>
+                    <option value="baking" ${o.status === 'baking' ? 'selected' : ''}>👩‍🍳 তৈরি হচ্ছে</option>
+                    <option value="ready" ${o.status === 'ready' ? 'selected' : ''}>🎁 প্রস্তুত</option>
+                    <option value="completed" ${o.status === 'completed' ? 'selected' : ''}>✔️ সম্পন্ন</option>
+                    <option value="cancelled" ${o.status === 'cancelled' ? 'selected' : ''}>❌ বাতিল</option>
+                  </select>
+                `}
+                <a href="tel:${cleanPh}" class="btn btn-primary btn-sm" style="text-decoration:none;">📞 কল</a>
+                <a href="${waUrl}" target="_blank" rel="noopener noreferrer" class="btn btn-success btn-sm" style="background:#16a34a; text-decoration:none;">💬 WhatsApp</a>
+                <button type="button" class="btn btn-warning btn-sm" onclick="bkPrint58mmCakeSlip('${o.id}')">🖨️ প্রিন্ট</button>
+                <button type="button" class="btn btn-danger btn-sm" style="margin-left:auto;" onclick="bkDeleteOnlineOrderForever('${o.id}')">🗑️ মুছুন</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      `;
+    }).join('');
+  };
+
+  // ৫. বাটন অ্যাকশনসমূহ
+  window.bkSaveNewCatalogItem = async function() {
+    const flavor = (document.getElementById('bk-cat-flavor-sel')?.value || '').trim();
+    const weight = (document.getElementById('bk-cat-weight-sel')?.value || '').trim();
+    const price = parseFloat(document.getElementById('bk-cat-price-inp')?.value) || 0;
+    const desc = (document.getElementById('bk-cat-desc-inp')?.value || '').trim();
+    const image = (document.getElementById('bk-cat-img-inp')?.value || '').trim();
+    if (!flavor || !weight || price <= 0) return alert('⚠️ ১. ফ্লেভার, ২. ওজন / পাউন্ড এবং ৩. মূল্য (৳) দিন!');
+
+    const list = JSON.parse(localStorage.getItem('pos_cake_catalog') || '[]');
+    list.unshift({ id: 'CAKE_' + Date.now(), name: flavor, flavor, weight, price, pricePerLb: price, desc, image });
+    Storage.prototype.setItem.call(localStorage, 'pos_cake_catalog', JSON.stringify(list));
+
+    document.getElementById('bk-cat-price-inp').value = '';
+    document.getElementById('bk-cat-desc-inp').value = '';
+    document.getElementById('bk-cat-img-inp').value = '';
+    window.onBakingSubSectionOpened();
+    await pushBakingConfigToCloud();
+    alert(`✅ "${flavor}" (${weight} — ৳${price}) ক্যাটালগে সেভ হয়েছে!`);
+  };
+
+  window.bkRemoveCatalogItem = async function(idx) {
+    if (!confirm('মুছে ফেলবেন?')) return;
+    const list = JSON.parse(localStorage.getItem('pos_cake_catalog') || '[]');
+    list.splice(idx, 1);
+    Storage.prototype.setItem.call(localStorage, 'pos_cake_catalog', JSON.stringify(list));
+    window.onBakingSubSectionOpened();
+    await pushBakingConfigToCloud();
+  };
+
+  window.bkSaveNewAddonItem = async function() {
+    const name = (document.getElementById('bk-addon-name-inp')?.value || '').trim();
+    const price = parseFloat(document.getElementById('bk-addon-price-inp')?.value);
+    const image = (document.getElementById('bk-addon-img-inp')?.value || '').trim();
+    if (!name || isNaN(price) || price < 0) return alert('⚠️ নাম ও মূল্য দিন!');
+
+    const list = JSON.parse(localStorage.getItem('pos_cake_addons') || '[]');
+    list.push({ id: 'ADD_' + Date.now(), name, price: Math.round(price), image });
+    Storage.prototype.setItem.call(localStorage, 'pos_cake_addons', JSON.stringify(list));
+
+    document.getElementById('bk-addon-name-inp').value = '';
+    document.getElementById('bk-addon-img-inp').value = '';
+    window.onBakingSubSectionOpened();
+    await pushBakingConfigToCloud();
+    alert(`✅ "${name}" ঐচ্ছিক তালিকায় সেভ হয়েছে!`);
+  };
+
+  window.bkRemoveAddonItem = async function(idx) {
+    if (!confirm('মুছে ফেলবেন?')) return;
+    const list = JSON.parse(localStorage.getItem('pos_cake_addons') || '[]');
+    list.splice(idx, 1);
+    Storage.prototype.setItem.call(localStorage, 'pos_cake_addons', JSON.stringify(list));
+    window.onBakingSubSectionOpened();
+    await pushBakingConfigToCloud();
+  };
+
+  window.bkAddFlavorItem = async function() {
+    const inp = document.getElementById('bk-new-flav-inp');
+    const val = (inp?.value || '').trim();
+    if (!val) return;
+    const list = JSON.parse(localStorage.getItem('pos_custom_added_cake_flavors') || '[]');
+    if (!list.includes(val)) list.push(val);
+    Storage.prototype.setItem.call(localStorage, 'pos_custom_added_cake_flavors', JSON.stringify(list));
+    inp.value = '';
+    window.onBakingSubSectionOpened();
+    await pushBakingConfigToCloud();
+  };
+
+  window.bkRemoveFlavorItem = async function(val) {
+    const list = JSON.parse(localStorage.getItem('pos_custom_added_cake_flavors') || '[]').filter(x => x !== val);
+    Storage.prototype.setItem.call(localStorage, 'pos_custom_added_cake_flavors', JSON.stringify(list));
+    window.onBakingSubSectionOpened();
+    await pushBakingConfigToCloud();
+  };
+
+  window.bkAddWeightItem = async function() {
+    const inp = document.getElementById('bk-new-wght-inp');
+    const val = (inp?.value || '').trim();
+    if (!val) return;
+    const list = JSON.parse(localStorage.getItem('pos_custom_added_cake_weights') || '[]');
+    if (!list.includes(val)) list.push(val);
+    Storage.prototype.setItem.call(localStorage, 'pos_custom_added_cake_weights', JSON.stringify(list));
+    inp.value = '';
+    window.onBakingSubSectionOpened();
+    await pushBakingConfigToCloud();
+  };
+
+  window.bkRemoveWeightItem = async function(val) {
+    const list = JSON.parse(localStorage.getItem('pos_custom_added_cake_weights') || '[]').filter(x => x !== val);
+    Storage.prototype.setItem.call(localStorage, 'pos_custom_added_cake_weights', JSON.stringify(list));
+    window.onBakingSubSectionOpened();
+    await pushBakingConfigToCloud();
+  };
+
+  window.bkConfirmOnlineOrder = async function(id) {
+    const list = JSON.parse(localStorage.getItem('pos_online_cake_orders') || '[]');
+    const ord = list.find(o => String(o.id) === String(id));
+    if (!ord) return;
+    const pStr = prompt(`অর্ডার #${ord.id} এর চূড়ান্ত মোট বিল (৳) নিশ্চিত করুন:`, ord.totalPrice);
+    if (pStr === null) return;
+    ord.totalPrice = Math.max(0, parseFloat(pStr) || 0);
+    ord.dueAmount = Math.max(0, ord.totalPrice - (Number(ord.advancePaid) || 0));
+    ord.status = 'confirmed';
+    ord.updatedAt = Date.now();
+    Storage.prototype.setItem.call(localStorage, 'pos_online_cake_orders', JSON.stringify(list));
+    window.onBakingSubSectionOpened();
+    await pushBakingConfigToCloud();
+    alert(`✅ অর্ডার #${ord.id} কনফার্ম হয়েছে!`);
+  };
+
+  window.bkCancelOnlineOrder = async function(id) {
+    const list = JSON.parse(localStorage.getItem('pos_online_cake_orders') || '[]');
+    const ord = list.find(o => String(o.id) === String(id));
+    if (!ord) return;
+    const reason = prompt('বাতিল করার কারণ লিখুন:', 'সময়ের কারণে বাতিল');
+    if (reason === null) return;
+    ord.status = 'cancelled';
+    ord.cancelReason = reason;
+    ord.updatedAt = Date.now();
+    Storage.prototype.setItem.call(localStorage, 'pos_online_cake_orders', JSON.stringify(list));
+    window.onBakingSubSectionOpened();
+    await pushBakingConfigToCloud();
+  };
+
+  window.bkChangeOnlineOrderStatus = async function(id, st) {
+    const list = JSON.parse(localStorage.getItem('pos_online_cake_orders') || '[]');
+    const ord = list.find(o => String(o.id) === String(id));
+    if (!ord) return;
+    ord.status = st;
+    ord.updatedAt = Date.now();
+    Storage.prototype.setItem.call(localStorage, 'pos_online_cake_orders', JSON.stringify(list));
+    window.onBakingSubSectionOpened();
+    await pushBakingConfigToCloud();
+  };
+
+  window.bkDeleteOnlineOrderForever = async function(id) {
+    if (!confirm(`⚠️ অর্ডার #${id} স্থায়ীভাবে মুছে ফেলবেন?`)) return;
+    const delArr = JSON.parse(localStorage.getItem('pos_deleted_cake_order_ids') || '[]');
+    delArr.push(String(id));
+    Storage.prototype.setItem.call(localStorage, 'pos_deleted_cake_order_ids', JSON.stringify(delArr));
+    const list = JSON.parse(localStorage.getItem('pos_online_cake_orders') || '[]').filter(o => String(o.id) !== String(id));
+    Storage.prototype.setItem.call(localStorage, 'pos_online_cake_orders', JSON.stringify(list));
+    window.onBakingSubSectionOpened();
+    await pushBakingConfigToCloud();
+  };
+
+  window.bkPrint58mmCakeSlip = function(id) {
+    const o = JSON.parse(localStorage.getItem('pos_online_cake_orders') || '[]').find(x => String(x.id) === String(id));
+    const area = document.getElementById('thermal-receipt-area');
+    if (!o || !area) return;
+    area.innerHTML = `
+      <div style="text-align:center; font-family:monospace; font-size:12px;">
+        <div style="font-size:15px; font-weight:bold;">বেকিং কর্ণার সুপার শপ</div>
+        <div style="border:1px solid #000; padding:2px; margin:4px 0; font-weight:bold;">🎂 কাস্টম কেক অর্ডার স্লিপ</div>
+        <div style="text-align:left; line-height:1.5;">
+          <div>অর্ডার নং: <b>#${o.id}</b></div>
+          <div>কাস্টমার: <b>${o.customerName}</b> (${o.customerPhone})</div>
+          <div>--------------------------------</div>
+          <div>কেক: <b>${o.cakeFlavor}</b> (${o.weightLabel || o.pounds})</div>
+          <div>ঐচ্ছিক: ${(o.addons || []).join(', ') || 'নেই'}</div>
+          <div>কেকের লেখা: <b>"${o.cakeMessage || '-'}"</b></div>
+          <div>ডেলিভারি: <b>${o.deliveryDate} (${o.deliveryTime})</b></div>
+          <div>ঠিকানা: ${o.deliveryZone} ${o.address || ''}</div>
+          <div>--------------------------------</div>
+          <div>মোট: <b>৳${o.totalPrice}</b> | অগ্রিম: <b>৳${o.advancePaid}</b></div>
+          <div style="font-size:14px; font-weight:bold;">বাকি টাকা: ৳${o.dueAmount}</div>
+        </div>
+      </div>
+    `;
+    setTimeout(() => { window.print(); setTimeout(() => { area.innerHTML = ''; }, 800); }, 150);
+  };
+
+  window.bkDownloadBackupJson = function() {
+    const obj = {
+      pos_cake_catalog: JSON.parse(localStorage.getItem('pos_cake_catalog') || '[]'),
+      pos_cake_addons: JSON.parse(localStorage.getItem('pos_cake_addons') || '[]'),
+      pos_online_cake_orders: JSON.parse(localStorage.getItem('pos_online_cake_orders') || '[]'),
+      pos_custom_added_cake_flavors: JSON.parse(localStorage.getItem('pos_custom_added_cake_flavors') || '[]'),
+      pos_custom_added_cake_weights: JSON.parse(localStorage.getItem('pos_custom_added_cake_weights') || '[]'),
+      pos_cake_orders: JSON.parse(localStorage.getItem('pos_cake_orders') || '[]')
+    };
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([JSON.stringify(obj, null, 2)], { type: 'application/json' }));
+    a.download = 'Baking_Cake_Backup_' + new Date().toISOString().slice(0, 10) + '.json';
+    a.click();
+  };
+
+  window.bkRestoreBackupJson = function() {
+    const f = document.getElementById('bk-restore-file-inp')?.files?.[0];
+    if (!f) return alert('⚠️ আগে ব্যাকআপ ফাইল সিলেক্ট করুন!');
+    const r = new FileReader();
+    r.onload = async function(ev) {
+      try {
+        const d = JSON.parse(ev.target.result);
+        Object.keys(d || {}).forEach(k => {
+          if (k.startsWith('pos_')) Storage.prototype.setItem.call(localStorage, k, JSON.stringify(d[k]));
+        });
+        window.onBakingSubSectionOpened();
+        await pushBakingConfigToCloud();
+        alert('✅ বেকিং ব্যাকআপ রিস্টোর হয়েছে!');
+      } catch (e) { alert('⚠️ ভুল ফাইল!'); }
+    };
+    r.readAsText(f);
+  };
+
+  setTimeout(() => {
+    ensureAllBakingSubPanelsMounted();
+    window.bkPullAndRenderOnlineOrders();
+  }, 700);
+})();
+</script>
+<!-- ==================== বেকিং ও কেক কাস্টমার অফার ও মূল্যছাড় (WhatsApp মার্কেটিং প্যানেল) ==================== -->
+<script>
+(function initBakingCustomerWhatsAppOfferPanel() {
+  const isOrderMode = window.location.search.toLowerCase().includes('order') ||
+                      window.location.hash.toLowerCase().includes('order');
+  if (isOrderMode) return;
+
+  // ১. বেকিং ও কেকের সব কাস্টমার (সরাসরি অর্ডার + অনলাইন অর্ডার + মূল কাস্টমার) সংগ্রহ করা
+  function collectAllBakingCustomers() {
+    const custMap = new Map();
+
+    function addCust(name, phone, lastItem) {
+      const cleanPh = String(phone || '').replace(/[^0-9]/g, '');
+      if (cleanPh.length < 10) return;
+      const key = cleanPh.slice(-10);
+      if (!custMap.has(key)) {
+        custMap.set(key, {
+          name: (name || 'সম্মানিত কাস্টমার').trim(),
+          phone: cleanPh,
+          lastItem: lastItem || 'কেক / বেকিং আইটেম'
+        });
+      }
+    }
+
+    // ক. অনলাইন কাস্টম কেক অর্ডার থেকে
+    const onlineCakes = JSON.parse(localStorage.getItem('pos_online_cake_orders') || '[]');
+    if (Array.isArray(onlineCakes)) {
+      onlineCakes.forEach(o => addCust(o.customerName, o.customerPhone, o.cakeFlavor));
+    }
+
+    // খ. মূল বেকিং ও কেক অর্ডার লিস্ট থেকে
+    const offlineCakes = JSON.parse(localStorage.getItem('pos_cake_orders') || localStorage.getItem('baking_orders') || '[]');
+    if (Array.isArray(offlineCakes)) {
+      offlineCakes.forEach(o => addCust(o.customer || o.customerName, o.phone || o.customerPhone, o.item || o.flavor));
+    }
+
+    // গ. মূল সেভ করা কাস্টমার তালিকা থেকে (যদি আলাদা বেকিং কাস্টমার না থাকে)
+    const savedCusts = JSON.parse(localStorage.getItem('pos_saved_customers') || '[]');
+    if (Array.isArray(savedCusts)) {
+      savedCusts.forEach(c => addCust(c.name, c.phone, 'সুপারশপ ও বেকিং কাস্টমার'));
+    }
+
+    return Array.from(custMap.values());
+  }
+
+  // ২. #bk-extra-panels-host এর ভেতরে অফার প্যানেল তৈরি করা
+  function ensureOffersPanelMounted() {
+    const host = document.getElementById('bk-extra-panels-host');
+    if (!host || document.getElementById('bk-slot-offers')) return;
+
+    const slot = document.createElement('div');
+    slot.id = 'bk-slot-offers';
+    slot.className = 'bk-panel-slot';
+    slot.dataset.slotKey = 'offers';
+
+    const portalUrl = window.location.href.split('?')[0].split('#')[0] + '?order';
+
+    slot.innerHTML = `
+      <div class="bk-card-box" style="border-color:#16a34a;">
+        <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:10px;">
+          <h2 style="margin:0; font-size:17px; color:#15803d;">💬 কাস্টমারদের অফার ও মূল্যছাড় জানান (WhatsApp মার্কেটিং)</h2>
+          <span id="bk-offer-cust-count" style="background:#dcfce7; color:#15803d; padding:3px 10px; border-radius:12px; font-size:12px; font-weight:800;">মোট ০ জন কাস্টমার</span>
+        </div>
+
+        <div style="background:#f0fdf4; border:1.5px solid #86efac; border-radius:8px; padding:10px; margin-bottom:12px;">
+          <label style="font-size:12.5px; font-weight:800; color:#166534; display:block; margin-bottom:5px;">
+            ✍️ অফারের মেসেজ লিখুন বা রেডি টেমপ্লেট বেছে নিন:
+          </label>
+          <div style="display:flex; gap:6px; flex-wrap:wrap; margin-bottom:6px;">
+            <button type="button" class="btn btn-sm" style="background:#fff; border:1px solid #16a34a; color:#15803d; font-size:11.5px;" onclick="setBakingOfferTemplate('discount')">🎉 ১০% বিশেষ মূল্যছাড়</button>
+            <button type="button" class="btn btn-sm" style="background:#fff; border:1px solid #db2777; color:#be185d; font-size:11.5px;" onclick="setBakingOfferTemplate('birthday')">🎂 জন্মদিনের কাস্টম কেক অফার</button>
+            <button type="button" class="btn btn-sm" style="background:#fff; border:1px solid #0284c7; color:#0369a1; font-size:11.5px;" onclick="setBakingOfferTemplate('newflavor')">🍰 নতুন ফ্লেভার আগমন</button>
+          </div>
+          <textarea id="bk-offer-msg-textarea" rows="3" style="width:100%; padding:8px; border:1.5px solid #4ade80; border-radius:6px; font-size:13px; box-sizing:border-box;">আসসালামু আলাইকুম {name}, বেকিং কর্ণার থেকে আপনাকে শুভেচ্ছা! আমাদের স্পেশাল জন্মদিনের কাস্টম কেক ও বেকিং আইটেমে চলছে বিশেষ মূল্যছাড়। ঘরে বসে অর্ডার করতে ভিজিট করুন: ${portalUrl}</textarea>
+          <div style="font-size:11px; color:#475569; margin-top:4px;">* মেসেজের ভেতর <b>{name}</b> লেখা থাকলে পাঠানোর সময় স্বয়ংক্রিয়ভাবে কাস্টমারের আসল নাম বসে যাবে।</div>
+        </div>
+
+        <div style="margin-bottom:8px;">
+          <input type="text" id="bk-offer-search-inp" placeholder="🔍 কাস্টমারের নাম বা মোবাইল নম্বর দিয়ে খুঁজুন..." oninput="renderBakingOfferCustomerTable()">
+        </div>
+
+        <div style="overflow-x:auto; max-height:360px; overflow-y:auto;">
+          <table>
+            <thead>
+              <tr>
+                <th>কাস্টমারের নাম</th>
+                <th>মোবাইল নম্বর</th>
+                <th>সর্বশেষ অর্ডার / ধরন</th>
+                <th>সরাসরি মেসেজ</th>
+              </tr>
+            </thead>
+            <tbody id="bk-offer-customers-tbody"></tbody>
+          </table>
+        </div>
+      </div>
+    `;
+
+    host.appendChild(slot);
+  }
+
+  window.setBakingOfferTemplate = function(type) {
+    const portalUrl = window.location.href.split('?')[0].split('#')[0] + '?order';
+    const box = document.getElementById('bk-offer-msg-textarea');
+    if (!box) return;
+
+    if (type === 'discount') {
+      box.value = `আসসালামু আলাইকুম {name}, বেকিং কর্ণার সুপার শপের পক্ষ থেকে শুভেচ্ছা! এই সপ্তাহে আমাদের সকল কাস্টম কেক ও বেকিং পণ্যে পাচ্ছেন ১০% বিশেষ মূল্যছাড়। অনলাইনে অর্ডার করুন: ${portalUrl}`;
+    } else if (type === 'birthday') {
+      box.value = `আসসালামু আলাইকুম {name}, প্রিয়জনের জন্মদিন বা বিশেষ দিনটিকে আরও আনন্দময় করতে বেকিং কর্ণার থেকে আপনার পছন্দের ডিজাইনের ফ্রেশ কেক অর্ডার করুন! অর্ডার লিংক: ${portalUrl}`;
+    } else if (type === 'newflavor') {
+      box.value = `আসসালামু আলাইকুম {name}, বেকিং কর্ণারে এখন পাওয়া যাচ্ছে দারুণ স্বাদের নতুন ফ্লেভারের ফ্রেশ কেক ও পেস্ট্রি! আজই অর্ডার করতে ভিজিট করুন: ${portalUrl}`;
+    }
+  };
+
+  window.renderBakingOfferCustomerTable = function() {
+    ensureOffersPanelMounted();
+    const tbody = document.getElementById('bk-offer-customers-tbody');
+    const countBadge = document.getElementById('bk-offer-cust-count');
+    if (!tbody) return;
+
+    const query = (document.getElementById('bk-offer-search-inp')?.value || '').trim().toLowerCase();
+    const allCusts = collectAllBakingCustomers();
+    const filtered = query
+      ? allCusts.filter(c => c.name.toLowerCase().includes(query) || c.phone.includes(query))
+      : allCusts;
+
+    if (countBadge) countBadge.innerText = `মোট ${allCusts.length} জন কাস্টমার`;
+
+    if (filtered.length === 0) {
+      tbody.innerHTML = '<tr><td colspan="4" style="text-align:center; padding:16px; color:#64748b;">কোনো কাস্টমার পাওয়া যায়নি।</td></tr>';
+      return;
+    }
+
+    tbody.innerHTML = filtered.map(c => `
+      <tr>
+        <td><b>${c.name}</b></td>
+        <td>${c.phone}</td>
+        <td><span style="background:#fdf2f8; color:#be185d; padding:2px 7px; border-radius:4px; font-size:11.5px;">${c.lastItem}</span></td>
+        <td>
+          <button type="button" class="btn btn-success btn-sm" style="background:#16a34a; font-weight:bold;" onclick="sendBakingWhatsAppOfferTo('${c.name.replace(/'/g, "\\'")}', '${c.phone}')">
+            💬 WhatsApp পাঠান
+          </button>
+        </td>
+      </tr>
+    `).join('');
+  };
+
+  window.sendBakingWhatsAppOfferTo = function(custName, rawPhone) {
+    const template = (document.getElementById('bk-offer-msg-textarea')?.value || '').trim();
+    if (!template) return alert('⚠️ আগে অফারের মেসেজ লিখুন!');
+
+    const finalMsg = template.replace(/\{name\}/gi, custName);
+    const cleanPh = String(rawPhone || '').replace(/[^0-9]/g, '');
+    const waPh = cleanPh.startsWith('01') ? '88' + cleanPh : cleanPh;
+    const waUrl = 'https://' + ['api.', 'whatsapp.', 'com/send?phone='].join('') + waPh + '&text=' + encodeURIComponent(finalMsg);
+    window.open(waUrl, '_blank', 'noopener,noreferrer');
+  };
+
+  // মেনু থেকে 'offers' অপশন খুললেই টেবিল রেন্ডার হওয়া নিশ্চিত করা
+  const prevOpenSub = window.onBakingSubSectionOpened;
+  window.onBakingSubSectionOpened = function(groupKey) {
+    if (typeof prevOpenSub === 'function') prevOpenSub.apply(this, arguments);
+    ensureOffersPanelMounted();
+    if (groupKey === 'offers') {
+      window.renderBakingOfferCustomerTable();
+    }
+  };
+
+  setTimeout(() => {
+    ensureOffersPanelMounted();
+    window.renderBakingOfferCustomerTable();
+  }, 950);
+})();
+</script>
+<!-- ==================== নিখুঁত সেপারেশন: [অর্ডার এন্ট্রি + সর্বশেষ ৫টি তালিকা] বনাম [সকল অর্ডার তালিকা] ==================== -->
+<script>
+(function separateCakeEntryFormAndFullOrderList() {
+  const isOrderMode = window.location.search.toLowerCase().includes('order') ||
+                      window.location.hash.toLowerCase().includes('order');
+  if (isOrderMode) return;
+
+  // ফর্মের ঠিক নিচে "সর্বশেষ ৫টি বেকিং অর্ডার" প্রিভিউ কার্ড তৈরি ও আপডেট করা
+  function renderLast5RecentBakingOrdersBox(entryCardEl, fullListTableEl) {
+    if (!entryCardEl) return;
+
+    let recentCard = document.getElementById('bk-last-5-recent-orders-card');
+    if (!recentCard) {
+      recentCard = document.createElement('div');
+      recentCard.id = 'bk-last-5-recent-orders-card';
+      recentCard.className = 'card';
+      recentCard.style.cssText = 'margin-top:14px; border-top:4px solid #db2777;';
+      entryCardEl.insertAdjacentElement('afterend', recentCard);
+    }
+
+    // মূল টেবিলের প্রথম ৫টি রো (Row) কপি করে দেখানো
+    let rowsHtml = '';
+    if (fullListTableEl) {
+      const tbody = fullListTableEl.querySelector('tbody');
+      if (tbody && tbody.rows.length > 0) {
+        const top5 = Array.from(tbody.rows).slice(0, 5);
+        rowsHtml = top5.map(r => `<tr>${r.innerHTML}</tr>`).join('');
+      }
+    }
+
+    if (!rowsHtml) {
+      const orders = JSON.parse(localStorage.getItem('pos_cake_orders') || localStorage.getItem('baking_orders') || '[]');
+      if (Array.isArray(orders) && orders.length > 0) {
+        rowsHtml = orders.slice(0, 5).map(o => `
+          <tr>
+            <td><b>${o.id || '-'}</b><br><small>${o.date || ''}</small></td>
+            <td><b>${o.item || o.flavor || 'কেক'}</b><br><small>ডেলিভারি: ${o.deliveryDate || '-'}</small></td>
+            <td><b>${o.customer || '-'}</b><br><small>${o.phone || ''}</small></td>
+            <td>মোট: <b>${o.total || 0} ৳</b><br><small>বাকি: ${o.due || 0} ৳</small></td>
+            <td><span style="background:#dcfce7; color:#15803d; padding:2px 7px; border-radius:6px; font-size:11.5px; font-weight:bold;">${o.status || 'Pending'}</span></td>
+          </tr>
+        `).join('');
+      }
+    }
+
+    recentCard.innerHTML = `
+      <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:10px;">
+        <h3 style="margin:0; font-size:15.5px; color:#be185d;">🕒 সর্বশেষ ৫টি বেকিং অর্ডার ও বিক্রির তালিকা</h3>
+        <button type="button" class="btn btn-primary btn-sm" onclick="openBakingMenuSection('order-list')">
+          📋 সম্পূর্ণ তালিকা দেখুন ➔
+        </button>
+      </div>
+      <div style="overflow-x:auto;">
+        <table>
+          <thead>
+            <tr>
+              <th>রিসিট / তারিখ</th>
+              <th>কেকের বিবরণ</th>
+              <th>কাস্টমার</th>
+              <th>মোট / জমা / বাকি</th>
+              <th>স্ট্যাটাস</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${rowsHtml || '<tr><td colspan="5" style="text-align:center; color:#64748b; padding:12px;">এখনো কোনো বেকিং অর্ডার নেই।</td></tr>'}
+          </tbody>
+        </table>
+      </div>
+    `;
+  }
+
+  // মূল সেকশন সুইচার ওভাররাইড: 'entry' তে ফর্ম + লাস্ট ৫টি, আর 'order-list' এ শুধু সম্পূর্ণ তালিকা
+  const prevOpenMenu = window.openBakingMenuSection;
+  window.openBakingMenuSection = function(groupKey) {
+    const root = (typeof window.findBakingTabRoot === 'function')
+      ? window.findBakingTabRoot()
+      : document.getElementById('baking-tab');
+    if (!root) return;
+
+    const dd = document.getElementById('bk-dd-wrapper');
+    if (dd) dd.classList.remove('open');
+
+    const entryBtn = document.getElementById('bk-btn-entry-tab');
+    if (entryBtn) entryBtn.classList.toggle('active', groupKey === 'entry');
+
+    // ডাইনামিক প্যানেলগুলো টগল করা
+    document.querySelectorAll('#bk-extra-panels-host .bk-panel-slot').forEach(slot => {
+      slot.classList.toggle('active', slot.dataset.slotKey === groupKey);
+    });
+
+    // মূল এন্ট্রি কার্ড এবং মূল ফুল লিস্ট কার্ড আলাদাভাবে খুঁজে বের করা
+    let nativeEntryCard = null;
+    let nativeFullListCard = null;
+    let summaryRowEl = null;
+
+    Array.from(root.children).forEach(el => {
+      if (el.id === 'bk-clean-topbar' || el.id === 'bk-extra-panels-host' || el.id === 'bk-last-5-recent-orders-card') return;
+      const t = (el.textContent || '').trim();
+
+      if (t.includes('আজকের কেক বিক্রি') && t.includes('মোট বেকিং বিক্রি')) {
+        summaryRowEl = el;
+      } else if (t.includes('কেক বিক্রি বা কাস্টম অর্ডার এন্ট্রি') && t.includes('বেকিং অর্ডার ও বিক্রির তালিকা')) {
+        // যদি দুটোই একই প্যারেন্ট ডিভের ভেতরে থাকে, তবে ভেতরের সাব-কার্ডগুলো আলাদা করা
+        Array.from(el.children).forEach(sub => {
+          const st = (sub.textContent || '').trim();
+          if (st.includes('বেকিং অর্ডার ও বিক্রির তালিকা')) {
+            nativeFullListCard = sub;
+          } else {
+            nativeEntryCard = sub;
+          }
+        });
+        el.style.display = (groupKey === 'entry' || groupKey === 'order-list') ? 'block' : 'none';
+      } else if (t.includes('কেক বিক্রি বা কাস্টম অর্ডার এন্ট্রি')) {
+        nativeEntryCard = el;
+      } else if (t.includes('বেকিং অর্ডার ও বিক্রির তালিকা')) {
+        nativeFullListCard = el;
+      } else if (t.includes('দৈনিক ক্যাশ ক্লোজিং') || t.includes('পেমেন্ট হিসাব')) {
+        el.style.display = (groupKey === 'cash-closing') ? 'block' : 'none';
+      } else if (t.includes('সেভ করা বেকিং কাস্টমার') || t.includes('বেকিং কাস্টমার')) {
+        el.style.display = (groupKey === 'customers') ? 'block' : 'none';
+      } else if (t.includes('অফার ও মূল্যছাড়')) {
+        el.style.display = (groupKey === 'offers') ? 'block' : 'none';
+      } else if (t.includes('সেটিং') || t.includes('ফ্লেভার তালিকা')) {
+        el.style.display = (groupKey === 'settings') ? 'block' : 'none';
+      } else {
+        el.style.display = (groupKey === 'entry') ? 'block' : 'none';
+      }
+    });
+
+    // সামারি বক্সটি 'entry' ট্যাবে দেখাবে
+    if (summaryRowEl) {
+      summaryRowEl.style.display = (groupKey === 'entry') ? 'grid' : 'none';
+    }
+
+    // 'entry' ট্যাবে: শুধু কেক বিক্রি/অর্ডার এন্ট্রি ফর্ম + নিচে সর্বশেষ ৫টি অর্ডার দেখাবে
+    if (nativeEntryCard) {
+      nativeEntryCard.style.display = (groupKey === 'entry') ? 'block' : 'none';
+    }
+
+    // 'order-list' ট্যাবে: শুধু সম্পূর্ণ অর্ডার তালিকা দেখাবে (ফর্ম লুকানো থাকবে)
+    if (nativeFullListCard) {
+      nativeFullListCard.style.display = (groupKey === 'order-list') ? 'block' : 'none';
+    }
+
+    // সর্বশেষ ৫টি অর্ডার বক্সটি শুধুমাত্র 'entry' ট্যাবে দেখাবে
+    const fullTbl = nativeFullListCard ? nativeFullListCard.querySelector('table') : null;
+    renderLast5RecentBakingOrdersBox(nativeEntryCard, fullTbl);
+    const recentBox = document.getElementById('bk-last-5-recent-orders-card');
+    if (recentBox) {
+      recentBox.style.display = (groupKey === 'entry') ? 'block' : 'none';
+    }
+
+    if (typeof window.onBakingSubSectionOpened === 'function') {
+      window.onBakingSubSectionOpened(groupKey);
+    }
+  };
+
+  // পেজ লোড ও নতুন অর্ডার সেভ হওয়ার পর সাথে সাথে লাস্ট ৫টি অর্ডার রিফ্রেশ রাখা
+  setTimeout(() => {
+    const activeSlot = document.querySelector('#bk-extra-panels-host .bk-panel-slot.active');
+    if (!activeSlot) window.openBakingMenuSection('entry');
+  }, 600);
+
+  document.addEventListener('click', function(e) {
+    const btn = e.target.closest('button');
+    if (!btn) return;
+    const txt = (btn.textContent || '').trim();
+    if (txt.includes('শুধু সেভ') || txt.includes('সেভ ও রিসিট প্রিন্ট')) {
+      setTimeout(() => {
+        const entryBtn = document.getElementById('bk-btn-entry-tab');
+        if (entryBtn && entryBtn.classList.contains('active')) {
+          window.openBakingMenuSection('entry');
+        }
+      }, 300);
+    }
+  });
+})();
+</script>
+<!-- ==================== অনলাইন কেক অর্ডার কাস্টমার অটো-সেভ (মূল কাস্টমার তালিকা + বেকিং কাস্টমার + ক্লাউড) ==================== -->
+<script>
+(function autoSaveOnlineCakeCustomersEverywhere() {
+  const FB_HOST = "mysupershoppos-default-rtdb." + "firebaseio.com";
+  const URL_MAIN_VAULT = "https://" + FB_HOST + "/pos_backup_live.json";
+  const URL_ORDERS_VAULT = "https://" + FB_HOST + "/pos_online_orders_live.json";
+
+  const isOrderMode = window.location.search.toLowerCase().includes('order') ||
+                      window.location.hash.toLowerCase().includes('order');
+
+  function cleanPhone10(str) {
+    const bn = { '০':'0','১':'1','২':'2','৩':'3','৪':'4','৫':'5','৬':'6','৭':'7','৮':'8','৯':'9' };
+    const digits = String(str || '').replace(/[০-৯]/g, d => bn[d]).replace(/[^0-9]/g, '');
+    return digits.length >= 10 ? digits.slice(-10) : '';
+  }
+
+  function formatFullPhone(str) {
+    const p10 = cleanPhone10(str);
+    return p10 ? ('0' + p10) : String(str || '').trim();
+  }
+
+  // কাস্টমার পোর্টাল (?order) থেকে কেক অর্ডার সাবমিট করার সাথে সাথে ক্লাউডে পোর্টাল কাস্টমার লিস্টেও সেভ রাখা
+  if (isOrderMode) {
+    const prevSubmitCake = window.submitPortalCustomCakeOrder;
+    if (typeof prevSubmitCake === 'function' && !prevSubmitCake._custAutoSaved) {
+      window.submitPortalCustomCakeOrder = async function() {
+        const cName = (document.getElementById('ck-cust-name')?.value || '').trim();
+        const cPhone = formatFullPhone(document.getElementById('ck-cust-phone')?.value || '');
+        const cAddr = (document.getElementById('ck-address')?.value || '').trim();
+        const zSel = document.getElementById('ck-zone-sel');
+        const opt = zSel ? zSel.selectedOptions[0] : null;
+        const zId = zSel ? zSel.value : '';
+        const zName = opt ? (opt.getAttribute('data-name') || '') : '';
+        const zFee = opt ? (Number(opt.getAttribute('data-fee')) || 0) : 0;
+
+        await prevSubmitCake.apply(this, arguments);
+
+        if (cName && cPhone.length >= 11 && navigator.onLine) {
+          try {
+            const res = await fetch(URL_ORDERS_VAULT + '?t=' + Date.now());
+            const d = (await res.json()) || {};
+            const pCusts = Array.isArray(d.portalCustomers) ? d.portalCustomers : [];
+            const idx = pCusts.findIndex(x => cleanPhone10(x.phone) === cleanPhone10(cPhone));
+            const custObj = {
+              id: idx >= 0 ? pCusts[idx].id : ('CUST-' + Date.now()),
+              name: cName,
+              phone: cPhone,
+              address: cAddr || zName,
+              deliveryZoneId: zId,
+              deliveryZoneName: zName,
+              deliveryFee: zFee,
+              source: 'Online Cake Order',
+              updatedAt: Date.now()
+            };
+            if (idx >= 0) pCusts[idx] = Object.assign({}, pCusts[idx], custObj);
+            else pCusts.unshift(custObj);
+
+            d.portalCustomers = pCusts;
+            await fetch(URL_ORDERS_VAULT, {
+              method: 'PUT',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify(d)
+            });
+          } catch (e) {}
+        }
+      };
+      window.submitPortalCustomCakeOrder._custAutoSaved = true;
+    }
+    return;
+  }
+
+  // মূল POS সাইট: অনলাইন কেক অর্ডার থেকে সব কাস্টমারকে মূল কাস্টমার তালিকা ও বেকিং কাস্টমার তালিকায় যুক্ত করা
+  async function syncCakeOrderCustomersToMainPOS() {
+    const cakeOrders = JSON.parse(localStorage.getItem('pos_online_cake_orders') || '[]');
+    if (!Array.isArray(cakeOrders) || cakeOrders.length === 0) return;
+
+    const mainCusts = JSON.parse(localStorage.getItem('pos_saved_customers') || '[]');
+    const delTokens = new Set(JSON.parse(localStorage.getItem('pos_perm_deleted_cust_tokens') || '[]').map(String));
+    const zones = JSON.parse(localStorage.getItem('pos_delivery_zones') || '[]');
+
+    let addedOrUpdated = false;
+
+    cakeOrders.forEach(ord => {
+      if (!ord || !ord.customerPhone) return;
+      const p10 = cleanPhone10(ord.customerPhone);
+      if (!p10 || delTokens.has('PH:' + p10)) return;
+
+      const fullPh = '0' + p10;
+      const cName = (ord.customerName || 'কেক কাস্টমার').trim();
+      const cAddr = (ord.address || ord.deliveryZone || '').trim();
+      const zName = (ord.deliveryZone || '').trim();
+      const matchedZ = zones.find(z => String(z.name || '').trim() === zName);
+
+      const existingIdx = mainCusts.findIndex(c => cleanPhone10(c.phone) === p10);
+      if (existingIdx === -1) {
+        // নতুন কাস্টমার হলে মূল কাস্টমার তালিকায় যোগ করা
+        mainCusts.unshift({
+          id: Date.now() + Math.floor(Math.random() * 1000),
+          name: cName,
+          phone: fullPh,
+          address: cAddr,
+          due: 0,
+          deliveryZoneId: matchedZ ? String(matchedZ.id) : '',
+          deliveryZoneName: zName,
+          deliveryFee: matchedZ ? Number(matchedZ.fee) : 0,
+          note: 'অনলাইন কেক অর্ডার কাস্টমার'
+        });
+        addedOrUpdated = true;
+      } else {
+        // আগে থেকে থাকলে ঠিকানা বা এলাকা খালি থাকলে আপডেট করা
+        const ex = mainCusts[existingIdx];
+        if (!ex.address && cAddr) { ex.address = cAddr; addedOrUpdated = true; }
+        if (!ex.deliveryZoneName && zName) {
+          ex.deliveryZoneName = zName;
+          if (matchedZ) {
+            ex.deliveryZoneId = String(matchedZ.id);
+            ex.deliveryFee = Number(matchedZ.fee);
+          }
+          addedOrUpdated = true;
+        }
+      }
+    });
+
+    if (addedOrUpdated) {
+      Storage.prototype.setItem.call(localStorage, 'pos_saved_customers', JSON.stringify(mainCusts));
+      if (typeof window.savedCustomers !== 'undefined' && Array.isArray(window.savedCustomers)) {
+        window.savedCustomers.length = 0;
+        mainCusts.forEach(x => window.savedCustomers.push(x));
+      }
+      if (typeof renderSavedContacts === 'function') renderSavedContacts();
+      if (typeof syncContactsToBillingAndPurchase === 'function') syncContactsToBillingAndPurchase();
+
+      // ক্লাউড ব্যাকআপেও স্থায়ীভাবে সেভ রাখা
+      if (navigator.onLine) {
+        try {
+          const r = await fetch(URL_MAIN_VAULT + '?t=' + Date.now());
+          const d = (await r.json()) || {};
+          d.pos_saved_customers = JSON.stringify(mainCusts);
+          d._lastUpdated = Date.now();
+          await fetch(URL_MAIN_VAULT, {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(d)
+          });
+        } catch (e) {}
+      }
+    }
+  }
+
+  setTimeout(syncCakeOrderCustomersToMainPOS, 1200);
+  setInterval(syncCakeOrderCustomersToMainPOS, 8000);
+})();
+</script>
 
 </body>
 </html>
