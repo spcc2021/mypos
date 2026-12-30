@@ -42511,6 +42511,245 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
   restoreEverythingFromCloudOnBoot();
 })();
 </script>
+<!-- ==================== স্থায়ী সমাধান: কাস্টমার পোর্টালের সব অর্ডার প্রদর্শন ও পার্মানেন্ট ডিলিট ==================== -->
+<script>
+(function fixAllCustomerOrdersAndPermanentDelete() {
+  const FB_HOST = "mysupershoppos-default-rtdb." + "firebaseio.com";
+  const URL_ORDERS_VAULT = "https://" + FB_HOST + "/pos_online_orders_live.json";
+  const URL_MAIN_VAULT = "https://" + FB_HOST + "/pos_backup_live.json";
+
+  const isOrderMode = window.location.search.toLowerCase().includes('order') ||
+                      window.location.hash.toLowerCase().includes('order');
+
+  // ১. যেকোনো ফরম্যাটের অর্ডারকে একটি অভিন্ন ও পূর্ণাঙ্গ ফরম্যাটে রূপান্তর (যাতে একটি অর্ডারও বাদ না পড়ে)
+  function normalizeOnlineOrder(raw) {
+    if (!raw || typeof raw !== 'object') return null;
+    const oid = String(raw.orderId || raw.id || ('ORD-' + (raw.timestamp || raw.createdAt || Date.now())));
+    const ts = Number(raw.createdAt || raw.timestamp || 0) || Date.now();
+    const itemsArr = Array.isArray(raw.items) ? raw.items.map(it => {
+      const q = Number(it.qty) || 1;
+      const pr = Number(it.sell ?? it.price ?? 0);
+      const tot = Number(it.lineTotal ?? it.total ?? (pr * q));
+      return {
+        code: it.code || '',
+        name: it.name || 'পণ্য',
+        buy: Number(it.buy) || 0,
+        sell: pr,
+        price: pr,
+        qty: q,
+        lineTotal: tot,
+        total: tot,
+        displayQty: it.displayQty || (it.isLooseItem && it.looseLabel ? it.looseLabel : (q + ' টি')),
+        isLooseItem: Boolean(it.isLooseItem),
+        looseLabel: it.looseLabel || '',
+        looseStockDeductKg: Number(it.looseStockDeductKg) || 0
+      };
+    }) : [];
+
+    const calcSub = itemsArr.reduce((s, x) => s + (Number(x.lineTotal) || 0), 0);
+    const subTotal = Number(raw.itemsTotal ?? raw.subTotal ?? calcSub) || calcSub;
+    const delivFee = Number(raw.deliveryCharge ?? raw.deliveryFee ?? 0) || 0;
+    const grandTotal = Number(raw.grandTotal ?? raw.total ?? (subTotal + delivFee)) || (subTotal + delivFee);
+
+    let normStatus = String(raw.status || 'pending').toLowerCase();
+    if (normStatus === 'pending') normStatus = 'pending';
+    else if (normStatus === 'packing') normStatus = 'packing';
+    else if (normStatus === 'out_for_delivery' || normStatus === 'out for delivery') normStatus = 'out_for_delivery';
+    else if (normStatus === 'completed' || normStatus === 'delivered') normStatus = 'completed';
+    else if (normStatus === 'cancelled' || normStatus === 'rejected') normStatus = 'cancelled';
+
+    let payMode = raw.paymentMethod || raw.paymentMode || 'COD';
+    if (payMode === 'Cash') payMode = 'COD';
+
+    return {
+      orderId: oid,
+      id: oid,
+      createdAt: ts,
+      timestamp: ts,
+      updatedAt: Number(raw.updatedAt || ts),
+      date: raw.date || new Date(ts).toLocaleDateString('bn-BD'),
+      time: raw.time || new Date(ts).toLocaleTimeString('bn-BD', { hour: '2-digit', minute: '2-digit' }),
+      customerName: raw.customerName || raw.custName || 'কাস্টমার',
+      customerPhone: raw.customerPhone || raw.custPhone || '',
+      deliveryMode: raw.deliveryMode || (delivFee > 0 ? 'home' : 'pickup'),
+      distanceKm: Number(raw.distanceKm) || 0,
+      deliveryZone: raw.deliveryZone || '',
+      deliveryCharge: delivFee,
+      deliveryFee: delivFee,
+      address: raw.address || raw.deliveryZone || 'দোকান থেকে পিকআপ',
+      items: itemsArr,
+      itemsTotal: subTotal,
+      subTotal: subTotal,
+      grandTotal: grandTotal,
+      total: grandTotal,
+      paymentMethod: payMode,
+      paymentSender: raw.paymentSender || raw.senderNumber || '',
+      paymentTrxId: raw.paymentTrxId || raw.trxId || '',
+      status: normStatus
+    };
+  }
+
+  function getDeletedIdsSet() {
+    const arr = JSON.parse(localStorage.getItem('pos_deleted_online_order_ids') || '[]');
+    return new Set(Array.isArray(arr) ? arr.map(String) : []);
+  }
+
+  function addPermanentDeletedId(oid) {
+    const set = getDeletedIdsSet();
+    set.add(String(oid));
+    const arr = Array.from(set).slice(-500);
+    Storage.prototype.setItem.call(localStorage, 'pos_deleted_online_order_ids', JSON.stringify(arr));
+    return set;
+  }
+
+  // ২. নিরাপদ ক্লাউড সিঙ্ক (কোনো অর্ডার হারাবে না এবং ডিলিট করা অর্ডার আর কখনো ফিরবে না)
+  let isSyncingNow = false;
+
+  window.syncOnlineOrdersWithCloud = async function(forcePush) {
+    if (!navigator.onLine || isSyncingNow) return;
+    isSyncingNow = true;
+
+    try {
+      const res = await fetch(URL_ORDERS_VAULT + '?t=' + Date.now());
+      const cloudData = (await res.json()) || {};
+
+      // ক্লাউড ও লোকালের ডিলিট করা অর্ডারের তালিকা একত্রিত করা
+      const delSet = getDeletedIdsSet();
+      if (Array.isArray(cloudData.deletedOrderIds)) {
+        cloudData.deletedOrderIds.forEach(id => delSet.add(String(id)));
+      }
+      const mergedDeletedIds = Array.from(delSet).slice(-500);
+      Storage.prototype.setItem.call(localStorage, 'pos_deleted_online_order_ids', JSON.stringify(mergedDeletedIds));
+
+      // লোকাল ও ক্লাউডের সব অর্ডার একত্রিত (Merge) করা
+      const localRaw = JSON.parse(localStorage.getItem('pos_customer_online_orders') || '[]');
+      const cloudRaw = Array.isArray(cloudData.orders) ? cloudData.orders : [];
+
+      const orderMap = new Map();
+
+      cloudRaw.forEach(item => {
+        const norm = normalizeOnlineOrder(item);
+        if (norm && !delSet.has(norm.orderId)) {
+          orderMap.set(norm.orderId, norm);
+        }
+      });
+
+      localRaw.forEach(item => {
+        const norm = normalizeOnlineOrder(item);
+        if (norm && !delSet.has(norm.orderId)) {
+          const existing = orderMap.get(norm.orderId);
+          if (!existing || norm.updatedAt >= existing.updatedAt) {
+            orderMap.set(norm.orderId, norm);
+          }
+        }
+      });
+
+      const allValidOrders = Array.from(orderMap.values()).sort((a, b) => b.createdAt - a.createdAt);
+
+      window.posCustomerOnlineOrders = allValidOrders;
+      Storage.prototype.setItem.call(localStorage, 'pos_customer_online_orders', JSON.stringify(allValidOrders));
+
+      // ক্লাউডে আপডেট পাঠানো (যদি নতুন অর্ডার থাকে বা ডিলিট করা হয় বা ফোর্স পুশ হয়)
+      const cloudValidCount = cloudRaw.filter(x => x && !delSet.has(String(x.orderId || x.id))).length;
+      if (forcePush || allValidOrders.length !== cloudValidCount || (cloudData.deletedOrderIds || []).length !== mergedDeletedIds.length) {
+        cloudData.orders = allValidOrders;
+        cloudData.deletedOrderIds = mergedDeletedIds;
+        cloudData.updatedAt = Date.now();
+
+        await fetch(URL_ORDERS_VAULT, {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(cloudData)
+        });
+      }
+
+      if (!isOrderMode && typeof window.renderOwnerOnlineOrdersTable === 'function') {
+        window.renderOwnerOnlineOrdersTable();
+      }
+    } catch (e) {
+    } finally {
+      isSyncingNow = false;
+    }
+  };
+
+  // ৩. মালিকের প্যানেলে যেকোনো অর্ডার পার্মানেন্ট ডিলিট করার ফাংশন
+  window.deleteCustomerOnlineOrderById = async function(orderId) {
+    const cleanId = String(orderId).trim();
+    if (!cleanId) return;
+    if (!confirm(`⚠️ আপনি কি নিশ্চিত অর্ডার #${cleanId} স্থায়ীভাবে (Permanent) ডিলিট করতে চান?\n(ডিলিট করলে এটি আর কখনো ফিরে আসবে না)`)) {
+      return;
+    }
+
+    // ১. স্থায়ী ডিলিট তালিকায় লক করা
+    const delSet = addPermanentDeletedId(cleanId);
+
+    // ২. লোকাল তালিকা থেকে সাথে সাথে মুছে ফেলা
+    window.posCustomerOnlineOrders = (window.posCustomerOnlineOrders || []).filter(
+      o => String(o.orderId || o.id) !== cleanId
+    );
+    Storage.prototype.setItem.call(localStorage, 'pos_customer_online_orders', JSON.stringify(window.posCustomerOnlineOrders));
+
+    if (typeof window.renderOwnerOnlineOrdersTable === 'function') {
+      window.renderOwnerOnlineOrdersTable();
+    }
+
+    // ৩. সরাসরি Firebase ক্লাউড ভল্ট থেকেও স্থায়ীভাবে মুছে ফেলা
+    try {
+      const res = await fetch(URL_ORDERS_VAULT + '?t=' + Date.now());
+      const cloudData = (await res.json()) || {};
+      const freshCloudOrders = Array.isArray(cloudData.orders) ? cloudData.orders : [];
+
+      cloudData.orders = freshCloudOrders
+        .map(normalizeOnlineOrder)
+        .filter(o => o && !delSet.has(o.orderId));
+      cloudData.deletedOrderIds = Array.from(delSet).slice(-500);
+      cloudData.updatedAt = Date.now();
+
+      await fetch(URL_ORDERS_VAULT, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(cloudData)
+      });
+
+      // মেইন ব্যাকআপ ভল্টেও আপডেট রাখা
+      const mRes = await fetch(URL_MAIN_VAULT + '?t=' + Date.now());
+      const mData = (await mRes.json()) || {};
+      mData.pos_customer_online_orders = JSON.stringify(cloudData.orders);
+      mData.pos_deleted_online_order_ids = JSON.stringify(cloudData.deletedOrderIds);
+      mData._lastUpdated = Date.now();
+
+      await fetch(URL_MAIN_VAULT, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(mData)
+      });
+    } catch (err) {}
+  };
+
+  window.deleteCustomerOnlineOrder = function(idx) {
+    const ord = (window.posCustomerOnlineOrders || [])[idx];
+    if (ord) window.deleteCustomerOnlineOrderById(ord.orderId || ord.id);
+  };
+
+  // ৪. কাস্টমার পোর্টাল (?order) থেকে অর্ডার সাবমিট করার সময় সব ফিল্ড সঠিকভাবে সেভ করা
+  if (isOrderMode) {
+    setInterval(() => {
+      if (typeof window.shwSubmitOrder === 'function' && !window.shwSubmitOrder._fixedV2) {
+        const origSubmit = window.shwSubmitOrder;
+        window.shwSubmitOrder = async function() {
+          await origSubmit.apply(this, arguments);
+          // সাবমিটের পর সাথে সাথে সিঙ্ক চালিয়ে সব অর্ডার নিরাপদ রাখা
+          await window.syncOnlineOrdersWithCloud(true);
+        };
+        window.shwSubmitOrder._fixedV2 = true;
+      }
+    }, 500);
+  } else {
+    // মালিকের প্যানেলে চালু হওয়ার সাথে সাথে সব অর্ডার লোড ও সিঙ্ক করা
+    setTimeout(() => window.syncOnlineOrdersWithCloud(false), 600);
+  }
+})();
+</script>
 
 </body>
 </html>
