@@ -48875,6 +48875,120 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
   }, 1100);
 })();
 </script>
+<!-- ==================== চূড়ান্ত সিঙ্ক ফিক্স: মূল সাইট ও কাস্টমার পোর্টাল (?order) কেক ক্যাটালগ ১০০% অভিন্ন রাখা ==================== -->
+<script>
+(function unifyCakeCatalogBetweenMainAndPortal() {
+  const FB_HOST = "mysupershoppos-default-rtdb." + "firebaseio.com";
+  const URL_ORDERS_VAULT = "https://" + FB_HOST + "/pos_online_orders_live.json";
+  const URL_MAIN_VAULT = "https://" + FB_HOST + "/pos_backup_live.json";
+
+  const isOrderMode = window.location.search.toLowerCase().includes('order') ||
+                      window.location.hash.toLowerCase().includes('order');
+
+  function getDeletedCatSet() {
+    try {
+      const arr = JSON.parse(localStorage.getItem('pos_deleted_cake_catalog_ids') || '[]');
+      return new Set(Array.isArray(arr) ? arr.map(String) : []);
+    } catch (e) { return new Set(); }
+  }
+
+  function itemSignature(c) {
+    return String(c.id || '') + '|' + String(c.flavor || c.name || '').trim() + '|' + String(c.weight || '').trim();
+  }
+
+  // ১. যেকোনো অবস্থায় ক্লাউড ও লোকালের ক্যাটালগ হুবহু এক রাখা (ডিলিট করা আইটেম উভয় জায়গা থেকেই মুছে যাবে)
+  async function syncCatalogExactState(pushLocalToCloud) {
+    if (!navigator.onLine) return;
+    try {
+      const delSet = getDeletedCatSet();
+      const res = await fetch(URL_ORDERS_VAULT + '?t=' + Date.now());
+      const cloud = (await res.json()) || {};
+
+      if (Array.isArray(cloud.deletedCakeCatalogIds)) {
+        cloud.deletedCakeCatalogIds.forEach(x => delSet.add(String(x)));
+        Storage.prototype.setItem.call(localStorage, 'pos_deleted_cake_catalog_ids', JSON.stringify(Array.from(delSet).slice(-500)));
+      }
+
+      if (pushLocalToCloud) {
+        const localClean = JSON.parse(localStorage.getItem('pos_cake_catalog') || '[]')
+          .filter(c => c && !delSet.has(String(c.id)) && !delSet.has(itemSignature(c)));
+
+        Storage.prototype.setItem.call(localStorage, 'pos_cake_catalog', JSON.stringify(localClean));
+        window.posCakeCatalog = localClean;
+
+        cloud.cakeCatalog = localClean;
+        cloud.deletedCakeCatalogIds = Array.from(delSet).slice(-500);
+        cloud.updatedAt = Date.now();
+
+        await fetch(URL_ORDERS_VAULT, {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(cloud)
+        });
+
+        // মূল ব্যাকআপ ভল্টেও আপডেট রাখা
+        const mRes = await fetch(URL_MAIN_VAULT + '?t=' + Date.now());
+        const mData = (await mRes.json()) || {};
+        mData.pos_cake_catalog = JSON.stringify(localClean);
+        mData.pos_deleted_cake_catalog_ids = JSON.stringify(Array.from(delSet).slice(-500));
+        mData._lastUpdated = Date.now();
+        await fetch(URL_MAIN_VAULT, {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(mData)
+        });
+      } else {
+        // ক্লাউডে যা আছে (এবং ডিলিট লিস্টে নেই) ঠিক সেটিই মূল সাইট ও কাস্টমার পোর্টালে বসাবে
+        const cloudClean = Array.isArray(cloud.cakeCatalog)
+          ? cloud.cakeCatalog.filter(c => c && !delSet.has(String(c.id)) && !delSet.has(itemSignature(c)))
+          : [];
+
+        Storage.prototype.setItem.call(localStorage, 'pos_cake_catalog', JSON.stringify(cloudClean));
+        window.posCakeCatalog = cloudClean;
+      }
+
+      if (isOrderMode && typeof window.renderPortalCakeSection === 'function') {
+        window.renderPortalCakeSection();
+      } else if (!isOrderMode && typeof window.renderCleanCatalogTableOnly === 'function') {
+        window.renderCleanCatalogTableOnly();
+      }
+    } catch (e) {}
+  }
+
+  // ২. মূল সাইটে ডিলিট বা সেভ হলে সাথে সাথে উভয় সাইটে আপডেট
+  if (!isOrderMode) {
+    window.bkRemoveCatalogById = async function(itemId) {
+      if (!confirm('⚠️ আপনি কি নিশ্চিত এই কেকটি মূল সাইট ও কাস্টমার পোর্টাল থেকে স্থায়ীভাবে মুছে ফেলতে চান?')) return;
+      const list = JSON.parse(localStorage.getItem('pos_cake_catalog') || '[]');
+      const target = list.find(c => String(c.id) === String(itemId));
+
+      const delSet = getDeletedCatSet();
+      delSet.add(String(itemId));
+      if (target) delSet.add(itemSignature(target));
+      Storage.prototype.setItem.call(localStorage, 'pos_deleted_cake_catalog_ids', JSON.stringify(Array.from(delSet).slice(-500)));
+
+      const remaining = list.filter(c => String(c.id) !== String(itemId));
+      Storage.prototype.setItem.call(localStorage, 'pos_cake_catalog', JSON.stringify(remaining));
+      window.posCakeCatalog = remaining;
+
+      if (typeof window.renderCleanCatalogTableOnly === 'function') window.renderCleanCatalogTableOnly();
+      await syncCatalogExactState(true);
+    };
+
+    const origSaveCat = window.bkSaveNewCatalogItem;
+    if (typeof origSaveCat === 'function' && !origSaveCat._unifiedHook) {
+      window.bkSaveNewCatalogItem = async function() {
+        await origSaveCat.apply(this, arguments);
+        await syncCatalogExactState(true);
+      };
+      window.bkSaveNewCatalogItem._unifiedHook = true;
+    }
+  }
+
+  // লোড হওয়ার সাথে সাথেই ক্লাউড থেকে আসল ক্যাটালগ নামিয়ে উভয় সাইট সমান করা
+  setTimeout(() => syncCatalogExactState(false), 500);
+})();
+</script>
 
 </body>
 </html>
