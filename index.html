@@ -43587,6 +43587,226 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
   }, 1000);
 })();
 </script>
+<!-- ==================== এক্সটার্নাল ফ্রি ইমেজ হোস্টিং (ImgBB / URL) সিস্টেম — ০ KB ডাটা খরচ ==================== -->
+<style>
+  .pos-prod-thumb-img {
+    width: 64px;
+    height: 64px;
+    object-fit: cover;
+    border-radius: 8px;
+    border: 1px solid #cbd5e1;
+    margin: 0 auto 6px auto;
+    display: block;
+    background: #ffffff;
+  }
+  .tbl-prod-thumb-img {
+    width: 38px;
+    height: 38px;
+    object-fit: cover;
+    border-radius: 6px;
+    border: 1px solid #cbd5e1;
+    vertical-align: middle;
+    margin-right: 6px;
+  }
+</style>
+
+<script>
+(function initExternalImageLinkSystem() {
+  const isOrderMode = window.location.search.toLowerCase().includes('order') ||
+                      window.location.hash.toLowerCase().includes('order');
+
+  // ১. কাস্টমার অর্ডার পোর্টাল (?order): এক্সটার্নাল ছবির লিংক কার্ডে দেখানো
+  if (isOrderMode) {
+    function injectExternalImagesInPortal() {
+      const prods = JSON.parse(localStorage.getItem('pos_products') || '[]');
+      if (!Array.isArray(prods) || prods.length === 0) return;
+
+      document.querySelectorAll('#shwapno-style-portal .shw-prod-card').forEach(card => {
+        const imgBox = card.querySelector('.shw-prod-img');
+        const titleEl = card.querySelector('.shw-prod-title');
+        if (!imgBox || !titleEl || imgBox.querySelector('img')) return;
+
+        const titleTxt = (titleEl.textContent || '').trim().toLowerCase();
+        const found = prods.find(p =>
+          p && p.image &&
+          ((p.name || '').trim().toLowerCase() === titleTxt ||
+           (p.enName || p.nameEn || '').trim().toLowerCase() === titleTxt)
+        );
+
+        if (found && found.image) {
+          imgBox.innerHTML = `<img src="${found.image}" alt="${found.name}" loading="lazy" style="width:100%; height:100%; object-fit:contain;">`;
+        }
+      });
+    }
+
+    setInterval(injectExternalImagesInPortal, 600);
+    return;
+  }
+
+  // ২. মূল POS সাইট: পণ্য যোগ/এডিট ফর্মে ছবির লিংক বক্স ও ১-ক্লিক আপলোড বাটন
+  function setupExternalImageLinkBox() {
+    const prodForm = document.getElementById('product-form');
+    if (!prodForm) return;
+
+    // আগের Base64 আপলোড বক্স থাকলে সরিয়ে ফেলা
+    const oldBox = document.getElementById('p-image-upload-box');
+    if (oldBox) oldBox.remove();
+
+    if (document.getElementById('p-external-img-link-box')) return;
+
+    const wrap = document.createElement('div');
+    wrap.id = 'p-external-img-link-box';
+    wrap.style.cssText = 'grid-column: 1 / -1; background:#f0f9ff; border:1.5px solid #38bdf8; padding:10px 12px; border-radius:8px; display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:10px;';
+    wrap.innerHTML = `
+      <div style="flex:1; min-width:240px;">
+        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:5px; flex-wrap:wrap; gap:6px;">
+          <label style="font-size:12.5px; font-weight:bold; color:#0369a1;">
+            🔗 পণ্যের ছবির ডিরেক্ট লিংক (Image URL — ০ KB ডাটা খরচ):
+          </label>
+          <a href="https://imgbb.com" target="_blank" rel="noopener noreferrer" class="btn btn-primary btn-sm" style="padding:3px 9px; font-size:11.5px; text-decoration:none;">
+            ☁️ ফ্রি ছবি আপলোড করুন (ImgBB)
+          </a>
+        </div>
+        <div style="display:flex; gap:6px;">
+          <input type="url" id="p-image-url-inp" placeholder="ImgBB থেকে কপি করা Direct Link এখানে পেস্ট করুন (https://ibb.co...)" style="flex:1; font-size:12.5px; background:#fff;" oninput="previewExternalProductUrl(this.value)">
+          <button type="button" class="btn btn-danger btn-sm" onclick="clearExternalProductUrl()" title="ছবি মুছুন">✕</button>
+        </div>
+      </div>
+      <div id="p-ext-img-preview-wrap" style="display:none; align-items:center; gap:8px;">
+        <img id="p-ext-img-preview" src="" style="width:56px; height:56px; object-fit:cover; border-radius:8px; border:2px solid #0284c7; background:#fff;" onerror="this.parentElement.style.display='none'">
+      </div>
+    `;
+
+    const submitBtnDiv = prodForm.querySelector('button[type="submit"]')?.parentElement;
+    if (submitBtnDiv) prodForm.insertBefore(wrap, submitBtnDiv);
+    else prodForm.appendChild(wrap);
+  }
+
+  window.previewExternalProductUrl = function(url) {
+    const clean = (url || '').trim();
+    const wrap = document.getElementById('p-ext-img-preview-wrap');
+    const img = document.getElementById('p-ext-img-preview');
+    if (!wrap || !img) return;
+    if (clean.startsWith('http://') || clean.startsWith('https://')) {
+      img.src = clean;
+      wrap.style.display = 'flex';
+    } else {
+      wrap.style.display = 'none';
+    }
+  };
+
+  window.clearExternalProductUrl = function() {
+    const inp = document.getElementById('p-image-url-inp');
+    if (inp) inp.value = '';
+    const wrap = document.getElementById('p-ext-img-preview-wrap');
+    if (wrap) wrap.style.display = 'none';
+  };
+
+  // পণ্য সেভ করার সময় ছবির URL সংরক্ষণ করা
+  const origSaveProduct = window.saveProduct;
+  if (typeof origSaveProduct === 'function' && !origSaveProduct._extUrlHooked) {
+    window.saveProduct = function(e) {
+      const codeVal = (document.getElementById('p-code')?.value || '').trim();
+      const urlVal = (document.getElementById('p-image-url-inp')?.value || '').trim();
+
+      origSaveProduct.apply(this, arguments);
+
+      const savedProd = (typeof products !== 'undefined') ? products.find(p => p.code === codeVal) : null;
+      if (savedProd) {
+        if (urlVal) {
+          savedProd.image = urlVal;
+        } else {
+          delete savedProd.image;
+        }
+        localStorage.setItem('pos_products', JSON.stringify(products));
+      }
+
+      clearExternalProductUrl();
+      renderExternalImagesInPos();
+    };
+    window.saveProduct._extUrlHooked = true;
+  }
+
+  // পণ্য এডিট বাটনে চাপ দিলে আগের ছবির URL ইনপুট বক্সে লোড করা
+  const origEditProduct = window.editProduct;
+  if (typeof origEditProduct === 'function' && !origEditProduct._extUrlHooked) {
+    window.editProduct = function(idx) {
+      origEditProduct.apply(this, arguments);
+      const p = (typeof products !== 'undefined') ? products[idx] : null;
+      const inp = document.getElementById('p-image-url-inp');
+      if (inp) {
+        inp.value = (p && p.image && p.image.startsWith('http')) ? p.image : '';
+        previewExternalProductUrl(inp.value);
+      }
+    };
+    window.editProduct._extUrlHooked = true;
+  }
+
+  // মূল POS-এর বিলিং কাউন্টার ও স্টক টেবিলে ছবি দেখানো
+  function renderExternalImagesInPos() {
+    const prods = (typeof products !== 'undefined' && Array.isArray(products))
+      ? products
+      : JSON.parse(localStorage.getItem('pos_products') || '[]');
+    if (prods.length === 0) return;
+
+    const grid = document.getElementById('pos-product-grid');
+    if (grid) {
+      Array.from(grid.children).forEach(card => {
+        if (card.querySelector('.pos-prod-thumb-img')) return;
+        const onclickAttr = card.getAttribute('onclick') || '';
+        const match = onclickAttr.match(/addToCart\(['"]([^'"]+)['"]\)/);
+        if (!match) return;
+        const p = prods.find(item => String(item.code) === String(match[1]));
+        if (p && p.image) {
+          const img = document.createElement('img');
+          img.src = p.image;
+          img.loading = 'lazy';
+          img.className = 'pos-prod-thumb-img';
+          card.insertBefore(img, card.firstChild);
+        }
+      });
+    }
+
+    const tbody = document.getElementById('products-tbody');
+    if (tbody) {
+      Array.from(tbody.rows).forEach(row => {
+        const codeTxt = (row.cells[0]?.innerText || '').trim();
+        const nameCell = row.cells[1];
+        if (!nameCell || nameCell.querySelector('.tbl-prod-thumb-img')) return;
+        const p = prods.find(item => String(item.code) === codeTxt);
+        if (p && p.image) {
+          const img = document.createElement('img');
+          img.src = p.image;
+          img.loading = 'lazy';
+          img.className = 'tbl-prod-thumb-img';
+          nameCell.insertBefore(img, nameCell.firstChild);
+        }
+      });
+    }
+  }
+
+  const origRenderPos = window.renderPosProducts;
+  if (typeof origRenderPos === 'function') {
+    window.renderPosProducts = function() {
+      origRenderPos.apply(this, arguments);
+      renderExternalImagesInPos();
+    };
+  }
+
+  const origRenderTbl = window.renderProductsTable;
+  if (typeof origRenderTbl === 'function') {
+    window.renderProductsTable = function() {
+      origRenderTbl.apply(this, arguments);
+      renderExternalImagesInPos();
+    };
+  }
+
+  setTimeout(() => {
+    setupExternalImageLinkBox();
+    renderExternalImagesInPos();
+  }, 600);
+})();
+</script>
 
 </body>
 </html>
