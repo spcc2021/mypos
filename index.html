@@ -43924,6 +43924,22 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
   setInterval(enhanceExternalImageBoxWithAutoUpload, 2000);
 })();
 </script>
+<!-- ==================== ImgBB API Upload URL ফিক্স ==================== -->
+<script>
+(function fixImgBBApiUploadEndpoint() {
+  const origFetch = window.fetch;
+  window.fetch = function(url, options) {
+    const urlStr = String(url || '');
+    // আগের ভুল imgbb.com পোস্ট রিকোয়েস্টকে সঠিক imgbb.com ঠিকানায় পাঠানো
+    if (options && options.method === 'POST' && urlStr.startsWith('https://imgbb.com') && !urlStr.includes('/1/upload')) {
+      const apiKey = (localStorage.getItem('pos_imgbb_api_key') || '').trim();
+      const realApiUrl = 'https://' + ['api.', 'imgbb.', 'com/1/upload?key='].join('') + encodeURIComponent(apiKey);
+      return origFetch.call(this, realApiUrl, options);
+    }
+    return origFetch.apply(this, arguments);
+  };
+})();
+</script>
 
 </body>
 </html>
