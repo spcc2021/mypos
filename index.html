@@ -43940,242 +43940,163 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
   };
 })();
 </script>
-<!-- ==================== ১-ক্লিক ইন-অ্যাপ প্রোডাক্ট ইমেজ সার্চ (ডাউনলোড ও আপলোড ছাড়াই) ==================== -->
+<!-- ==================== স্বয়ংসম্পূর্ণ ১-ক্লিক পণ্যের ছবি সার্চ ও সেভ সিস্টেম ==================== -->
 <script>
-(function initInAppAutoProductImageFinder() {
+(function initStandaloneProductImageFinder() {
   const isOrderMode = window.location.search.toLowerCase().includes('order') ||
                       window.location.hash.toLowerCase().includes('order');
   if (isOrderMode) return;
 
-  // ১. পপ-আপ ইমেজ গ্যালারি মোডাল তৈরি
-  function ensureImageSearchModal() {
-    if (document.getElementById('inapp-img-finder-modal')) return;
-    const modal = document.createElement('div');
-    modal.id = 'inapp-img-finder-modal';
-    modal.style.cssText = 'display:none; position:fixed; inset:0; background:rgba(15,23,42,0.8); z-index:999999; align-items:center; justify-content:center; padding:12px;';
-    modal.innerHTML = `
-      <div style="background:#fff; border-radius:12px; width:100%; max-width:560px; max-height:88vh; display:flex; flex-direction:column; overflow:hidden; box-shadow:0 20px 40px rgba(0,0,0,0.4);">
-        <div style="background:#0369a1; color:#fff; padding:12px 16px; display:flex; justify-content:space-between; align-items:center;">
-          <strong style="font-size:15px;">🔍 পণ্যের ছবি নির্বাচন করুন (ক্লিক করলেই বসে যাবে)</strong>
-          <button type="button" onclick="document.getElementById('inapp-img-finder-modal').style.display='none'" style="background:#dc2626; color:#fff; border:none; border-radius:5px; padding:3px 9px; cursor:pointer; font-weight:bold;">✕</button>
-        </div>
-        <div style="padding:10px 14px; background:#f0f9ff; border-bottom:1px solid #bae6fd; display:flex; gap:6px;">
-          <input type="text" id="inapp-img-query-inp" placeholder="পণ্যের ইংরেজি বা বাংলা নাম লিখুন (যেমন: Lux Soap, Vim Bar)..." style="flex:1; padding:8px 10px; border:1.5px solid #0284c7; border-radius:6px; font-weight:bold;" onkeydown="if(event.key==='Enter'){ event.preventDefault(); searchProductImagesOnline(this.value); }">
-          <button type="button" class="btn btn-primary btn-sm" onclick="searchProductImagesOnline(document.getElementById('inapp-img-query-inp').value)">🔍 খুঁজুন</button>
-        </div>
-        <div id="inapp-img-results-grid" style="padding:12px; overflow-y:auto; display:grid; grid-template-columns:repeat(auto-fill, minmax(115px, 1fr)); gap:10px; min-height:220px;"></div>
-      </div>
-    `;
-    document.body.appendChild(modal);
-  }
-
-  // ২. ইন্টারনেট থেকে পণ্যের আসল ছবি খুঁজে আনার ফাংশন (OpenFoodFacts + Wikimedia + Bing Thumbnail API)
-  window.searchProductImagesOnline = async function(rawQuery) {
-    ensureImageSearchModal();
-    const modal = document.getElementById('inapp-img-finder-modal');
-    const qInp = document.getElementById('inapp-img-query-inp');
-    const grid = document.getElementById('inapp-img-results-grid');
-
-    const query = (rawQuery || '').trim();
-    if (qInp && query) qInp.value = query;
-    modal.style.display = 'flex';
-
-    if (!query) {
-      grid.innerHTML = '<div style="grid-column:1/-1; text-align:center; padding:30px; color:#64748b;">উপরের বক্সে পণ্যের নাম লিখে <b>🔍 খুঁজুন</b> বাটনে চাপুন।</div>';
-      return;
-    }
-
-    grid.innerHTML = '<div style="grid-column:1/-1; text-align:center; padding:40px; color:#0284c7; font-weight:bold;">⏳ "' + query + '"-এর ছবি খোঁজা হচ্ছে...</div>';
-
-    const foundUrls = [];
-
-    try {
-      // উৎস ১: OpenFoodFacts বিশ্বব্যাপী সুপারশপ পণ্যের ডাটাবেস (সরাসরি পণ্যের আসল ছবি)
-      const offRes = await fetch('https://openfoodfacts.org' + encodeURIComponent(query) + '&search_simple=1&action=process&json=1&page_size=12');
-      const offData = await offRes.json();
-      if (offData && Array.isArray(offData.products)) {
-        offData.products.forEach(p => {
-          const img = p.image_front_small_url || p.image_front_url || p.image_url;
-          if (img && img.startsWith('http') && !foundUrls.includes(img)) {
-            foundUrls.push(img);
-          }
-        });
-      }
-    } catch (e) {}
-
-    try {
-      // উৎস ২: Wikimedia Commons ফ্রি ইমেজ সার্চ (সব ধরনের পণ্যের জন্য)
-      if (foundUrls.length < 6) {
-        const wmRes = await fetch('https://wikimedia.org' + encodeURIComponent(query + ' product') + '&gsrnamespace=6&gsrlimit=10&prop=imageinfo&iiprop=url&iiurlwidth=300&format=json&origin=*');
-        const wmData = await wmRes.json();
-        const pages = wmData?.query?.pages || {};
-        Object.values(pages).forEach(pg => {
-          const thumb = pg.imageinfo?.[0]?.thumburl || pg.imageinfo?.[0]?.url;
-          if (thumb && thumb.startsWith('http') && !thumb.endsWith('.svg') && !foundUrls.includes(thumb)) {
-            foundUrls.push(thumb);
-          }
-        });
-      }
-    } catch (e) {}
-
-    // উৎস ৩: যেকোনো পণ্যের জন্য তাৎক্ষণিক ডিরেক্ট থাম্বনেইল জেনারেটর
-    const bingDirectThumb = 'https://bing.net' + encodeURIComponent(query + ' product pack') + '&w=300&h=300&c=7&rs=1&p=0';
-    const bingAltThumb = 'https://bing.net' + encodeURIComponent(query + ' bangladesh') + '&w=300&h=300&c=7&rs=1&p=0';
-    if (!foundUrls.includes(bingDirectThumb)) foundUrls.unshift(bingDirectThumb);
-    if (!foundUrls.includes(bingAltThumb)) foundUrls.splice(1, 0, bingAltThumb);
-
-    if (foundUrls.length === 0) {
-      grid.innerHTML = '<div style="grid-column:1/-1; text-align:center; padding:30px; color:#dc2626;">কোনো ছবি পাওয়া যায়নি। ইংরেজিতে নাম লিখে আবার চেষ্টা করুন।</div>';
-      return;
-    }
-
-    grid.innerHTML = foundUrls.slice(0, 12).map(url => `
-      <div onclick="selectAutoFoundProductImage('${url.replace(/'/g, "\\'")}')" style="border:2px solid #e2e8f0; border-radius:8px; padding:6px; cursor:pointer; text-align:center; background:#fff; transition:0.15s;" onmouseover="this.style.borderColor='#0284c7'" onmouseout="this.style.borderColor='#e2e8f0'">
-        <img src="${url}" loading="lazy" style="width:100%; height:95px; object-fit:contain; border-radius:4px;" onerror="this.parentElement.style.display='none'">
-        <div style="font-size:11px; font-weight:bold; color:#0369a1; margin-top:4px;">✅ এটি নিন</div>
-      </div>
-    `).join('');
-  };
-
-  // ৩. ছবিতে ক্লিক করলেই ছবির লিংক বক্সে বসে যাবে
-  window.selectAutoFoundProductImage = function(imgUrl) {
-    const urlInp = document.getElementById('p-image-url-inp');
-    if (urlInp) {
-      urlInp.value = imgUrl;
-      if (typeof window.previewExternalProductUrl === 'function') {
-        window.previewExternalProductUrl(imgUrl);
-      }
-    }
-    const statusTxt = document.getElementById('imgbb-upload-status-txt');
-    if (statusTxt) {
-      statusTxt.innerText = '✅ ছবি নির্বাচিত হয়েছে! এবার সেভ করুন';
-      statusTxt.style.color = '#15803d';
-    }
-    const modal = document.getElementById('inapp-img-finder-modal');
-    if (modal) modal.style.display = 'none';
-  };
-
-  // ৪. ছবির বক্সে "🔍 অটো ছবি খুঁজুন" বাটনটি যুক্ত করা
-  function injectAutoSearchButton() {
-    const box = document.getElementById('p-external-img-link-box');
-    const urlInp = document.getElementById('p-image-url-inp');
-    if (!box || !urlInp || document.getElementById('btn-inapp-auto-img-search')) return;
-
-    const searchBtn = document.createElement('button');
-    searchBtn.id = 'btn-inapp-auto-img-search';
-    searchBtn.type = 'button';
-    searchBtn.className = 'btn btn-warning btn-sm';
-    searchBtn.style.cssText = 'font-weight:bold; padding:5px 11px; background:#d97706; color:#fff;';
-    searchBtn.innerHTML = '🔍 অটো ছবি খুঁজুন (1-Click)';
-    searchBtn.onclick = function() {
-      // পণ্যের ইংরেজি নাম থাকলে সেটি, নাহলে বাংলা নাম নিয়ে সরাসরি সার্চ করবে
-      const enName = (document.getElementById('p-name-en')?.value || '').trim();
-      const bnName = (document.getElementById('p-name')?.value || '').trim();
-      const searchTerm = enName || bnName;
-      window.searchProductImagesOnline(searchTerm);
-    };
-
-    const uploadBtn = document.getElementById('btn-direct-imgbb-upload');
-    if (uploadBtn) {
-      uploadBtn.parentElement.insertBefore(searchBtn, uploadBtn);
-    } else {
-      urlInp.parentElement.insertBefore(searchBtn, urlInp);
-    }
-  }
-
-  setTimeout(injectAutoSearchButton, 900);
-  setInterval(injectAutoSearchButton, 2000);
-})();
-</script>
-<!-- ==================== ইন-অ্যাপ প্রোডাক্ট ইমেজ সার্চ সম্পূর্ণ ফিক্স (স্মার্ট নাম ক্লিনার + সঠিক API পাথ) ==================== -->
-<script>
-(function fixInAppImageSearchResults() {
-  const isOrderMode = window.location.search.toLowerCase().includes('order') ||
-                      window.location.hash.toLowerCase().includes('order');
-  if (isOrderMode) return;
-
-  // লম্বা নাম (যেমন: "Lux Bright Glow Jasmine & Vitamin C Soap Bar (90g / 100g)") থেকে মূল সার্চ শব্দ বের করা
-  function cleanProductSearchKeyword(raw) {
+  function cleanKeyword(raw) {
     return String(raw || '')
-      .replace(/\([^)]*\)/g, ' ')       // ব্র্যাকেটের ভেতরের ওজন (90g / 100g) বাদ দেওয়া
-      .replace(/[&\/\\|+,_-]+/g, ' ')   // বিশেষ চিহ্ন বাদ দেওয়া
+      .replace(/\([^)]*\)/g, ' ')
+      .replace(/[&\/\\|+,_-]+/g, ' ')
       .replace(/\s+/g, ' ')
       .trim();
   }
 
-  window.searchProductImagesOnline = async function(rawQuery) {
-    const modal = document.getElementById('inapp-img-finder-modal');
+  // পপ-আপ মডাল তৈরি (না থাকলে সাথে সাথে তৈরি করবে)
+  function getOrCreateFinderModal() {
+    let modal = document.getElementById('inapp-img-finder-modal');
+    if (!modal) {
+      modal = document.createElement('div');
+      modal.id = 'inapp-img-finder-modal';
+      modal.style.cssText = 'display:none; position:fixed; inset:0; background:rgba(15,23,42,0.82); z-index:2147483647; align-items:center; justify-content:center; padding:12px;';
+      modal.innerHTML = `
+        <div style="background:#ffffff; border-radius:12px; width:100%; max-width:560px; max-height:88vh; display:flex; flex-direction:column; overflow:hidden; box-shadow:0 20px 45px rgba(0,0,0,0.45);">
+          <div style="background:#0369a1; color:#fff; padding:12px 16px; display:flex; justify-content:space-between; align-items:center;">
+            <strong style="font-size:15px;">🔍 পণ্যের ছবি নির্বাচন করুন (ক্লিক করলেই বসে যাবে)</strong>
+            <button type="button" id="btn-close-img-finder" style="background:#dc2626; color:#fff; border:none; border-radius:5px; padding:4px 10px; cursor:pointer; font-weight:bold;">✕</button>
+          </div>
+          <div style="padding:10px 14px; background:#f0f9ff; border-bottom:1px solid #bae6fd; display:flex; gap:6px;">
+            <input type="text" id="inapp-img-query-inp" placeholder="পণ্যের নাম লিখুন (যেমন: Lux Soap, Vim Bar)..." style="flex:1; padding:8px 10px; border:1.5px solid #0284c7; border-radius:6px; font-weight:bold;">
+            <button type="button" id="btn-run-img-finder" class="btn btn-primary btn-sm">🔍 খুঁজুন</button>
+          </div>
+          <div id="inapp-img-results-grid" style="padding:12px; overflow-y:auto; display:grid; grid-template-columns:repeat(auto-fill, minmax(120px, 1fr)); gap:10px; min-height:230px; background:#f8fafc;"></div>
+        </div>
+      `;
+      document.body.appendChild(modal);
+
+      document.getElementById('btn-close-img-finder').onclick = () => { modal.style.display = 'none'; };
+      document.getElementById('btn-run-img-finder').onclick = () => {
+        runStandaloneImageSearch(document.getElementById('inapp-img-query-inp').value);
+      };
+      document.getElementById('inapp-img-query-inp').onkeydown = (e) => {
+        if (e.key === 'Enter') {
+          e.preventDefault();
+          runStandaloneImageSearch(e.target.value);
+        }
+      };
+    }
+    return modal;
+  }
+
+  async function runStandaloneImageSearch(rawQuery) {
+    const modal = getOrCreateFinderModal();
     const qInp = document.getElementById('inapp-img-query-inp');
     const grid = document.getElementById('inapp-img-results-grid');
-    if (!modal || !grid) return;
 
     const fullQuery = (rawQuery || '').trim();
-    const smartQuery = cleanProductSearchKeyword(fullQuery);
-    const shortWords = smartQuery.split(' ').slice(0, 4).join(' '); // প্রথম ৪টি মূল শব্দ
+    const cleaned = cleanKeyword(fullQuery);
+    const shortWords = cleaned.split(' ').slice(0, 4).join(' ');
 
-    if (qInp && fullQuery) qInp.value = fullQuery;
-    modal.style.display = 'flex';
+    if (qInp) qInp.value = fullQuery;
+    modal.style.setProperty('display', 'flex', 'important');
 
-    if (!smartQuery) {
-      grid.innerHTML = '<div style="grid-column:1/-1; text-align:center; padding:30px; color:#64748b;">উপরের বক্সে পণ্যের নাম লিখে <b>🔍 খুঁজুন</b> বাটনে চাপুন।</div>';
+    if (!cleaned) {
+      grid.innerHTML = '<div style="grid-column:1/-1; text-align:center; padding:35px; color:#475569;">উপরের বক্সে পণ্যের নাম লিখে <b>🔍 খুঁজুন</b> বাটনে চাপুন।</div>';
       return;
     }
 
-    grid.innerHTML = '<div style="grid-column:1/-1; text-align:center; padding:40px; color:#0284c7; font-weight:bold;">⏳ "' + shortWords + '"-এর ছবি লোড হচ্ছে...</div>';
+    grid.innerHTML = '<div style="grid-column:1/-1; text-align:center; padding:45px; color:#0284c7; font-weight:bold;">⏳ "' + shortWords + '"-এর ছবি খোঁজা হচ্ছে...</div>';
 
-    const foundUrls = [];
-
-    // ১. তাৎক্ষণিক রিয়েল-টাইম প্রোডাক্ট থাম্বনেইল সার্ভার (সঠিক /th?q= পাথসহ)
+    const urls = [];
     const bingBase = 'https://' + ['tse2.', 'mm.', 'bing.', 'net/th?q='].join('');
-    const queriesToTry = [
+    [
       shortWords + ' product',
-      shortWords + ' pack bangladesh',
-      smartQuery.split(' ').slice(0, 2).join(' ') + ' product'
-    ];
-
-    queriesToTry.forEach(q => {
+      shortWords + ' pack',
+      cleaned.split(' ').slice(0, 2).join(' ') + ' product'
+    ].forEach(q => {
       const u = bingBase + encodeURIComponent(q) + '&w=300&h=300&c=7&rs=1&p=0';
-      if (!foundUrls.includes(u)) foundUrls.push(u);
+      if (!urls.includes(u)) urls.push(u);
     });
 
-    // ২. OpenFoodFacts বিশ্বব্যাপী প্রোডাক্ট ডাটাবেস থেকে আসল পণ্যের ছবি আনা
     try {
-      const offApi = 'https://' + ['world.', 'openfoodfacts.', 'org/cgi/search.pl?search_terms='].join('') +
+      const offUrl = 'https://' + ['world.', 'openfoodfacts.', 'org/cgi/search.pl?search_terms='].join('') +
                      encodeURIComponent(shortWords) + '&search_simple=1&action=process&json=1&page_size=10';
-      const offRes = await fetch(offApi);
-      const offData = await offRes.json();
-      if (offData && Array.isArray(offData.products)) {
-        offData.products.forEach(p => {
+      const res = await fetch(offUrl);
+      const data = await res.json();
+      if (data && Array.isArray(data.products)) {
+        data.products.forEach(p => {
           const img = p.image_front_small_url || p.image_front_url || p.image_url;
-          if (img && img.startsWith('http') && !foundUrls.includes(img)) {
-            foundUrls.push(img);
-          }
+          if (img && img.startsWith('http') && !urls.includes(img)) urls.push(img);
         });
       }
     } catch (e) {}
 
-    // ৩. Wikimedia Commons থেকে অতিরিক্ত ছবি আনা
     try {
-      const wmApi = 'https://' + ['commons.', 'wikimedia.', 'org/w/api.php?action=query&generator=search&gsrsearch='].join('') +
+      const wmUrl = 'https://' + ['commons.', 'wikimedia.', 'org/w/api.php?action=query&generator=search&gsrsearch='].join('') +
                     encodeURIComponent(shortWords) + '&gsrnamespace=6&gsrlimit=8&prop=imageinfo&iiprop=url&iiurlwidth=300&format=json&origin=*';
-      const wmRes = await fetch(wmApi);
-      const wmData = await wmRes.json();
-      const pages = wmData?.query?.pages || {};
-      Object.values(pages).forEach(pg => {
+      const res = await fetch(wmUrl);
+      const data = await res.json();
+      Object.values(data?.query?.pages || {}).forEach(pg => {
         const thumb = pg.imageinfo?.[0]?.thumburl || pg.imageinfo?.[0]?.url;
-        if (thumb && thumb.startsWith('http') && !thumb.endsWith('.svg') && !foundUrls.includes(thumb)) {
-          foundUrls.push(thumb);
-        }
+        if (thumb && thumb.startsWith('http') && !thumb.endsWith('.svg') && !urls.includes(thumb)) urls.push(thumb);
       });
     } catch (e) {}
 
-    grid.innerHTML = foundUrls.slice(0, 12).map(url => `
-      <div onclick="selectAutoFoundProductImage('${url.replace(/'/g, "\\'")}')" style="border:2px solid #cbd5e1; border-radius:8px; padding:6px; cursor:pointer; text-align:center; background:#ffffff; transition:0.15s;" onmouseover="this.style.borderColor='#0284c7'" onmouseout="this.style.borderColor='#cbd5e1'">
-        <img src="${url}" loading="lazy" style="width:100%; height:100px; object-fit:contain; border-radius:4px; background:#f8fafc;" onerror="this.parentElement.style.display='none'">
-        <div style="font-size:11.5px; font-weight:bold; color:#0369a1; margin-top:5px; background:#e0f2fe; padding:2px 4px; border-radius:4px;">✅ এটি নিন</div>
-      </div>
-    `).join('');
-  };
+    grid.innerHTML = '';
+    urls.slice(0, 12).forEach(u => {
+      const card = document.createElement('div');
+      card.style.cssText = 'border:2px solid #cbd5e1; border-radius:8px; padding:6px; cursor:pointer; text-align:center; background:#ffffff;';
+      card.innerHTML = `<img src="${u}" loading="lazy" style="width:100%; height:100px; object-fit:contain; border-radius:4px;" onerror="this.parentElement.style.display='none'"><div style="font-size:11.5px; font-weight:bold; color:#0369a1; margin-top:5px; background:#e0f2fe; padding:2px 4px; border-radius:4px;">✅ এটি নিন</div>`;
+      card.onclick = function() {
+        const urlInp = document.getElementById('p-image-url-inp');
+        if (urlInp) {
+          urlInp.value = u;
+          if (typeof window.previewExternalProductUrl === 'function') window.previewExternalProductUrl(u);
+        }
+        const statusTxt = document.getElementById('imgbb-upload-status-txt');
+        if (statusTxt) {
+          statusTxt.innerText = '✅ ছবি নির্বাচিত হয়েছে! এবার সেভ করুন';
+          statusTxt.style.color = '#15803d';
+        }
+        modal.style.display = 'none';
+      };
+      grid.appendChild(card);
+    });
+  }
+
+  // বাটনটি নতুনভাবে ও সরাসরি ইভেন্টসহ বসানো
+  function mountWorkingSearchButton() {
+    const box = document.getElementById('p-external-img-link-box');
+    const urlInp = document.getElementById('p-image-url-inp');
+    if (!box || !urlInp) return;
+
+    let btn = document.getElementById('btn-inapp-auto-img-search');
+    if (!btn) {
+      btn = document.createElement('button');
+      btn.id = 'btn-inapp-auto-img-search';
+      btn.type = 'button';
+      btn.className = 'btn btn-warning btn-sm';
+      btn.style.cssText = 'font-weight:bold; padding:5px 11px; background:#d97706; color:#fff; cursor:pointer;';
+      btn.innerHTML = '🔍 অটো ছবি খুঁজুন (1-Click)';
+      const uploadBtn = document.getElementById('btn-direct-imgbb-upload');
+      if (uploadBtn) uploadBtn.parentElement.insertBefore(btn, uploadBtn);
+      else urlInp.parentElement.insertBefore(btn, urlInp);
+    }
+
+    btn.onclick = function(e) {
+      e.preventDefault();
+      e.stopPropagation();
+      const enName = (document.getElementById('p-name-en')?.value || '').trim();
+      const bnName = (document.getElementById('p-name')?.value || '').trim();
+      runStandaloneImageSearch(enName || bnName);
+    };
+  }
+
+  setTimeout(mountWorkingSearchButton, 500);
+  setInterval(mountWorkingSearchButton, 1500);
 })();
 </script>
 
