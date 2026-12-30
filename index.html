@@ -44099,6 +44099,1118 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
   setInterval(mountWorkingSearchButton, 1500);
 })();
 </script>
+<!-- ==================== কাস্টম কেক ও বেকিং অনলাইন সিস্টেম (পার্ট ১ / ২: ইঞ্জিন ও মালিকের ম্যানেজমেন্ট প্যানেল) ==================== -->
+<style>
+  .cake-mgr-card {
+    background: #ffffff;
+    border: 2px solid #db2777;
+    border-radius: 12px;
+    padding: 14px;
+    margin-bottom: 16px;
+    box-shadow: 0 4px 12px rgba(219, 39, 119, 0.1);
+  }
+  .cake-ord-item {
+    border: 1.5px solid #f472b6;
+    border-left: 6px solid #db2777;
+    border-radius: 10px;
+    padding: 12px;
+    margin-bottom: 10px;
+    background: #fdf2f8;
+  }
+  .cake-ord-item.today-urgent {
+    border-color: #ef4444;
+    border-left-color: #dc2626;
+    background: #fef2f2;
+  }
+  .cake-ord-item.st-confirmed, .cake-ord-item.st-baking, .cake-ord-item.st-ready {
+    border-left-color: #0284c7;
+    background: #f0f9ff;
+    border-color: #7dd3fc;
+  }
+  .cake-ord-item.st-completed {
+    border-left-color: #16a34a;
+    background: #f0fdf4;
+    border-color: #86efac;
+  }
+  .cake-ord-item.st-cancelled {
+    border-left-color: #64748b;
+    background: #f8fafc;
+    border-color: #cbd5e1;
+    opacity: 0.85;
+  }
+  .cake-design-thumb {
+    width: 78px;
+    height: 78px;
+    object-fit: cover;
+    border-radius: 8px;
+    border: 2px solid #db2777;
+    cursor: zoom-in;
+    background: #fff;
+  }
+</style>
+
+<script>
+(function initCustomCakeSystemPart1() {
+  const FB_HOST = "mysupershoppos-default-rtdb." + "firebaseio.com";
+  const URL_ORDERS_VAULT = "https://" + FB_HOST + "/pos_online_orders_live.json";
+  const URL_MAIN_VAULT = "https://" + FB_HOST + "/pos_backup_live.json";
+
+  const isOrderMode = window.location.search.toLowerCase().includes('order') ||
+                      window.location.hash.toLowerCase().includes('order');
+
+  window.posCakeCatalog = JSON.parse(localStorage.getItem('pos_cake_catalog') || '[]');
+  window.posOnlineCakeOrders = JSON.parse(localStorage.getItem('pos_online_cake_orders') || '[]');
+
+  function getDeletedCakeOrderIds() {
+    const arr = JSON.parse(localStorage.getItem('pos_deleted_cake_order_ids') || '[]');
+    return new Set(Array.isArray(arr) ? arr.map(String) : []);
+  }
+
+  function addDeletedCakeOrderId(id) {
+    const set = getDeletedCakeOrderIds();
+    set.add(String(id));
+    Storage.prototype.setItem.call(localStorage, 'pos_deleted_cake_order_ids', JSON.stringify(Array.from(set).slice(-500)));
+    return set;
+  }
+
+  // ১. ছবির লাইটবক্স জুম মডাল (মালিক ও কাস্টমার উভয়ের জন্য)
+  window.openCakeImageLightbox = function(imgUrl, captionText) {
+    if (!imgUrl) return;
+    let modal = document.getElementById('global-cake-img-lightbox');
+    if (!modal) {
+      modal = document.createElement('div');
+      modal.id = 'global-cake-img-lightbox';
+      modal.style.cssText = 'display:none; position:fixed; inset:0; background:rgba(15,23,42,0.88); z-index:2147483647; align-items:center; justify-content:center; padding:16px; flex-direction:column;';
+      modal.innerHTML = `
+        <div style="max-width:540px; width:100%; background:#fff; border-radius:12px; overflow:hidden; box-shadow:0 20px 50px rgba(0,0,0,0.6);">
+          <div style="background:#be185d; color:#fff; padding:10px 14px; display:flex; justify-content:space-between; align-items:center;">
+            <strong id="lb-cake-caption" style="font-size:14px;">🎂 কেকের ডিজাইন প্রিভিউ</strong>
+            <button type="button" onclick="document.getElementById('global-cake-img-lightbox').style.display='none'" style="background:#dc2626; color:#fff; border:none; border-radius:5px; padding:3px 9px; cursor:pointer; font-weight:bold;">✕</button>
+          </div>
+          <div style="padding:12px; text-align:center; background:#0f172a;">
+            <img id="lb-cake-full-img" src="" style="max-width:100%; max-height:72vh; object-fit:contain; border-radius:6px;">
+          </div>
+        </div>
+      `;
+      modal.onclick = function(e) { if (e.target === modal) modal.style.display = 'none'; };
+      document.body.appendChild(modal);
+    }
+    document.getElementById('lb-cake-full-img').src = imgUrl;
+    document.getElementById('lb-cake-caption').innerText = captionText || '🎂 কেকের ডিজাইন প্রিভিউ';
+    modal.style.display = 'flex';
+  };
+
+  // ২. সরাসরি ImgBB সার্ভারে ছবি আপলোড (০ KB গিটহাব/ফায়ারবেস স্পেস)
+  window.uploadFileToImgBBFree = async function(file) {
+    const apiKey = (localStorage.getItem('pos_imgbb_api_key') || window.sharedImgbbApiKey || '').trim();
+    if (!apiKey) {
+      throw new Error('ImgBB API Key সেট করা নেই! অনুগ্রহ করে মূল সফটওয়্যারে API Key সেট করুন।');
+    }
+    const formData = new FormData();
+    formData.append('image', file);
+    const uploadEndpoint = 'https://' + ['api.', 'imgbb.', 'com/1/upload?key='].join('') + encodeURIComponent(apiKey);
+    const res = await fetch(uploadEndpoint, { method: 'POST', body: formData });
+    const json = await res.json();
+    if (json && json.success && json.data && json.data.url) {
+      return json.data.url;
+    }
+    throw new Error(json?.error?.message || 'ছবি আপলোড ব্যর্থ হয়েছে');
+  };
+
+  // ৩. ক্লাউডে কেক ক্যাটালগ, কেক অর্ডার এবং ImgBB API Key সিঙ্ক
+  let cakeSyncBusy = false;
+  window.syncCakeSystemWithCloud = async function(forcePush) {
+    if (!navigator.onLine || cakeSyncBusy) return;
+    cakeSyncBusy = true;
+
+    try {
+      const res = await fetch(URL_ORDERS_VAULT + '?t=' + Date.now());
+      const cloudData = (await res.json()) || {};
+
+      // API Key সিঙ্ক (যাতে কাস্টমার পোর্টালেও সরাসরি ImgBB আপলোড কাজ করে)
+      const localKey = (localStorage.getItem('pos_imgbb_api_key') || '').trim();
+      if (localKey) {
+        window.sharedImgbbApiKey = localKey;
+      } else if (cloudData.sharedImgbbApiKey) {
+        window.sharedImgbbApiKey = cloudData.sharedImgbbApiKey;
+        Storage.prototype.setItem.call(localStorage, 'pos_imgbb_api_key', cloudData.sharedImgbbApiKey);
+      }
+
+      // ডিলিট করা কেক অর্ডার আইডি মার্জ
+      const delSet = getDeletedCakeOrderIds();
+      if (Array.isArray(cloudData.deletedCakeOrderIds)) {
+        cloudData.deletedCakeOrderIds.forEach(id => delSet.add(String(id)));
+      }
+      const mergedDelIds = Array.from(delSet).slice(-500);
+      Storage.prototype.setItem.call(localStorage, 'pos_deleted_cake_order_ids', JSON.stringify(mergedDelIds));
+
+      // কেক ক্যাটালগ সিঙ্ক
+      const localCatalog = JSON.parse(localStorage.getItem('pos_cake_catalog') || '[]');
+      const cloudCatalog = Array.isArray(cloudData.cakeCatalog) ? cloudData.cakeCatalog : [];
+      if (forcePush) {
+        window.posCakeCatalog = localCatalog;
+      } else if (cloudCatalog.length > 0 || localCatalog.length === 0) {
+        window.posCakeCatalog = cloudCatalog;
+        Storage.prototype.setItem.call(localStorage, 'pos_cake_catalog', JSON.stringify(cloudCatalog));
+      }
+
+      // কেক অর্ডার মার্জ ও ডেলিভারি তারিখ অনুযায়ী সর্টিং
+      const localOrders = JSON.parse(localStorage.getItem('pos_online_cake_orders') || '[]');
+      const cloudOrders = Array.isArray(cloudData.cakeOrders) ? cloudData.cakeOrders : [];
+      const orderMap = new Map();
+
+      cloudOrders.forEach(o => {
+        if (o && o.id && !delSet.has(String(o.id))) orderMap.set(String(o.id), o);
+      });
+      localOrders.forEach(o => {
+        if (o && o.id && !delSet.has(String(o.id))) {
+          const ex = orderMap.get(String(o.id));
+          if (!ex || (Number(o.updatedAt) || 0) >= (Number(ex.updatedAt) || 0)) {
+            orderMap.set(String(o.id), o);
+          }
+        }
+      });
+
+      const mergedOrders = Array.from(orderMap.values()).sort((a, b) => {
+        const dA = (a.deliveryDate || '9999-12-31') + ' ' + (a.deliveryTime || '23:59');
+        const dB = (b.deliveryDate || '9999-12-31') + ' ' + (b.deliveryTime || '23:59');
+        return dA.localeCompare(dB);
+      });
+
+      window.posOnlineCakeOrders = mergedOrders;
+      Storage.prototype.setItem.call(localStorage, 'pos_online_cake_orders', JSON.stringify(mergedOrders));
+
+      // প্রয়োজনে ক্লাউডে পুশ করা
+      const needPushKey = Boolean(localKey && cloudData.sharedImgbbApiKey !== localKey);
+      if (forcePush || needPushKey || mergedOrders.length !== cloudOrders.filter(x => x && !delSet.has(String(x.id))).length) {
+        cloudData.cakeCatalog = window.posCakeCatalog;
+        cloudData.cakeOrders = mergedOrders;
+        cloudData.deletedCakeOrderIds = mergedDelIds;
+        if (localKey) cloudData.sharedImgbbApiKey = localKey;
+        cloudData.updatedAt = Date.now();
+
+        await fetch(URL_ORDERS_VAULT, {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(cloudData)
+        });
+      }
+
+      if (!isOrderMode) {
+        renderOwnerBakingOnlinePanels();
+      } else if (typeof window.renderPortalCakeSection === 'function') {
+        window.renderPortalCakeSection();
+      }
+    } catch (e) {
+    } finally {
+      cakeSyncBusy = false;
+    }
+  };
+
+  if (isOrderMode) return;
+
+  // =========================================================================
+  // ৪. মালিকের "🎂 বেকিং ও কেক" ট্যাবে ক্যাটালগ ও অনলাইন কেক ম্যানেজমেন্ট প্যানেল
+  // =========================================================================
+  function mountPanelsInsideBakingTab() {
+    const bakingTab = document.getElementById('baking-tab');
+    if (!bakingTab || document.getElementById('owner-online-cake-manager-wrap')) return;
+
+    const wrap = document.createElement('div');
+    wrap.id = 'owner-online-cake-manager-wrap';
+    wrap.innerHTML = `
+      <!-- প্যানেল ১: কাস্টমার পোর্টালের জন্য কেক ক্যাটালগ যোগ ও এডিট -->
+      <div class="cake-mgr-card" style="border-color:#7c3aed;">
+        <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; cursor:pointer;" onclick="const b=document.getElementById('cake-cat-body'); b.style.display = b.style.display==='none' ? 'block' : 'none';">
+          <h2 style="margin:0; font-size:16.5px; color:#5b21b6;">🎂 কাস্টমার পোর্টালের কেক ক্যাটালগ (ছবি ও প্রতি পাউন্ড দাম সেট করুন)</h2>
+          <button type="button" class="btn btn-primary btn-sm" style="background:#7c3aed;">▼ ক্যাটালগ খুলুন / বন্ধ করুন</button>
+        </div>
+
+        <div id="cake-cat-body" style="display:none; margin-top:12px; border-top:1px dashed #c4b5fd; padding-top:10px;">
+          <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap:8px; margin-bottom:8px;">
+            <div>
+              <label style="font-size:11.5px; font-weight:bold;">কেকের নাম / ফ্লেভার *</label>
+              <input type="text" id="cc-name" placeholder="যেমন: চকলেট ফাজ কেক">
+            </div>
+            <div>
+              <label style="font-size:11.5px; font-weight:bold;">প্রতি পাউন্ড দাম (৳) *</label>
+              <input type="number" id="cc-price-lb" min="1" placeholder="যেমন: 650">
+            </div>
+            <div>
+              <label style="font-size:11.5px; font-weight:bold;">সংক্ষিপ্ত বিবরণ (ঐচ্ছিক)</label>
+              <input type="text" id="cc-desc" placeholder="যেমন: ডার্ক চকলেট ও ক্রিম লেয়ার">
+            </div>
+          </div>
+
+          <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap; background:#f5f3ff; padding:8px; border-radius:8px; margin-bottom:10px;">
+            <input type="file" id="cc-file-inp" accept="image/*" style="display:none;" onchange="handleOwnerCakeCatalogFileUpload(this)">
+            <button type="button" id="btn-cc-upload" class="btn btn-success btn-sm" onclick="document.getElementById('cc-file-inp').click()">📸 ছবি আপলোড (ImgBB)</button>
+            <input type="url" id="cc-img-url" placeholder="অথবা ছবির ডিরেক্ট লিংক (https://ibb.co...)" style="flex:1; min-width:200px; font-size:12.5px;">
+            <button type="button" class="btn btn-primary btn-sm" style="background:#7c3aed;" onclick="saveNewCakeCatalogItem()">💾 ক্যাটালগে যোগ করুন</button>
+          </div>
+
+          <div style="overflow-x:auto; max-height:220px; overflow-y:auto;">
+            <table>
+              <thead><tr><th>ছবি</th><th>কেকের নাম</th><th>প্রতি পাউন্ড দাম</th><th>বিবরণ</th><th>অ্যাকশন</th></tr></thead>
+              <tbody id="owner-cake-catalog-tbody"></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+
+      <!-- প্যানেল ২: কাস্টমার পোর্টাল থেকে আসা অনলাইন কেক অর্ডার ম্যানেজমেন্ট -->
+      <div class="cake-mgr-card">
+        <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:10px;">
+          <h2 style="margin:0; font-size:17px; color:#be185d;">
+            🎂 অনলাইন কাস্টম কেক অর্ডার ম্যানেজমেন্ট
+            <span id="owner-pending-cake-badge" style="background:#dc2626; color:#fff; padding:2px 8px; border-radius:12px; font-size:12px; margin-left:5px;">0 নতুন</span>
+          </h2>
+          <div style="display:flex; gap:6px; flex-wrap:wrap;">
+            <button type="button" class="btn btn-primary btn-sm" onclick="syncCakeSystemWithCloud(false)">🔄 রিফ্রেশ করুন</button>
+          </div>
+        </div>
+        <div id="owner-online-cake-orders-list" style="max-height:480px; overflow-y:auto;"></div>
+      </div>
+    `;
+
+    bakingTab.insertBefore(wrap, bakingTab.firstChild);
+    renderOwnerBakingOnlinePanels();
+  }
+
+  window.handleOwnerCakeCatalogFileUpload = async function(inputEl) {
+    const file = inputEl.files && inputEl.files[0];
+    if (!file) return;
+    const btn = document.getElementById('btn-cc-upload');
+    if (btn) { btn.disabled = true; btn.innerText = '⏳ আপলোড হচ্ছে...'; }
+    try {
+      const url = await window.uploadFileToImgBBFree(file);
+      document.getElementById('cc-img-url').value = url;
+      alert('✅ কেকের ছবি ImgBB-তে আপলোড হয়েছে!');
+    } catch (err) {
+      alert('⚠️ ' + err.message);
+    } finally {
+      if (btn) { btn.disabled = false; btn.innerText = '📸 ছবি আপলোড (ImgBB)'; }
+    }
+  };
+
+  window.saveNewCakeCatalogItem = async function() {
+    const name = (document.getElementById('cc-name')?.value || '').trim();
+    const pricePerLb = parseFloat(document.getElementById('cc-price-lb')?.value) || 0;
+    const desc = (document.getElementById('cc-desc')?.value || '').trim();
+    const image = (document.getElementById('cc-img-url')?.value || '').trim();
+
+    if (!name || pricePerLb <= 0) {
+      return alert('⚠️ কেকের নাম এবং প্রতি পাউন্ড দাম লিখুন!');
+    }
+
+    window.posCakeCatalog.unshift({
+      id: 'CAKE_' + Date.now(),
+      name,
+      pricePerLb,
+      desc,
+      image
+    });
+
+    Storage.prototype.setItem.call(localStorage, 'pos_cake_catalog', JSON.stringify(window.posCakeCatalog));
+    document.getElementById('cc-name').value = '';
+    document.getElementById('cc-price-lb').value = '';
+    document.getElementById('cc-desc').value = '';
+    document.getElementById('cc-img-url').value = '';
+
+    renderOwnerBakingOnlinePanels();
+    await window.syncCakeSystemWithCloud(true);
+    alert(`✅ "${name}" (৳${pricePerLb}/পাউন্ড) কাস্টমার পোর্টালের কেক ক্যাটালগে যুক্ত হয়েছে!`);
+  };
+
+  window.deleteCakeCatalogItem = async function(idx) {
+    const item = window.posCakeCatalog[idx];
+    if (!item || !confirm(`আপনি কি "${item.name}" ক্যাটালগ থেকে মুছে ফেলতে চান?`)) return;
+    window.posCakeCatalog.splice(idx, 1);
+    Storage.prototype.setItem.call(localStorage, 'pos_cake_catalog', JSON.stringify(window.posCakeCatalog));
+    renderOwnerBakingOnlinePanels();
+    await window.syncCakeSystemWithCloud(true);
+  };
+
+  // ৫. মালিকের অনলাইন কেক অর্ডার কার্ড ও ক্যাটালগ টেবিল রেন্ডার
+  window.renderOwnerBakingOnlinePanels = function() {
+    // ক্যাটালগ টেবিল
+    const catTbody = document.getElementById('owner-cake-catalog-tbody');
+    if (catTbody) {
+      catTbody.innerHTML = (window.posCakeCatalog || []).map((c, idx) => `
+        <tr>
+          <td>${c.image ? `<img src="${c.image}" style="width:42px; height:42px; object-fit:cover; border-radius:6px; cursor:zoom-in;" onclick="openCakeImageLightbox('${c.image}', '${c.name}')">` : '🎂'}</td>
+          <td><b>${c.name}</b></td>
+          <td style="color:#be185d; font-weight:bold;">৳${c.pricePerLb} / পাউন্ড</td>
+          <td>${c.desc || '-'}</td>
+          <td><button type="button" class="btn btn-danger btn-sm" onclick="deleteCakeCatalogItem(${idx})">🗑️</button></td>
+        </tr>
+      `).join('') || '<tr><td colspan="5" style="text-align:center; color:#64748b; padding:10px;">ক্যাটালগে এখনো কোনো কেক যোগ করা হয়নি।</td></tr>';
+    }
+
+    // অনলাইন কেক অর্ডার লিস্ট
+    const listBox = document.getElementById('owner-online-cake-orders-list');
+    const badgeEl = document.getElementById('owner-pending-cake-badge');
+    if (!listBox) return;
+
+    const orders = window.posOnlineCakeOrders || [];
+    const pendingCnt = orders.filter(o => o.status === 'pending').length;
+    if (badgeEl) {
+      badgeEl.innerText = pendingCnt + ' নতুন';
+      badgeEl.style.display = pendingCnt > 0 ? 'inline-block' : 'none';
+    }
+
+    // ওপরের মূল বেকিং ট্যাব বাটনেও নোটিফিকেশন সংখ্যা দেখানো
+    const navBakeBtn = Array.from(document.querySelectorAll('.navbar .nav-btn')).find(b => (b.innerText || '').includes('বেকিং'));
+    if (navBakeBtn) {
+      let navBadge = document.getElementById('nav-cake-online-badge');
+      if (!navBadge) {
+        navBadge = document.createElement('span');
+        navBadge.id = 'nav-cake-online-badge';
+        navBadge.style.cssText = 'background:#dc2626; color:#fff; font-size:11px; padding:1px 6px; border-radius:10px; margin-left:4px;';
+        navBakeBtn.appendChild(navBadge);
+      }
+      navBadge.innerText = pendingCnt;
+      navBadge.style.display = pendingCnt > 0 ? 'inline-block' : 'none';
+    }
+
+    if (orders.length === 0) {
+      listBox.innerHTML = '<div style="text-align:center; padding:18px; color:#64748b; background:#f8fafc; border-radius:8px;">কাস্টমার পোর্টাল থেকে এখনো কোনো অনলাইন কেক অর্ডার আসেনি।</div>';
+      return;
+    }
+
+    const todayStr = new Date().toISOString().split('T')[0];
+
+    listBox.innerHTML = orders.map(o => {
+      const isToday = (o.deliveryDate === todayStr) && o.status !== 'completed' && o.status !== 'cancelled';
+      const stLabels = {
+        pending: '⏳ পেন্ডিং (অনুমোদনের অপেক্ষায়)',
+        confirmed: '✅ কনফার্মড (অর্ডার গৃহীত)',
+        baking: '👩‍🍳 কেক তৈরি হচ্ছে (Baking)',
+        ready: '🎁 ডেলিভারির জন্য প্রস্তুত',
+        completed: '✔️ ডেলিভারি সম্পন্ন',
+        cancelled: '❌ বাতিল হয়েছে'
+      };
+
+      const cleanPh = String(o.customerPhone || '').replace(/[^0-9]/g, '');
+      const waPh = cleanPh.startsWith('01') ? '88' + cleanPh : cleanPh;
+      const waMsg = `আসসালামু আলাইকুম ${o.customerName}, বেকিং কর্ণার থেকে বলছি। আপনার কেক অর্ডার (#${o.id} - ${o.cakeFlavor}, ${o.pounds} পাউন্ড) কনফার্ম করা হয়েছে। মোট বিল: ৳${o.totalPrice}, অগ্রিম: ৳${o.advancePaid}, বাকি: ৳${o.dueAmount}। ডেলিভারি: ${o.deliveryDate} (${o.deliveryTime})।`;
+      const waLink = 'https://' + ['api.', 'whatsapp.', 'com/send?phone='].join('') + waPh + '&text=' + encodeURIComponent(waMsg);
+
+      const addonsTxt = (Array.isArray(o.addons) && o.addons.length > 0) ? o.addons.join(', ') : 'নেই';
+
+      return `
+        <div class="cake-ord-item st-${o.status} ${isToday ? 'today-urgent' : ''}">
+          <div style="display:flex; gap:12px; align-items:flex-start; flex-wrap:wrap;">
+            ${o.designImage ? `
+              <div>
+                <img src="${o.designImage}" class="cake-design-thumb" onclick="openCakeImageLightbox('${o.designImage}', 'অর্ডার #${o.id} — ${o.customerName}')" title="বড় করে দেখতে ক্লিক করুন">
+                <div style="font-size:10px; text-align:center; color:#be185d; font-weight:bold; margin-top:2px;">🔍 জুম</div>
+              </div>
+            ` : '<div style="width:78px; height:78px; background:#fce7f3; border-radius:8px; display:flex; align-items:center; justify-content:center; font-size:32px;">🎂</div>'}
+
+            <div style="flex:1; min-width:220px;">
+              <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:6px; margin-bottom:4px;">
+                <div>
+                  <strong style="font-size:15px; color:#0f172a;">#${o.id} — ${o.customerName}</strong>
+                  <span style="font-size:12.5px; color:#475569;">(📞 ${o.customerPhone})</span>
+                  ${isToday ? '<span style="background:#dc2626; color:#fff; padding:2px 7px; border-radius:5px; font-size:11px; font-weight:bold; margin-left:4px;">🔥 আজ ডেলিভারি!</span>' : ''}
+                </div>
+                <span style="background:#ffffff; border:1px solid #cbd5e1; padding:3px 9px; border-radius:12px; font-size:12px; font-weight:800; color:#be185d;">
+                  ${stLabels[o.status] || o.status}
+                </span>
+              </div>
+
+              <div style="font-size:13px; color:#1e293b; line-height:1.55;">
+                🎂 <b>ফ্লেভার:</b> ${o.cakeFlavor} | <b>ওজন:</b> ${o.pounds} পাউন্ড | <b>অ্যাড-অন:</b> ${addonsTxt}<br>
+                ✍️ <b>কেকের ওপর লেখা:</b> <span style="background:#fef08a; padding:1px 6px; border-radius:4px; font-weight:bold; color:#854d0e;">"${o.cakeMessage || 'লেখা নেই'}"</span><br>
+                📅 <b>ডেলিভারি সময়:</b> <b style="color:#dc2626;">${o.deliveryDate} (${o.deliveryTime})</b> | 📍 ${o.deliveryZone} (${o.address || ''})<br>
+                💰 <b>মোট দাম:</b> ৳${o.totalPrice} | <b>অগ্রিম (${o.paymentMethod}):</b> ৳${o.advancePaid} ${o.trxId ? `(TrxID: <b>${o.trxId}</b>)` : ''} | <b style="color:#dc2626;">বাকি: ৳${o.dueAmount}</b>
+              </div>
+
+              <div style="display:flex; gap:6px; flex-wrap:wrap; align-items:center; margin-top:8px; padding-top:8px; border-top:1px dashed #cbd5e1;">
+                ${o.status === 'pending' ? `
+                  <button type="button" class="btn btn-success btn-sm" onclick="ownerConfirmOnlineCakeOrder('${o.id}')">✅ কনফার্ম ও বেকিং লিস্টে যোগ</button>
+                  <button type="button" class="btn btn-danger btn-sm" onclick="ownerCancelOnlineCakeOrder('${o.id}')">❌ বাতিল</button>
+                ` : `
+                  <select style="padding:4px 8px; font-size:12px; font-weight:bold; width:auto;" onchange="ownerUpdateCakeOrderStatus('${o.id}', this.value)">
+                    <option value="confirmed" ${o.status === 'confirmed' ? 'selected' : ''}>✅ কনফার্মড</option>
+                    <option value="baking" ${o.status === 'baking' ? 'selected' : ''}>👩‍🍳 তৈরি হচ্ছে (Baking)</option>
+                    <option value="ready" ${o.status === 'ready' ? 'selected' : ''}>🎁 প্রস্তুত (Ready)</option>
+                    <option value="completed" ${o.status === 'completed' ? 'selected' : ''}>✔️ সম্পন্ন (Delivered)</option>
+                    <option value="cancelled" ${o.status === 'cancelled' ? 'selected' : ''}>❌ বাতিল</option>
+                  </select>
+                `}
+                <a href="tel:${cleanPh}" class="btn btn-primary btn-sm" style="text-decoration:none;">📞 কল</a>
+                <a href="${waLink}" target="_blank" rel="noopener noreferrer" class="btn btn-success btn-sm" style="background:#16a34a; text-decoration:none;">💬 WhatsApp</a>
+                <button type="button" class="btn btn-warning btn-sm" onclick="printCakeOrder58mmReceipt('${o.id}')">🖨️ প্রিন্ট মেমো</button>
+                <button type="button" class="btn btn-danger btn-sm" style="margin-left:auto;" onclick="ownerPermanentDeleteCakeOrder('${o.id}')">🗑️ মুছুন</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      `;
+    }).join('');
+  };
+
+  // ৬. মালিক কনফার্ম করলে দাম যাচাই করে মূল বেকিং অর্ডার টেবিলে অটো যুক্ত করা
+  window.ownerConfirmOnlineCakeOrder = async function(orderId) {
+    const ord = (window.posOnlineCakeOrders || []).find(o => String(o.id) === String(orderId));
+    if (!ord) return;
+
+    const finalPriceStr = prompt(
+      `🎂 কেক অর্ডার কনফার্মেশন (#${ord.id} — ${ord.customerName})\n` +
+      `ফ্লেভার: ${ord.cakeFlavor} (${ord.pounds} পাউন্ড)\n` +
+      `অগ্রিম জমা: ৳${ord.advancePaid}\n\n` +
+      `কেকের চূড়ান্ত মোট দাম (৳) নিশ্চিত করুন বা পরিবর্তন করুন:`,
+      ord.totalPrice
+    );
+    if (finalPriceStr === null) return;
+    const finalTotal = Math.max(0, parseFloat(finalPriceStr) || 0);
+
+    ord.totalPrice = finalTotal;
+    ord.dueAmount = Math.max(0, finalTotal - (Number(ord.advancePaid) || 0));
+    ord.status = 'confirmed';
+    ord.updatedAt = Date.now();
+
+    Storage.prototype.setItem.call(localStorage, 'pos_online_cake_orders', JSON.stringify(window.posOnlineCakeOrders));
+
+    // মূল বেকিং ও কেক অর্ডার ডাটাবেসে (pos_cake_orders / bakingOrders) যুক্ত করা
+    const cakeKey = localStorage.getItem('pos_cake_orders') !== null ? 'pos_cake_orders' :
+                    (localStorage.getItem('baking_orders') !== null ? 'baking_orders' : 'pos_cake_orders');
+    const existingBakingList = JSON.parse(localStorage.getItem(cakeKey) || '[]');
+    if (Array.isArray(existingBakingList)) {
+      existingBakingList.unshift({
+        id: ord.id,
+        customer: ord.customerName,
+        phone: ord.customerPhone,
+        item: `${ord.cakeFlavor} (${ord.pounds} পাউন্ড) - "${ord.cakeMessage || ''}"`,
+        deliveryDate: ord.deliveryDate,
+        deliveryTime: ord.deliveryTime,
+        total: ord.totalPrice,
+        advance: ord.advancePaid,
+        due: ord.dueAmount,
+        status: 'Pending'
+      });
+      Storage.prototype.setItem.call(localStorage, cakeKey, JSON.stringify(existingBakingList));
+    }
+
+    renderOwnerBakingOnlinePanels();
+    await window.syncCakeSystemWithCloud(true);
+    alert(`✅ কেক অর্ডার #${ord.id} কনফার্ম হয়েছে এবং আপনার বেকিং লিস্টে যুক্ত হয়েছে!`);
+  };
+
+  window.ownerCancelOnlineCakeOrder = async function(orderId) {
+    const ord = (window.posOnlineCakeOrders || []).find(o => String(o.id) === String(orderId));
+    if (!ord) return;
+    const reason = prompt(`অর্ডার #${ord.id} বাতিল করার কারণ লিখুন:`, 'ডিজাইন বা সময়ের কারণে বাতিল');
+    if (reason === null) return;
+
+    ord.status = 'cancelled';
+    ord.cancelReason = reason.trim();
+    ord.updatedAt = Date.now();
+    Storage.prototype.setItem.call(localStorage, 'pos_online_cake_orders', JSON.stringify(window.posOnlineCakeOrders));
+    renderOwnerBakingOnlinePanels();
+    await window.syncCakeSystemWithCloud(true);
+  };
+
+  window.ownerUpdateCakeOrderStatus = async function(orderId, newStatus) {
+    const ord = (window.posOnlineCakeOrders || []).find(o => String(o.id) === String(orderId));
+    if (!ord) return;
+    ord.status = newStatus;
+    ord.updatedAt = Date.now();
+    Storage.prototype.setItem.call(localStorage, 'pos_online_cake_orders', JSON.stringify(window.posOnlineCakeOrders));
+    renderOwnerBakingOnlinePanels();
+    await window.syncCakeSystemWithCloud(true);
+  };
+
+  window.ownerPermanentDeleteCakeOrder = async function(orderId) {
+    if (!confirm(`⚠️ আপনি কি নিশ্চিত কেক অর্ডার #${orderId} স্থায়ীভাবে মুছে ফেলতে চান?`)) return;
+    addDeletedCakeOrderId(orderId);
+    window.posOnlineCakeOrders = (window.posOnlineCakeOrders || []).filter(o => String(o.id) !== String(orderId));
+    Storage.prototype.setItem.call(localStorage, 'pos_online_cake_orders', JSON.stringify(window.posOnlineCakeOrders));
+    renderOwnerBakingOnlinePanels();
+    await window.syncCakeSystemWithCloud(true);
+  };
+
+  // ৭. ৫৮মিমি থার্মাল রিসিট প্রিন্ট (কারিগর ও কাস্টমারের জন্য)
+  window.printCakeOrder58mmReceipt = function(orderId) {
+    const o = (window.posOnlineCakeOrders || []).find(x => String(x.id) === String(orderId));
+    if (!o) return;
+    const shopCfg = JSON.parse(localStorage.getItem('pos_shop_settings') || localStorage.getItem('pos_settings') || '{}');
+    const sName = shopCfg.name || 'বেকিং কর্ণার সুপার শপ';
+    const area = document.getElementById('thermal-receipt-area');
+    if (!area) return;
+
+    area.innerHTML = `
+      <div style="text-align:center; font-family:monospace; font-size:12px;">
+        <div style="font-size:15px; font-weight:bold;">${sName}</div>
+        <div style="border:1px solid #000; padding:2px; margin:4px 0; font-weight:bold;">🎂 কাস্টম কেক অর্ডার স্লিপ</div>
+        <div style="text-align:left; line-height:1.5;">
+          <div>অর্ডার নং: <b>#${o.id}</b></div>
+          <div>কাস্টমার: <b>${o.customerName}</b></div>
+          <div>মোবাইল: ${o.customerPhone}</div>
+          <div>--------------------------------</div>
+          <div>কেক: <b>${o.cakeFlavor}</b></div>
+          <div>ওজন: <b>${o.pounds} পাউন্ড</b></div>
+          <div>অ্যাড-অন: ${(o.addons || []).join(', ') || 'নেই'}</div>
+          <div style="border:1px dashed #000; padding:4px; margin:4px 0;">
+            কেকের ওপর লেখা:<br><b>"${o.cakeMessage || 'কোনো লেখা নেই'}"</b>
+          </div>
+          <div>ডেলিভারি: <b>${o.deliveryDate} (${o.deliveryTime})</b></div>
+          <div>ঠিকানা: ${o.deliveryZone} ${o.address || ''}</div>
+          <div>--------------------------------</div>
+          <div>মোট বিল: <b>৳${o.totalPrice}</b></div>
+          <div>অগ্রিম জমা (${o.paymentMethod}): <b>৳${o.advancePaid}</b></div>
+          <div style="font-size:14px; font-weight:bold;">বাকি টাকা: ৳${o.dueAmount}</div>
+        </div>
+        <div style="margin-top:8px; border-top:1px dashed #000; padding-top:4px;">ধন্যবাদ!</div>
+      </div>
+    `;
+    setTimeout(() => { window.print(); setTimeout(() => { area.innerHTML = ''; }, 800); }, 150);
+  };
+
+  setTimeout(() => {
+    mountPanelsInsideBakingTab();
+    window.syncCakeSystemWithCloud(false);
+  }, 800);
+})();
+</script>
+<!-- ==================== কাস্টম কেক ও বেকিং অনলাইন সিস্টেম (পার্ট ২ / ২: কাস্টমার পোর্টাল ?order) ==================== -->
+<style>
+  .shw-cake-nav-pill {
+    background: linear-gradient(135deg, #db2777 0%, #9d174d 100%) !important;
+    color: #ffffff !important;
+    padding: 7px 14px !important;
+    border-radius: 20px !important;
+    margin: 5px 0 !important;
+    font-weight: 800 !important;
+    cursor: pointer !important;
+    box-shadow: 0 2px 6px rgba(219, 39, 119, 0.3);
+  }
+  #shw-cake-portal-section {
+    display: none;
+    background: #ffffff;
+    border-radius: 12px;
+    padding: 16px;
+    border: 2px solid #f472b6;
+    box-shadow: 0 4px 14px rgba(0, 0, 0, 0.08);
+    margin-bottom: 20px;
+  }
+  .shw-cake-gallery-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(175px, 1fr));
+    gap: 12px;
+    margin-bottom: 18px;
+  }
+  .shw-cake-sample-card {
+    border: 1.5px solid #fbcfe8;
+    border-radius: 10px;
+    padding: 10px;
+    background: #fdf2f8;
+    text-align: center;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+  }
+  .shw-cake-sample-card img {
+    width: 100%;
+    height: 115px;
+    object-fit: cover;
+    border-radius: 8px;
+    cursor: zoom-in;
+    margin-bottom: 6px;
+    background: #fff;
+  }
+  .shw-cake-form-box {
+    background: #fff1f2;
+    border: 1.5px solid #fda4af;
+    border-radius: 10px;
+    padding: 14px;
+  }
+  .shw-cake-form-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+    gap: 10px;
+  }
+  .shw-cake-form-box input,
+  .shw-cake-form-box select {
+    width: 100%;
+    padding: 9px 10px;
+    border: 1.5px solid #cbd5e1;
+    border-radius: 7px;
+    font-size: 13.5px;
+    background: #ffffff;
+    box-sizing: border-box;
+  }
+</style>
+
+<script>
+(function initCustomCakeSystemPart2Portal() {
+  const isOrderMode = window.location.search.toLowerCase().includes('order') ||
+                      window.location.hash.toLowerCase().includes('order');
+  if (!isOrderMode) return;
+
+  const FB_HOST = "mysupershoppos-default-rtdb." + "firebaseio.com";
+  const URL_ORDERS_VAULT = "https://" + FB_HOST + "/pos_online_orders_live.json";
+
+  let selectedRatePerLb = 600;
+  let uploadedCustomerCakeUrl = '';
+  let cakePayMode = 'Cash';
+
+  function cleanDigits(str) {
+    const bn = { '০':'0','১':'1','২':'2','৩':'3','৪':'4','৫':'5','৬':'6','৭':'7','৮':'8','৯':'9' };
+    return String(str || '').replace(/[০-৯]/g, d => bn[d]).replace(/[^0-9]/g, '');
+  }
+
+  // ১. পোর্টালের সাব-নেভিগেশন বারে "🎂 কাস্টম কেক অর্ডার" বাটন যুক্ত করা
+  function injectCakeButtonInSubnav() {
+    const subnavInner = document.querySelector('#shwapno-style-portal .shw-subnav-inner');
+    if (!subnavInner || document.getElementById('shw-nav-cake-btn')) return;
+
+    const btn = document.createElement('div');
+    btn.id = 'shw-nav-cake-btn';
+    btn.className = 'shw-subnav-link shw-cake-nav-pill';
+    btn.innerHTML = '🎂 কাস্টম কেক অর্ডার';
+    btn.onclick = function() {
+      window.openPortalCakeSection();
+    };
+
+    const myOrdLink = Array.from(subnavInner.children).find(el => (el.innerText || '').includes('আমার অর্ডারসমূহ'));
+    if (myOrdLink) subnavInner.insertBefore(btn, myOrdLink);
+    else subnavInner.appendChild(btn);
+  }
+
+  // ২. কাস্টম কেক অর্ডার সেকশন ওপেন ও রেন্ডার করা
+  window.openPortalCakeSection = function() {
+    const mainCol = document.querySelector('#shwapno-style-portal main');
+    if (!mainCol) return;
+
+    // সুপারশপের সাধারণ ব্যানার, ক্যাটাগরি ও প্রোডাক্ট গ্রিড সাময়িক লুকিয়ে কেক সাইট দেখানো
+    Array.from(mainCol.children).forEach(ch => {
+      if (ch.id !== 'shw-cake-portal-section' && ch.id !== 'shw-customer-points-due-card') {
+        ch.dataset.prevDisplay = ch.style.display || '';
+        ch.style.display = 'none';
+      }
+    });
+
+    let sec = document.getElementById('shw-cake-portal-section');
+    if (!sec) {
+      sec = document.createElement('div');
+      sec.id = 'shw-cake-portal-section';
+      mainCol.appendChild(sec);
+    }
+    sec.style.display = 'block';
+    window.renderPortalCakeSection();
+    sec.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  };
+
+  window.closePortalCakeSection = function() {
+    const mainCol = document.querySelector('#shwapno-style-portal main');
+    const sec = document.getElementById('shw-cake-portal-section');
+    if (sec) sec.style.display = 'none';
+    if (mainCol) {
+      Array.from(mainCol.children).forEach(ch => {
+        if (ch.id !== 'shw-cake-portal-section') {
+          ch.style.display = ch.dataset.prevDisplay || '';
+        }
+      });
+    }
+  };
+
+  window.renderPortalCakeSection = function() {
+    const sec = document.getElementById('shw-cake-portal-section');
+    if (!sec || sec.style.display === 'none') return;
+
+    const catalog = Array.isArray(window.posCakeCatalog) && window.posCakeCatalog.length > 0
+      ? window.posCakeCatalog
+      : JSON.parse(localStorage.getItem('pos_cake_catalog') || '[]');
+
+    const profile = JSON.parse(localStorage.getItem('shw_portal_customer') || '{}');
+    const zones = JSON.parse(localStorage.getItem('pos_delivery_zones') || '[]');
+    const savedZoneId = localStorage.getItem('pos_co_saved_zone_id') || (zones[0]?.id || '');
+
+    const tomorrow = new Date(Date.now() + 86400000).toISOString().split('T')[0];
+
+    const galleryHtml = catalog.length > 0 ? `
+      <div style="font-size:14.5px; font-weight:800; color:#831843; margin-bottom:8px;">
+        🖼️ আমাদের জনপ্রিয় কেকের ডিজাইন ও প্রতি পাউন্ড দাম (ছবি বড় করতে ক্লিক করুন):
+      </div>
+      <div class="shw-cake-gallery-grid">
+        ${catalog.map(c => `
+          <div class="shw-cake-sample-card">
+            <div>
+              ${c.image
+                ? `<img src="${c.image}" alt="${c.name}" onclick="openCakeImageLightbox('${c.image}', '${c.name} — ৳${c.pricePerLb}/পাউন্ড')">`
+                : `<div style="height:115px; display:flex; align-items:center; justify-content:center; font-size:48px; background:#fff; border-radius:8px; margin-bottom:6px;">🎂</div>`}
+              <div style="font-weight:800; font-size:13.5px; color:#111827;">${c.name}</div>
+              ${c.desc ? `<div style="font-size:11px; color:#6b7280; margin-top:2px;">${c.desc}</div>` : ''}
+            </div>
+            <div style="margin-top:8px;">
+              <div style="font-size:14.5px; font-weight:900; color:#db2777; margin-bottom:6px;">৳${c.pricePerLb} / পাউন্ড</div>
+              <button type="button" onclick="pickCatalogCakeForForm('${c.name.replace(/'/g, "\\'")}', ${c.pricePerLb}, '${(c.image || '').replace(/'/g, "\\'")}')" style="width:100%; background:#db2777; color:#fff; border:none; padding:7px; border-radius:6px; font-size:12px; font-weight:700; cursor:pointer;">
+                🎂 এই কেকটি অর্ডার করুন
+              </button>
+            </div>
+          </div>
+        `).join('')}
+      </div>
+    ` : '';
+
+    sec.innerHTML = `
+      <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; border-bottom:2px solid #fbcfe8; padding-bottom:10px; margin-bottom:14px;">
+        <div>
+          <h2 style="margin:0; font-size:19px; color:#be185d;">🎂 বেকিং কর্ণার — কাস্টম ও জন্মদিনের কেক অর্ডার</h2>
+          <div style="font-size:12px; color:#64748b;">পছন্দের ডিজাইন বেছে নিন অথবা নিজের মতো কাস্টম কেকের অর্ডার দিন</div>
+        </div>
+        <button type="button" onclick="closePortalCakeSection()" style="background:#334155; color:#fff; border:none; padding:8px 13px; border-radius:8px; font-size:12.5px; font-weight:700; cursor:pointer;">
+          ⬅️ সুপারশপ পণ্যে ফিরে যান
+        </button>
+      </div>
+
+      ${galleryHtml}
+
+      <div class="shw-cake-form-box">
+        <h3 style="margin:0 0 10px; font-size:16px; color:#9d174d;">📝 কাস্টম কেক অর্ডার ফর্ম পূরণ করুন</h3>
+
+        <div class="shw-cake-form-grid">
+          <div>
+            <label style="font-size:12px; font-weight:700;">১. আপনার নাম *</label>
+            <input type="text" id="ck-cust-name" value="${profile.name || ''}" placeholder="আপনার পূর্ণ নাম">
+          </div>
+          <div>
+            <label style="font-size:12px; font-weight:700;">২. মোবাইল নম্বর *</label>
+            <input type="tel" id="ck-cust-phone" value="${profile.phone || ''}" placeholder="01XXXXXXXXX" maxlength="11">
+          </div>
+          <div>
+            <label style="font-size:12px; font-weight:700;">৩. কেকের ফ্লেভার / ধরন *</label>
+            <input type="text" id="ck-flavor" list="ck-flavor-suggestions" placeholder="যেমন: চকলেট ফাজ, ভ্যানিলা, ব্ল্যাক ফরেস্ট">
+            <datalist id="ck-flavor-suggestions">
+              ${catalog.map(c => `<option value="${c.name}">`).join('')}
+              <option value="চকলেট ফাজ কেক">
+              <option value="ভ্যানিলা ক্রিম কেক">
+              <option value="ব্ল্যাক ফরেস্ট কেক">
+              <option value="রেড ভেলভেট কেক">
+              <option value="কাস্টম ফন্ড্যান্ট / থিম কেক">
+            </datalist>
+          </div>
+          <div>
+            <label style="font-size:12px; font-weight:700;">৪. কেকের ওজন (পাউন্ড) *</label>
+            <select id="ck-pounds" onchange="recalcPortalCakeEstimate()">
+              <option value="1">১ পাউন্ড (1 Pound)</option>
+              <option value="1.5">১.৫ পাউন্ড (1.5 Pounds)</option>
+              <option value="2">২ পাউন্ড (2 Pounds)</option>
+              <option value="3">৩ পাউন্ড (3 Pounds)</option>
+              <option value="4">৪ পাউন্ড (4 Pounds)</option>
+              <option value="5">৫ পাউন্ড (5 Pounds)</option>
+            </select>
+          </div>
+          <div>
+            <label style="font-size:12px; font-weight:700;">৫. ডেলিভারির তারিখ *</label>
+            <input type="date" id="ck-deliv-date" value="${tomorrow}">
+          </div>
+          <div>
+            <label style="font-size:12px; font-weight:700;">৬. ডেলিভারির সময় *</label>
+            <select id="ck-deliv-time">
+              <option value="সকাল ১০:০০ - ১২:০০">সকাল ১০:০০ - ১২:০০</option>
+              <option value="দুপুর ১২:০০ - ০৩:০০">দুপুর ১২:০০ - ০৩:০০</option>
+              <option value="বিকাল ০৪:০০ - ০৬:০০" selected>বিকাল ০৪:০০ - ০৬:০০</option>
+              <option value="সন্ধ্যা ০৬:০০ - ০৮:০০">সন্ধ্যা ০৬:০০ - ০৮:০০</option>
+              <option value="রাত ০৮:০০ - ০৯:৩০">রাত ০৮:০০ - ০৯:৩০</option>
+            </select>
+          </div>
+        </div>
+
+        <div style="margin-top:10px;">
+          <label style="font-size:12px; font-weight:700;">৭. কেকের ওপর যে নাম বা বার্তা লিখতে চান (Cake Message):</label>
+          <input type="text" id="ck-message" placeholder="যেমন: Happy Birthday Rafi / শুভ জন্মদিন">
+        </div>
+
+        <!-- অ্যাড-অন আইটেম (মোমবাতি, নাইফ, টপার) -->
+        <div style="margin-top:10px; background:#ffffff; padding:9px 11px; border-radius:8px; border:1px solid #fecdd3;">
+          <div style="font-size:12px; font-weight:700; color:#881337; margin-bottom:5px;">🎁 সাথে প্রয়োজনীয় জিনিস যোগ করুন (ঐচ্ছিক):</div>
+          <div style="display:flex; flex-wrap:wrap; gap:12px; font-size:12.5px; font-weight:600;">
+            <label style="cursor:pointer;"><input type="checkbox" class="ck-addon-chk" value="জন্মদিনের মোমবাতি (Candle)" checked style="width:auto;"> 🕯️ মোমবাতি (Candle)</label>
+            <label style="cursor:pointer;"><input type="checkbox" class="ck-addon-chk" value="কেক কাটার ছুরি (Knife)" checked style="width:auto;"> 🔪 কেক নাইফ (Knife)</label>
+            <label style="cursor:pointer;"><input type="checkbox" class="ck-addon-chk" value="Happy Birthday টপার" style="width:auto;"> ✨ Happy Birthday টপার</label>
+          </div>
+        </div>
+
+        <!-- পছন্দের ডিজাইন ছবি আপলোড (সরাসরি ImgBB-তে) -->
+        <div style="margin-top:10px; background:#ffffff; padding:10px; border-radius:8px; border:1.5px dashed #db2777; display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:10px;">
+          <div style="flex:1; min-width:210px;">
+            <label style="font-size:12.5px; font-weight:800; color:#be185d; display:block; margin-bottom:4px;">
+              📸 আপনার পছন্দের কেকের ডিজাইন ছবি আপলোড করুন (ঐচ্ছিক):
+            </label>
+            <input type="file" id="ck-design-file" accept="image/*" style="font-size:12px; padding:5px;" onchange="uploadCustomerCakeDesignToImgBB(this)">
+            <div id="ck-upload-status" style="font-size:11.5px; font-weight:700; color:#0369a1; margin-top:4px;"></div>
+          </div>
+          <div id="ck-design-preview-box" style="display:none;">
+            <img id="ck-design-preview-img" src="" style="width:65px; height:65px; object-fit:cover; border-radius:8px; border:2px solid #db2777;">
+          </div>
+        </div>
+
+        <!-- ডেলিভারি এলাকা নির্বাচন -->
+        <div class="shw-cake-form-grid" style="margin-top:10px;">
+          <div>
+            <label style="font-size:12px; font-weight:700;">৮. ডেলিভারি এলাকা / পিকআপ *</label>
+            <select id="ck-zone-sel" onchange="recalcPortalCakeEstimate()">
+              ${zones.map(z => `<option value="${z.id}" data-name="${z.name}" data-fee="${z.fee}" ${String(z.id) === String(savedZoneId) ? 'selected' : ''}>${z.name} (${Number(z.fee) === 0 ? 'ফ্রি' : z.fee + '৳'})</option>`).join('')}
+            </select>
+          </div>
+          <div>
+            <label style="font-size:12px; font-weight:700;">৯. বিস্তারিত ঠিকানা (হোম ডেলিভারি হলে):</label>
+            <input type="text" id="ck-address" value="${profile.address || ''}" placeholder="বাড়ি / বাজার / এলাকার নাম">
+          </div>
+        </div>
+
+        <!-- আনুমানিক বিল ও অগ্রিম পেমেন্ট -->
+        <div style="margin-top:12px; background:#ffffff; border:1.5px solid #f472b6; border-radius:8px; padding:11px;">
+          <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:6px; margin-bottom:8px;">
+            <span style="font-size:13.5px; font-weight:800; color:#111827;">💰 আনুমানিক মোট বিল (ডেলিভারি চার্জসহ):</span>
+            <strong id="ck-est-total-show" style="font-size:18px; color:#db2777;">৳ 600</strong>
+          </div>
+          <div style="font-size:11.5px; color:#64748b; margin-bottom:8px;">* কাস্টম ডিজাইনের কেকের চূড়ান্ত দাম দোকান থেকে কনফার্ম করার সময় জানিয়ে দেওয়া হবে।</div>
+
+          <div style="font-size:12.5px; font-weight:700; margin-bottom:6px;">💳 পেমেন্ট অপশন বেছে নিন:</div>
+          <div style="display:grid; grid-template-columns:1fr 1fr 1fr; gap:6px; margin-bottom:8px;">
+            <button type="button" id="ck-pay-cash" onclick="setPortalCakePayMode('Cash')" style="padding:8px; border-radius:6px; border:1px solid #db2777; background:#db2777; color:#fff; font-weight:700; cursor:pointer;">💵 ক্যাশ (দোকানে/ডেলিভারিতে)</button>
+            <button type="button" id="ck-pay-bkash" onclick="setPortalCakePayMode('bKash')" style="padding:8px; border-radius:6px; border:1px solid #e11d48; background:#fff; color:#111; font-weight:700; cursor:pointer;">📱 বিকাশ অগ্রিম</button>
+            <button type="button" id="ck-pay-nagad" onclick="setPortalCakePayMode('Nagad')" style="padding:8px; border-radius:6px; border:1px solid #ea580c; background:#fff; color:#111; font-weight:700; cursor:pointer;">📲 নগদ অগ্রিম</button>
+          </div>
+
+          <div id="ck-advance-fields" style="display:none; background:#fdf2f8; padding:9px; border-radius:6px; border:1px dashed #db2777;">
+            <div id="ck-wallet-info" style="font-size:12.5px; font-weight:800; color:#be185d; margin-bottom:6px;"></div>
+            <div style="display:grid; grid-template-columns:1fr 1fr 1fr; gap:6px;">
+              <input type="number" id="ck-adv-amount" placeholder="অগ্রিম টাকা (৳) *" min="1">
+              <input type="tel" id="ck-adv-sender" placeholder="প্রেরক নম্বর *">
+              <input type="text" id="ck-adv-trx" placeholder="TrxID *">
+            </div>
+          </div>
+        </div>
+
+        <button type="button" id="btn-submit-portal-cake" onclick="submitPortalCustomCakeOrder()" style="width:100%; margin-top:12px; background:#16a34a; color:#fff; border:none; padding:13px; border-radius:8px; font-size:16px; font-weight:800; cursor:pointer;">
+          🎂 কেক অর্ডার কনফার্ম করুন
+        </button>
+      </div>
+    `;
+
+    recalcPortalCakeEstimate();
+  };
+
+  window.pickCatalogCakeForForm = function(name, ratePerLb, imgUrl) {
+    selectedRatePerLb = Number(ratePerLb) || 600;
+    const flavInp = document.getElementById('ck-flavor');
+    if (flavInp) flavInp.value = name;
+    if (imgUrl) {
+      uploadedCustomerCakeUrl = imgUrl;
+      const pBox = document.getElementById('ck-design-preview-box');
+      const pImg = document.getElementById('ck-design-preview-img');
+      if (pImg) pImg.src = imgUrl;
+      if (pBox) pBox.style.display = 'block';
+    }
+    recalcPortalCakeEstimate();
+    flavInp?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  };
+
+  window.recalcPortalCakeEstimate = function() {
+    const lbs = parseFloat(document.getElementById('ck-pounds')?.value) || 1;
+    const zSel = document.getElementById('ck-zone-sel');
+    const delivFee = zSel && zSel.selectedOptions[0] ? (Number(zSel.selectedOptions[0].getAttribute('data-fee')) || 0) : 0;
+    const total = Math.round((lbs * selectedRatePerLb) + delivFee);
+    const el = document.getElementById('ck-est-total-show');
+    if (el) el.innerText = '৳ ' + total;
+  };
+
+  window.setPortalCakePayMode = function(mode) {
+    cakePayMode = mode;
+    const shopCfg = JSON.parse(localStorage.getItem('pos_shop_settings') || '{}');
+    const bk = shopCfg.bkash || '01557081881';
+    const ng = shopCfg.nagad || '01557081881';
+
+    ['Cash', 'bKash', 'Nagad'].forEach(m => {
+      const b = document.getElementById('ck-pay-' + m.toLowerCase());
+      if (b) {
+        b.style.background = (m === mode) ? '#db2777' : '#ffffff';
+        b.style.color = (m === mode) ? '#ffffff' : '#111827';
+      }
+    });
+
+    const advBox = document.getElementById('ck-advance-fields');
+    const infoEl = document.getElementById('ck-wallet-info');
+    if (mode === 'Cash') {
+      if (advBox) advBox.style.display = 'none';
+    } else {
+      if (advBox) advBox.style.display = 'block';
+      const num = mode === 'bKash' ? bk : ng;
+      if (infoEl) infoEl.innerHTML = `${mode} নম্বর: <span style="font-size:14px;">${num}</span> <button type="button" onclick="navigator.clipboard.writeText('${num}'); alert('✅ নম্বর কপি হয়েছে!');" style="background:#1e3a8a; color:#fff; border:none; padding:2px 8px; border-radius:4px; font-size:11px; cursor:pointer; margin-left:6px;">📋 কপি</button>`;
+    }
+  };
+
+  window.uploadCustomerCakeDesignToImgBB = async function(inputEl) {
+    const file = inputEl.files && inputEl.files[0];
+    if (!file) return;
+    const st = document.getElementById('ck-upload-status');
+    if (st) { st.innerText = '⏳ ছবি আপলোড হচ্ছে...'; st.style.color = '#b45309'; }
+
+    try {
+      const url = await window.uploadFileToImgBBFree(file);
+      uploadedCustomerCakeUrl = url;
+      const pBox = document.getElementById('ck-design-preview-box');
+      const pImg = document.getElementById('ck-design-preview-img');
+      if (pImg) pImg.src = url;
+      if (pBox) pBox.style.display = 'block';
+      if (st) { st.innerText = '✅ ডিজাইন ছবি যুক্ত হয়েছে!'; st.style.color = '#15803d'; }
+    } catch (err) {
+      if (st) { st.innerText = '⚠️ ' + err.message; st.style.color = '#dc2626'; }
+    }
+  };
+
+  // ৩. কাস্টম কেক অর্ডার সাবমিট
+  window.submitPortalCustomCakeOrder = async function() {
+    const name = (document.getElementById('ck-cust-name')?.value || '').trim();
+    const phone = cleanDigits(document.getElementById('ck-cust-phone')?.value || '');
+    const flavor = (document.getElementById('ck-flavor')?.value || '').trim();
+    const pounds = parseFloat(document.getElementById('ck-pounds')?.value) || 1;
+    const delivDate = document.getElementById('ck-deliv-date')?.value || '';
+    const delivTime = document.getElementById('ck-deliv-time')?.value || '';
+    const message = (document.getElementById('ck-message')?.value || '').trim();
+    const address = (document.getElementById('ck-address')?.value || '').trim();
+
+    if (!name || phone.length < 11) return alert('⚠️ আপনার নাম এবং সঠিক ১১ ডিজিটের মোবাইল নম্বর লিখুন!');
+    if (!flavor) return alert('⚠️ কেকের ফ্লেভার বা ধরন লিখুন!');
+    if (!delivDate) return alert('⚠️ ডেলিভারির তারিখ নির্বাচন করুন!');
+
+    const zSel = document.getElementById('ck-zone-sel');
+    const opt = zSel ? zSel.selectedOptions[0] : null;
+    const zoneName = opt ? opt.getAttribute('data-name') : 'দোকান থেকে পিকআপ';
+    const delivFee = opt ? (Number(opt.getAttribute('data-fee')) || 0) : 0;
+
+    let advAmount = 0, senderNo = '', trxId = '';
+    if (cakePayMode !== 'Cash') {
+      advAmount = parseFloat(document.getElementById('ck-adv-amount')?.value) || 0;
+      senderNo = (document.getElementById('ck-adv-sender')?.value || '').trim();
+      trxId = (document.getElementById('ck-adv-trx')?.value || '').trim();
+      if (advAmount <= 0 || !senderNo || !trxId) {
+        return alert(`⚠️ ${cakePayMode} অগ্রিম টাকার পরিমাণ, প্রেরক নম্বর এবং TrxID দিন!`);
+      }
+    }
+
+    const addons = Array.from(document.querySelectorAll('.ck-addon-chk:checked')).map(c => c.value);
+    const totalPrice = Math.round((pounds * selectedRatePerLb) + delivFee);
+    const dueAmount = Math.max(0, totalPrice - advAmount);
+
+    const newCakeOrder = {
+      id: 'CAKE-' + Date.now().toString().slice(-6),
+      createdAt: Date.now(),
+      updatedAt: Date.now(),
+      customerName: name,
+      customerPhone: phone,
+      cakeFlavor: flavor,
+      pounds: pounds,
+      cakeMessage: message,
+      addons: addons,
+      designImage: uploadedCustomerCakeUrl,
+      deliveryDate: delivDate,
+      deliveryTime: delivTime,
+      deliveryZone: zoneName,
+      address: address,
+      totalPrice: totalPrice,
+      paymentMethod: cakePayMode,
+      advancePaid: advAmount,
+      senderNumber: senderNo,
+      trxId: trxId,
+      dueAmount: dueAmount,
+      status: 'pending'
+    };
+
+    const btn = document.getElementById('btn-submit-portal-cake');
+    if (btn) { btn.disabled = true; btn.innerText = '⏳ অর্ডার পাঠানো হচ্ছে...'; }
+
+    try {
+      window.posOnlineCakeOrders.unshift(newCakeOrder);
+      Storage.prototype.setItem.call(localStorage, 'pos_online_cake_orders', JSON.stringify(window.posOnlineCakeOrders));
+      localStorage.setItem('shw_portal_customer', JSON.stringify({ name, phone, address }));
+
+      if (typeof window.syncCakeSystemWithCloud === 'function') {
+        await window.syncCakeSystemWithCloud(true);
+      }
+
+      uploadedCustomerCakeUrl = '';
+      alert(`🎉 ধন্যবাদ ${name}! আপনার কাস্টম কেক অর্ডার (#${newCakeOrder.id}) বেকিং সেকশনে পাঠানো হয়েছে।`);
+      closePortalCakeSection();
+    } catch (e) {
+      alert('⚠️ অর্ডার পাঠাতে সমস্যা হয়েছে, ইন্টারনেট সংযোগ পরীক্ষা করুন।');
+    } finally {
+      if (btn) { btn.disabled = false; btn.innerText = '🎂 কেক অর্ডার কনফার্ম করুন'; }
+    }
+  };
+
+  // ৪. "📦 আমার অর্ডারসমূহ" পপ-আপে কেক অর্ডারের স্ট্যাটাস ও পেন্ডিং অবস্থায় বাতিলের সুবিধা যুক্ত করা
+  window.customerCancelPendingCakeOrder = async function(orderId) {
+    if (!confirm(`আপনি কি নিশ্চিত কেক অর্ডার #${orderId} বাতিল করতে চান?`)) return;
+    const ord = (window.posOnlineCakeOrders || []).find(o => String(o.id) === String(orderId));
+    if (!ord || ord.status !== 'pending') {
+      return alert('⚠️ অর্ডারটি ইতিমধ্যে কনফার্ম হয়ে গেছে, তাই এখন আর বাতিল করা যাবে না।');
+    }
+    ord.status = 'cancelled';
+    ord.cancelReason = 'কাস্টমার কর্তৃক বাতিল';
+    ord.updatedAt = Date.now();
+    Storage.prototype.setItem.call(localStorage, 'pos_online_cake_orders', JSON.stringify(window.posOnlineCakeOrders));
+    if (typeof window.syncCakeSystemWithCloud === 'function') await window.syncCakeSystemWithCloud(true);
+    if (typeof window.shwOpenMyOrdersModal === 'function') window.shwOpenMyOrdersModal();
+  };
+
+  const prevOpenMyOrders = window.shwOpenMyOrdersModal;
+  if (typeof prevOpenMyOrders === 'function') {
+    window.shwOpenMyOrdersModal = async function(manualPhoneInput) {
+      await prevOpenMyOrders.apply(this, arguments);
+
+      const box = document.getElementById('shw-my-orders-list');
+      const profile = JSON.parse(localStorage.getItem('shw_portal_customer') || 'null');
+      const ph = cleanDigits(manualPhoneInput !== undefined ? manualPhoneInput : (profile?.phone || ''));
+      if (!box || ph.length < 10) return;
+
+      const last10 = ph.slice(-10);
+      const myCakes = (window.posOnlineCakeOrders || []).filter(o => cleanDigits(o.customerPhone || '').endsWith(last10));
+      if (myCakes.length === 0) return;
+
+      const stMap = {
+        pending: '⏳ অনুমোদনের অপেক্ষায়',
+        confirmed: '✅ কনফার্মড',
+        baking: '👩‍🍳 কেক তৈরি হচ্ছে',
+        ready: '🎁 প্রস্তুত (Ready)',
+        completed: '✔️ সম্পন্ন',
+        cancelled: '❌ বাতিল'
+      };
+
+      const cakeHtml = `
+        <div style="margin-bottom:12px; padding-bottom:10px; border-bottom:2px dashed #f472b6;">
+          <div style="font-weight:800; color:#be185d; margin-bottom:6px; font-size:13.5px;">🎂 আপনার কাস্টম কেক অর্ডারসমূহ (${myCakes.length}টি):</div>
+          ${myCakes.map(c => `
+            <div style="border:1.5px solid #f472b6; border-radius:8px; padding:9px; margin-bottom:8px; background:#fdf2f8;">
+              <div style="display:flex; justify-content:space-between; align-items:center;">
+                <strong>#${c.id} — ${c.cakeFlavor} (${c.pounds} পাউন্ড)</strong>
+                <span style="background:#fff; color:#be185d; padding:2px 8px; border-radius:10px; font-size:11px; font-weight:800;">${stMap[c.status] || c.status}</span>
+              </div>
+              <div style="font-size:12px; color:#334155; margin-top:4px;">
+                ✍️ লেখা: <b>"${c.cakeMessage || '-'}"</b> | 📅 ডেলিভারি: <b>${c.deliveryDate} (${c.deliveryTime})</b><br>
+                💰 মোট: <b>৳${c.totalPrice}</b> | অগ্রিম: <b>৳${c.advancePaid}</b> | বাকি: <b>৳${c.dueAmount}</b>
+              </div>
+              ${c.status === 'pending' ? `
+                <button type="button" onclick="customerCancelPendingCakeOrder('${c.id}')" style="margin-top:6px; background:#dc2626; color:#fff; border:none; padding:4px 10px; border-radius:5px; font-size:11.5px; font-weight:bold; cursor:pointer;">❌ অর্ডার বাতিল করুন</button>
+              ` : ''}
+            </div>
+          `).join('')}
+        </div>
+      `;
+
+      box.insertAdjacentHTML('afterbegin', cakeHtml);
+    };
+  }
+
+  setInterval(injectCakeButtonInSubnav, 600);
+})();
+</script>
 
 </body>
 </html>
