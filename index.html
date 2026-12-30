@@ -42824,6 +42824,230 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
   setInterval(removeBottomBadge, 500);
 })();
 </script>
+<!-- ==================== সমাধান: 'আমার অর্ডারসমূহ' লাইভ ট্র্যাকিং ও 'দোকান থেকে পিকআপ' অপশন ==================== -->
+<script>
+(function fixMyOrdersAndStorePickupOption() {
+  const isOrderMode = window.location.search.toLowerCase().includes('order') ||
+                      window.location.hash.toLowerCase().includes('order');
+  if (!isOrderMode) return;
+
+  const FB_HOST = "mysupershoppos-default-rtdb." + "firebaseio.com";
+  const URL_ORDERS_VAULT = "https://" + FB_HOST + "/pos_online_orders_live.json";
+
+  const PICKUP_ZONE = {
+    id: 'STORE_PICKUP_0',
+    name: '🏪 দোকান থেকে পিকআপ (Self Pickup)',
+    fee: 0
+  };
+
+  function cleanDigits(str) {
+    const bn = { '০':'0','১':'1','২':'2','৩':'3','৪':'4','৫':'5','৬':'6','৭':'7','৮':'8','৯':'9' };
+    return String(str || '').replace(/[০-৯]/g, d => bn[d]).replace(/[^0-9]/g, '');
+  }
+
+  // ১. সব ডেলিভারি তালিকায় স্থায়ীভাবে "🏪 দোকান থেকে পিকআপ (ফ্রি)" যুক্ত রাখা
+  function getZonesWithStorePickup() {
+    const rawZones = JSON.parse(localStorage.getItem('pos_delivery_zones') || '[]');
+    const filtered = Array.isArray(rawZones)
+      ? rawZones.filter(z => z && z.id !== 'STORE_PICKUP_0' && !(z.name || '').includes('দোকান থেকে'))
+      : [];
+    return [PICKUP_ZONE, ...filtered];
+  }
+
+  // হেডারের এলাকা বাটন, জোন পপ-আপ এবং কার্ট ড্রপডাউনে "দোকান থেকে পিকআপ" নিশ্চিত করা
+  function ensurePickupInAllDropdowns() {
+    const allZones = getZonesWithStorePickup();
+    const savedZoneId = localStorage.getItem('pos_co_saved_zone_id') || 'STORE_PICKUP_0';
+    const currentZ = allZones.find(z => String(z.id) === String(savedZoneId)) || PICKUP_ZONE;
+
+    // ওপরের লাল হেডারের লোকেশন বাটন আপডেট
+    const headerLoc = document.getElementById('shw-header-zone-text');
+    if (headerLoc) {
+      headerLoc.innerText = `${currentZ.name} (${Number(currentZ.fee) === 0 ? 'ফ্রি' : currentZ.fee + '৳'})`;
+    }
+
+    // কার্ট ড্রয়ারের এলাকা সিলেক্ট বক্স আপডেট
+    const drawerSel = document.querySelector('#shw-drawer-body select');
+    if (drawerSel && !drawerSel.querySelector('option[value="STORE_PICKUP_0"]')) {
+      const opt = document.createElement('option');
+      opt.value = 'STORE_PICKUP_0';
+      opt.textContent = '🏪 দোকান থেকে পিকআপ (Self Pickup) — ফ্রি (০৳)';
+      drawerSel.insertBefore(opt, drawerSel.firstChild);
+      if (savedZoneId === 'STORE_PICKUP_0') drawerSel.value = 'STORE_PICKUP_0';
+    }
+
+    // নতুন কাস্টমার রেজিস্ট্রেশন ফর্মের ড্রপডাউনেও যুক্ত রাখা
+    const regSel = document.getElementById('shw-new-zone-sel');
+    if (regSel && !regSel.querySelector('option[value="STORE_PICKUP_0"]')) {
+      const opt = document.createElement('option');
+      opt.value = 'STORE_PICKUP_0';
+      opt.setAttribute('data-name', PICKUP_ZONE.name);
+      opt.setAttribute('data-fee', '0');
+      opt.textContent = '🏪 দোকান থেকে পিকআপ (Self Pickup) — ফ্রি (০ ৳)';
+      if (regSel.options.length > 1) {
+        regSel.insertBefore(opt, regSel.options[1]);
+      } else {
+        regSel.appendChild(opt);
+      }
+    }
+  }
+
+  // ২. হেডারের এলাকা নির্বাচন পপ-আপ আপগ্রেড
+  window.shwOpenZoneModal = function() {
+    const modal = document.getElementById('shw-zone-modal');
+    const list = document.getElementById('shw-zone-list-btns');
+    if (!modal || !list) return;
+
+    const allZones = getZonesWithStorePickup();
+    const activeId = localStorage.getItem('pos_co_saved_zone_id') || 'STORE_PICKUP_0';
+
+    list.innerHTML = allZones.map(z => {
+      const isSelected = String(z.id) === String(activeId);
+      const isPickup = z.id === 'STORE_PICKUP_0';
+      return `
+        <button type="button" onclick="shwSelectPickupOrZone('${z.id}')" style="padding:11px 12px; border:1.5px solid ${isSelected ? '#dc2626' : '#e5e7eb'}; border-radius:8px; background:${isPickup ? '#f0fdf4' : (isSelected ? '#fef2f2' : '#fff')}; text-align:left; font-weight:700; cursor:pointer; display:flex; justify-content:space-between; align-items:center;">
+          <span>${isPickup ? z.name : '📍 ' + z.name}</span>
+          <span style="color:${Number(z.fee) === 0 ? '#15803d' : '#dc2626'}; font-weight:800;">${Number(z.fee) === 0 ? 'ফ্রি (০ ৳)' : z.fee + ' ৳'}</span>
+        </button>
+      `;
+    }).join('');
+
+    modal.style.display = 'flex';
+  };
+
+  window.shwSelectPickupOrZone = function(zoneId) {
+    localStorage.setItem('pos_co_saved_zone_id', zoneId);
+    const allZones = getZonesWithStorePickup();
+    // মূল পোর্টালের zones অ্যারেতেও যেন পিকআপ অপশন থাকে তা নিশ্চিত করা
+    localStorage.setItem('pos_delivery_zones', JSON.stringify(allZones));
+
+    if (typeof window.shwChangeZone === 'function') {
+      window.shwChangeZone(zoneId);
+    }
+    ensurePickupInAllDropdowns();
+    if (typeof window.shwCloseModal === 'function') {
+      window.shwCloseModal('shw-zone-modal');
+    }
+  };
+
+  // ৩. "📦 আমার অর্ডারসমূহ" মডাল সম্পূর্ণ নতুন ও নির্ভুলভাবে তৈরি (আসল Firebase লিংক + লাইভ স্ট্যাটাস + পণ্য তালিকা)
+  window.shwOpenMyOrdersModal = async function(manualPhoneInput) {
+    const modal = document.getElementById('shw-orders-modal');
+    const box = document.getElementById('shw-my-orders-list');
+    if (!modal || !box) return;
+
+    modal.style.display = 'flex';
+
+    const profile = JSON.parse(localStorage.getItem('shw_portal_customer') || 'null');
+    const targetPhoneRaw = manualPhoneInput !== undefined
+      ? manualPhoneInput
+      : (profile && profile.phone ? profile.phone : '');
+    const cleanPh = cleanDigits(targetPhoneRaw);
+
+    // নম্বর না থাকলে সরাসরি পপ-আপের ভেতরেই নম্বর লিখে অর্ডার দেখার বক্স দেওয়া
+    if (cleanPh.length < 10) {
+      box.innerHTML = `
+        <div style="background:#f8fafc; border:1px solid #cbd5e1; padding:12px; border-radius:8px; text-align:center;">
+          <p style="margin:0 0 8px; font-weight:700; color:#1e293b;">আপনার অর্ডারের অবস্থা দেখতে মোবাইল নম্বর লিখুন:</p>
+          <div style="display:flex; gap:6px;">
+            <input type="tel" id="shw-track-phone-inp" placeholder="01XXXXXXXXX" maxlength="11" style="flex:1; padding:9px; border:1.5px solid #94a3b8; border-radius:6px; font-weight:bold;">
+            <button type="button" onclick="shwOpenMyOrdersModal(document.getElementById('shw-track-phone-inp').value)" style="background:#dc2626; color:#fff; border:none; padding:9px 14px; border-radius:6px; font-weight:bold; cursor:pointer;">🔍 খুঁজুন</button>
+          </div>
+        </div>
+      `;
+      return;
+    }
+
+    box.innerHTML = `<div style="text-align:center; padding:24px; color:#0284c7; font-weight:bold;">⏳ আপনার অর্ডারগুলো লোড হচ্ছে...</div>`;
+
+    try {
+      const res = await fetch(URL_ORDERS_VAULT + '?t=' + Date.now());
+      const cloudData = (await res.json()) || {};
+      const cloudOrders = Array.isArray(cloudData.orders) ? cloudData.orders : [];
+      const localOrders = JSON.parse(localStorage.getItem('pos_customer_online_orders') || '[]');
+
+      // ক্লাউড ও লোকালের সব অর্ডার একত্রিত করা
+      const map = new Map();
+      [...cloudOrders, ...localOrders].forEach(o => {
+        if (!o) return;
+        const oid = String(o.orderId || o.id || '');
+        if (oid) map.set(oid, o);
+      });
+
+      const last10 = cleanPh.slice(-10);
+      const myOrders = Array.from(map.values())
+        .filter(o => {
+          const oPh = cleanDigits(o.customerPhone || o.custPhone || '');
+          return oPh.length >= 10 && oPh.endsWith(last10);
+        })
+        .sort((a, b) => Number(b.createdAt || b.timestamp || 0) - Number(a.createdAt || a.timestamp || 0));
+
+      if (myOrders.length === 0) {
+        box.innerHTML = `
+          <div style="text-align:center; padding:20px; background:#fef2f2; border:1px solid #fecaca; border-radius:8px; color:#991b1b;">
+            <b>❌ এই নম্বরে (${cleanPh}) কোনো অর্ডার পাওয়া যায়নি।</b>
+            <div style="margin-top:10px;">
+              <button type="button" onclick="shwOpenMyOrdersModal('')" style="background:#1e3a8a; color:#fff; border:none; padding:6px 12px; border-radius:6px; font-size:12px; cursor:pointer;">🔄 অন্য নম্বর দিয়ে খুঁজুন</button>
+            </div>
+          </div>
+        `;
+        return;
+      }
+
+      const statusLabels = {
+        pending: { text: '⏳ অপেক্ষমাণ (Pending)', bg: '#fef3c7', color: '#b45309' },
+        packing: { text: '📦 প্যাকিং হচ্ছে', bg: '#e0f2fe', color: '#0369a1' },
+        out_for_delivery: { text: '🛵 ডেলিভারিতে বের হয়েছে', bg: '#ede9fe', color: '#6d28d9' },
+        completed: { text: '✅ সম্পন্ন হয়েছে', bg: '#dcfce7', color: '#15803d' },
+        cancelled: { text: '❌ বাতিল হয়েছে', bg: '#fee2e2', color: '#b91c1c' }
+      };
+
+      box.innerHTML = `
+        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px; font-size:12px; color:#475569;">
+          <span>📱 নম্বর: <b>${cleanPh}</b> (মোট ${myOrders.length}টি অর্ডার)</span>
+          <button type="button" onclick="shwOpenMyOrdersModal('${cleanPh}')" style="background:#e2e8f0; border:none; padding:3px 8px; border-radius:5px; cursor:pointer; font-weight:bold;">🔄 রিফ্রেশ</button>
+        </div>
+        ${myOrders.map(o => {
+          const oid = o.orderId || o.id || '-';
+          const rawSt = String(o.status || 'pending').toLowerCase();
+          const st = statusLabels[rawSt] || { text: o.status || 'Pending', bg: '#f1f5f9', color: '#334155' };
+          const itemsList = (Array.isArray(o.items) ? o.items : [])
+            .map(it => `• ${it.name} (${it.displayQty || (it.qty + ' টি')}) = ৳${it.lineTotal ?? it.total ?? (it.price * it.qty)}`)
+            .join('<br>');
+          const delivFee = Number(o.deliveryCharge ?? o.deliveryFee ?? 0);
+          const grandTot = Number(o.grandTotal ?? o.total ?? 0);
+          const delivLabel = delivFee === 0 ? '🏪 দোকান থেকে পিকআপ (ফ্রি)' : `🛵 হোম ডেলিভারি (চার্জ: ৳${delivFee})`;
+
+          return `
+            <div style="border:1px solid #cbd5e1; border-left:4px solid ${st.color}; border-radius:8px; padding:10px; margin-bottom:10px; background:#ffffff;">
+              <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:4px; margin-bottom:4px;">
+                <strong style="font-size:13.5px; color:#0f172a;">#${oid}</strong>
+                <span style="background:${st.bg}; color:${st.color}; padding:2px 8px; border-radius:12px; font-size:11.5px; font-weight:800;">${st.text}</span>
+              </div>
+              <div style="font-size:11.5px; color:#64748b; margin-bottom:6px;">🕒 ${o.date || ''} ${o.time || ''}</div>
+              <div style="font-size:12.5px; color:#1e293b; background:#f8fafc; padding:6px 8px; border-radius:6px; margin-bottom:6px; line-height:1.5;">
+                ${itemsList || 'পণ্যের বিবরণ নেই'}
+              </div>
+              <div style="font-size:12px; color:#0369a1; font-weight:700; margin-bottom:4px;">${delivLabel}</div>
+              <div style="display:flex; justify-content:space-between; align-items:center; border-top:1px dashed #cbd5e1; padding-top:5px; font-size:13px;">
+                <span>পেমেন্ট: <b>${o.paymentMethod || 'Cash'}</b></span>
+                <strong style="color:#dc2626; font-size:14.5px;">সর্বমোট বিল: ৳${grandTot}</strong>
+              </div>
+            </div>
+          `;
+        }).join('')}
+      `;
+    } catch (err) {
+      box.innerHTML = `<div style="text-align:center; padding:16px; color:#dc2626;">⚠️ ইন্টারনেট সংযোগের কারণে অর্ডার লোড করা যায়নি। আবার চেষ্টা করুন।</div>`;
+    }
+  };
+
+  // শুরুতেই পিকআপ জোন তালিকায় যুক্ত রাখা এবং নিয়মিত চেক করা
+  const initZones = getZonesWithStorePickup();
+  localStorage.setItem('pos_delivery_zones', JSON.stringify(initZones));
+  setInterval(ensurePickupInAllDropdowns, 500);
+})();
+</script>
 
 </body>
 </html>
