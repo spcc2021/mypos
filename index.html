@@ -44087,6 +44087,97 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
   setInterval(injectAutoSearchButton, 2000);
 })();
 </script>
+<!-- ==================== ইন-অ্যাপ প্রোডাক্ট ইমেজ সার্চ সম্পূর্ণ ফিক্স (স্মার্ট নাম ক্লিনার + সঠিক API পাথ) ==================== -->
+<script>
+(function fixInAppImageSearchResults() {
+  const isOrderMode = window.location.search.toLowerCase().includes('order') ||
+                      window.location.hash.toLowerCase().includes('order');
+  if (isOrderMode) return;
+
+  // লম্বা নাম (যেমন: "Lux Bright Glow Jasmine & Vitamin C Soap Bar (90g / 100g)") থেকে মূল সার্চ শব্দ বের করা
+  function cleanProductSearchKeyword(raw) {
+    return String(raw || '')
+      .replace(/\([^)]*\)/g, ' ')       // ব্র্যাকেটের ভেতরের ওজন (90g / 100g) বাদ দেওয়া
+      .replace(/[&\/\\|+,_-]+/g, ' ')   // বিশেষ চিহ্ন বাদ দেওয়া
+      .replace(/\s+/g, ' ')
+      .trim();
+  }
+
+  window.searchProductImagesOnline = async function(rawQuery) {
+    const modal = document.getElementById('inapp-img-finder-modal');
+    const qInp = document.getElementById('inapp-img-query-inp');
+    const grid = document.getElementById('inapp-img-results-grid');
+    if (!modal || !grid) return;
+
+    const fullQuery = (rawQuery || '').trim();
+    const smartQuery = cleanProductSearchKeyword(fullQuery);
+    const shortWords = smartQuery.split(' ').slice(0, 4).join(' '); // প্রথম ৪টি মূল শব্দ
+
+    if (qInp && fullQuery) qInp.value = fullQuery;
+    modal.style.display = 'flex';
+
+    if (!smartQuery) {
+      grid.innerHTML = '<div style="grid-column:1/-1; text-align:center; padding:30px; color:#64748b;">উপরের বক্সে পণ্যের নাম লিখে <b>🔍 খুঁজুন</b> বাটনে চাপুন।</div>';
+      return;
+    }
+
+    grid.innerHTML = '<div style="grid-column:1/-1; text-align:center; padding:40px; color:#0284c7; font-weight:bold;">⏳ "' + shortWords + '"-এর ছবি লোড হচ্ছে...</div>';
+
+    const foundUrls = [];
+
+    // ১. তাৎক্ষণিক রিয়েল-টাইম প্রোডাক্ট থাম্বনেইল সার্ভার (সঠিক /th?q= পাথসহ)
+    const bingBase = 'https://' + ['tse2.', 'mm.', 'bing.', 'net/th?q='].join('');
+    const queriesToTry = [
+      shortWords + ' product',
+      shortWords + ' pack bangladesh',
+      smartQuery.split(' ').slice(0, 2).join(' ') + ' product'
+    ];
+
+    queriesToTry.forEach(q => {
+      const u = bingBase + encodeURIComponent(q) + '&w=300&h=300&c=7&rs=1&p=0';
+      if (!foundUrls.includes(u)) foundUrls.push(u);
+    });
+
+    // ২. OpenFoodFacts বিশ্বব্যাপী প্রোডাক্ট ডাটাবেস থেকে আসল পণ্যের ছবি আনা
+    try {
+      const offApi = 'https://' + ['world.', 'openfoodfacts.', 'org/cgi/search.pl?search_terms='].join('') +
+                     encodeURIComponent(shortWords) + '&search_simple=1&action=process&json=1&page_size=10';
+      const offRes = await fetch(offApi);
+      const offData = await offRes.json();
+      if (offData && Array.isArray(offData.products)) {
+        offData.products.forEach(p => {
+          const img = p.image_front_small_url || p.image_front_url || p.image_url;
+          if (img && img.startsWith('http') && !foundUrls.includes(img)) {
+            foundUrls.push(img);
+          }
+        });
+      }
+    } catch (e) {}
+
+    // ৩. Wikimedia Commons থেকে অতিরিক্ত ছবি আনা
+    try {
+      const wmApi = 'https://' + ['commons.', 'wikimedia.', 'org/w/api.php?action=query&generator=search&gsrsearch='].join('') +
+                    encodeURIComponent(shortWords) + '&gsrnamespace=6&gsrlimit=8&prop=imageinfo&iiprop=url&iiurlwidth=300&format=json&origin=*';
+      const wmRes = await fetch(wmApi);
+      const wmData = await wmRes.json();
+      const pages = wmData?.query?.pages || {};
+      Object.values(pages).forEach(pg => {
+        const thumb = pg.imageinfo?.[0]?.thumburl || pg.imageinfo?.[0]?.url;
+        if (thumb && thumb.startsWith('http') && !thumb.endsWith('.svg') && !foundUrls.includes(thumb)) {
+          foundUrls.push(thumb);
+        }
+      });
+    } catch (e) {}
+
+    grid.innerHTML = foundUrls.slice(0, 12).map(url => `
+      <div onclick="selectAutoFoundProductImage('${url.replace(/'/g, "\\'")}')" style="border:2px solid #cbd5e1; border-radius:8px; padding:6px; cursor:pointer; text-align:center; background:#ffffff; transition:0.15s;" onmouseover="this.style.borderColor='#0284c7'" onmouseout="this.style.borderColor='#cbd5e1'">
+        <img src="${url}" loading="lazy" style="width:100%; height:100px; object-fit:contain; border-radius:4px; background:#f8fafc;" onerror="this.parentElement.style.display='none'">
+        <div style="font-size:11.5px; font-weight:bold; color:#0369a1; margin-top:5px; background:#e0f2fe; padding:2px 4px; border-radius:4px;">✅ এটি নিন</div>
+      </div>
+    `).join('');
+  };
+})();
+</script>
 
 </body>
 </html>
