@@ -43100,172 +43100,239 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
   setTimeout(stabilizeNavbarOnce, 1200);
 })();
 </script>
-<!-- ==================== স্থায়ী সমাধান: কাস্টমার যোগ/এডিট ও ডিলিট ১০০% পার্মানেন্ট ফিক্স ==================== -->
+<!-- ==================== ১০০% কার্যকরী সমাধান: কাস্টমার এড, এডিট ও ডিলিট পার্মানেন্ট সিঙ্ক ==================== -->
 <script>
-(function permanentCustomerAddAndDeleteFix() {
-  const isOrderMode = window.location.search.toLowerCase().includes('order') ||
-                      window.location.hash.toLowerCase().includes('order');
-  if (isOrderMode) return;
+(function directCustomerAddDeleteCloudSync() {
+  const isPortal = window.location.search.toLowerCase().includes('order') ||
+                   window.location.search.toLowerCase().includes('shop') ||
+                   window.location.search.toLowerCase().includes('ice');
+  if (isPortal) return;
 
   const FB_HOST = "mysupershoppos-default-rtdb." + "firebaseio.com";
   const URL_MAIN_VAULT = "https://" + FB_HOST + "/pos_backup_live.json";
+  const URL_MASTER_SYNC = "https://" + FB_HOST + "/pos_master_sync.json";
   const URL_ORDERS_VAULT = "https://" + FB_HOST + "/pos_online_orders_live.json";
 
-  function cleanPh(str) {
+  function cleanDigits(str) {
     const bn = { '০':'0','১':'1','২':'2','৩':'3','৪':'4','৫':'5','৬':'6','৭':'7','৮':'8','৯':'9' };
     return String(str || '').replace(/[০-৯]/g, d => bn[d]).replace(/[^0-9]/g, '');
   }
 
-  function getDeletedCustomerSet() {
-    const raw = JSON.parse(localStorage.getItem('pos_deleted_customer_keys') || '[]');
-    return new Set(Array.isArray(raw) ? raw.map(String) : []);
+  // লোকাল স্টোরেজে থাকা আসল কাস্টমার কী (Key) খুঁজে বের করা
+  function findCustomerStorageKey() {
+    const candidates = ['pos_saved_customers', 'savedCustomers', 'pos_customers', 'customers'];
+    for (const k of candidates) {
+      if (localStorage.getItem(k) !== null) return k;
+    }
+    for (let i = 0; i < localStorage.length; i++) {
+      const k = localStorage.key(i);
+      if (k && k.toLowerCase().includes('customer') && !k.includes('point') && !k.includes('deleted') && !k.includes('online')) {
+        return k;
+      }
+    }
+    return 'pos_saved_customers';
   }
 
-  function markCustomerDeletedForever(custObj) {
-    if (!custObj) return getDeletedCustomerSet();
-    const set = getDeletedCustomerSet();
-    if (custObj.id !== undefined) set.add('ID_' + String(custObj.id));
-    const ph = cleanPh(custObj.phone || '');
-    if (ph.length >= 10) set.add('PH_' + ph.slice(-10));
-    const arr = Array.from(set).slice(-1000);
-    Storage.prototype.setItem.call(localStorage, 'pos_deleted_customer_keys', JSON.stringify(arr));
-    return set;
+  function getDeletedTokens() {
+    const arr = JSON.parse(localStorage.getItem('pos_perm_deleted_cust_tokens') || '[]');
+    return new Set(Array.isArray(arr) ? arr.map(String) : []);
   }
 
-  function unmarkCustomerDeleted(custObj) {
-    if (!custObj) return;
-    const set = getDeletedCustomerSet();
-    if (custObj.id !== undefined) set.delete('ID_' + String(custObj.id));
-    const ph = cleanPh(custObj.phone || '');
-    if (ph.length >= 10) set.delete('PH_' + ph.slice(-10));
-    Storage.prototype.setItem.call(localStorage, 'pos_deleted_customer_keys', JSON.stringify(Array.from(set)));
+  function saveDeletedTokens(set) {
+    Storage.prototype.setItem.call(localStorage, 'pos_perm_deleted_cust_tokens', JSON.stringify(Array.from(set).slice(-1000)));
   }
 
-  function isCustomerInDeletedList(custObj, delSet) {
-    if (!custObj || !delSet || delSet.size === 0) return false;
-    if (custObj.id !== undefined && delSet.has('ID_' + String(custObj.id))) return true;
-    const ph = cleanPh(custObj.phone || '');
-    if (ph.length >= 10 && delSet.has('PH_' + ph.slice(-10))) return true;
-    return false;
+  function getCustTokens(c) {
+    const tokens = [];
+    if (!c) return tokens;
+    if (c.id !== undefined && c.id !== null) tokens.push('ID:' + String(c.id));
+    const ph = cleanDigits(c.phone || c.mobile || '');
+    if (ph.length >= 10) tokens.push('PH:' + ph.slice(-10));
+    const nm = String(c.name || '').trim().toLowerCase();
+    if (nm) tokens.push('NM:' + nm + '|' + ph);
+    return tokens;
   }
 
-  // উভয় ক্লাউড ফাইলে (Main Backup + Online Orders Portal) তাৎক্ষণিক সেভ করার ফাংশন
-  async function pushCustomersNowToBothClouds(listToSave) {
+  // সব ক্লাউড ফাইলে কাস্টমার লিস্ট ও ডিলিট লিস্ট তাৎক্ষণিক আপলোড করা
+  async function syncCustomersImmediatelyToAllClouds() {
     if (!navigator.onLine) return;
-    const delSet = getDeletedCustomerSet();
-    const cleanList = (Array.isArray(listToSave) ? listToSave : []).filter(c => !isCustomerInDeletedList(c, delSet));
+    const storageKey = findCustomerStorageKey();
+    const delSet = getDeletedTokens();
+
+    let currentList = [];
+    try {
+      currentList = JSON.parse(localStorage.getItem(storageKey) || '[]');
+      if (!Array.isArray(currentList)) currentList = [];
+    } catch (e) { currentList = []; }
+
+    // ডিলিট করা কাস্টমার ছেঁকে ফেলা
+    currentList = currentList.filter(c => !getCustTokens(c).some(t => delSet.has(t)));
+    Storage.prototype.setItem.call(localStorage, storageKey, JSON.stringify(currentList));
+    Storage.prototype.setItem.call(localStorage, 'pos_saved_customers', JSON.stringify(currentList));
 
     const nowTs = Date.now();
-    Storage.prototype.setItem.call(localStorage, 'pos_saved_customers', JSON.stringify(cleanList));
     Storage.prototype.setItem.call(localStorage, 'pos_vault_last_sync', String(nowTs));
 
     try {
-      // ১. মূল ব্যাকআপ ভল্ট আপডেট
-      const mRes = await fetch(URL_MAIN_VAULT + '?t=' + nowTs);
-      const mData = (await mRes.json()) || {};
-      mData.pos_saved_customers = JSON.stringify(cleanList);
-      mData.pos_deleted_customer_keys = JSON.stringify(Array.from(delSet));
-      mData._lastUpdated = nowTs;
+      // ১. pos_backup_live.json আপডেট
+      const bRes = await fetch(URL_MAIN_VAULT + '?t=' + nowTs);
+      const bData = (await bRes.json()) || {};
+      bData[storageKey] = JSON.stringify(currentList);
+      bData.pos_saved_customers = JSON.stringify(currentList);
+      bData.pos_perm_deleted_cust_tokens = JSON.stringify(Array.from(delSet));
+      bData._lastUpdated = nowTs;
 
       await fetch(URL_MAIN_VAULT, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(mData)
+        body: JSON.stringify(bData)
       });
 
-      // ২. অনলাইন অর্ডার পোর্টালের কাস্টমার ও portalCustomers তালিকা থেকেও সিঙ্ক/পরিষ্কার করা
+      // ২. pos_master_sync.json থাকলে সেটিও আপডেট
+      const mRes = await fetch(URL_MASTER_SYNC + '?t=' + nowTs);
+      const mData = await mRes.json();
+      if (mData && typeof mData === 'object') {
+        mData.customers = currentList;
+        mData.savedCustomers = currentList;
+        mData.updatedAt = nowTs;
+        await fetch(URL_MASTER_SYNC, {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(mData)
+        });
+      }
+
+      // ৩. pos_online_orders_live.json এর portalCustomers থেকে ডিলিট করা কাস্টমার মুছে ফেলা
       const oRes = await fetch(URL_ORDERS_VAULT + '?t=' + nowTs);
       const oData = (await oRes.json()) || {};
       if (Array.isArray(oData.portalCustomers)) {
-        oData.portalCustomers = oData.portalCustomers.filter(pc => !isCustomerInDeletedList(pc, delSet));
+        oData.portalCustomers = oData.portalCustomers.filter(pc => !getCustTokens(pc).some(t => delSet.has(t)));
+        await fetch(URL_ORDERS_VAULT, {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(oData)
+        });
       }
-      oData.deletedCustomerKeys = Array.from(delSet);
-      oData.updatedAt = nowTs;
-
-      await fetch(URL_ORDERS_VAULT, {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(oData)
-      });
-    } catch (e) {}
+    } catch (err) {}
   }
 
-  // ১. কাস্টমার যোগ বা এডিট ফাংশন র‍্যাপ করা যাতে সেভ হওয়ার সাথে সাথেই ক্লাউডে উঠে যায়
-  function hookCustomerAddAndEdit() {
-    if (typeof window.addSavedCustomer === 'function' && !window.addSavedCustomer._permCustHooked) {
-      const origAdd = window.addSavedCustomer;
-      window.addSavedCustomer = function() {
-        const typedPh = cleanPh(document.getElementById('new-cust-phone')?.value || '');
-        if (typedPh.length >= 10) {
-          unmarkCustomerDeleted({ phone: typedPh });
+  // ১. কাস্টমার টেবিলের ডিলিট বাটনে ক্লিক ধরার সরাসরি লিসেনার (Capture Phase)
+  document.addEventListener('click', function(e) {
+    const btn = e.target.closest('button');
+    if (!btn) return;
+
+    const tr = btn.closest('tr');
+    const tbody = tr ? tr.parentElement : null;
+
+    // কাস্টমার টেবিলের ভেতরের ডিলিট বাটন চেনা
+    if (tbody && (tbody.id === 'saved-customers-tbody' || tbody.id.includes('customer'))) {
+      const btnText = (btn.innerText || '') + ' ' + (btn.getAttribute('onclick') || '');
+      if (btnText.includes('🗑️') || btnText.toLowerCase().includes('delete') || btnText.toLowerCase().includes('del')) {
+        const storageKey = findCustomerStorageKey();
+        const list = JSON.parse(localStorage.getItem(storageKey) || '[]');
+        const rowIndex = Array.from(tbody.rows).indexOf(tr);
+        const targetCust = list[rowIndex];
+
+        if (targetCust) {
+          const delSet = getDeletedTokens();
+          getCustTokens(targetCust).forEach(t => delSet.add(t));
+          saveDeletedTokens(delSet);
         }
 
-        origAdd.apply(this, arguments);
-
-        setTimeout(() => {
-          const latestList = (typeof savedCustomers !== 'undefined' && Array.isArray(savedCustomers))
-            ? savedCustomers
-            : JSON.parse(localStorage.getItem('pos_saved_customers') || '[]');
-          pushCustomersNowToBothClouds(latestList);
-        }, 160);
-      };
-      window.addSavedCustomer._permCustHooked = true;
-    }
-
-    // ২. পার্মানেন্ট ডিলিট ফাংশন নিশ্চিত করা
-    window.deleteSavedCustomer = async function(id) {
-      if (typeof savedCustomers === 'undefined') {
-        window.savedCustomers = JSON.parse(localStorage.getItem('pos_saved_customers') || '[]');
-      }
-
-      const idx = savedCustomers.findIndex(c => String(c.id) === String(id));
-      if (idx === -1) return;
-
-      const target = savedCustomers[idx];
-      if (!confirm(`⚠️ আপনি কি নিশ্চিত "${target.name}"-কে স্থায়ীভাবে ডিলিট করতে চান?\n(ডিলিট করলে রিফ্রেশ করলেও আর ফিরে আসবে না)`)) {
+        // মূল সফটওয়্যারের ডিলিট ফাংশন চলার পর সাথে সাথে ক্লাউডে আপলোড
+        setTimeout(syncCustomersImmediatelyToAllClouds, 300);
         return;
       }
-
-      // ডিলিট তালিকায় স্থায়ীভাবে লক করা
-      markCustomerDeletedForever(target);
-
-      // লোকাল তালিকা থেকে বাদ দেওয়া
-      savedCustomers.splice(idx, 1);
-      Storage.prototype.setItem.call(localStorage, 'pos_saved_customers', JSON.stringify(savedCustomers));
-
-      if (typeof renderSavedContacts === 'function') renderSavedContacts();
-      if (typeof syncContactsToBillingAndPurchase === 'function') syncContactsToBillingAndPurchase();
-
-      // উভয় ক্লাউড ভল্ট থেকে সাথে সাথে মুছে ফেলা
-      await pushCustomersNowToBothClouds(savedCustomers);
-    };
-  }
-
-  // ৩. ব্যাকগ্রাউন্ডে কোনো পুরোনো স্ক্রিপ্ট ডিলিট করা কাস্টমারকে ফিরিয়ে আনলে সাথে সাথে ছেঁকে ফেলা
-  function enforceDeletedCustomerGuard() {
-    const delSet = getDeletedCustomerSet();
-    if (delSet.size === 0) return;
-
-    const current = (typeof savedCustomers !== 'undefined' && Array.isArray(savedCustomers))
-      ? savedCustomers
-      : JSON.parse(localStorage.getItem('pos_saved_customers') || '[]');
-
-    const filtered = current.filter(c => !isCustomerInDeletedList(c, delSet));
-    if (filtered.length !== current.length) {
-      if (typeof savedCustomers !== 'undefined' && Array.isArray(savedCustomers)) {
-        savedCustomers.length = 0;
-        filtered.forEach(x => savedCustomers.push(x));
-      }
-      Storage.prototype.setItem.call(localStorage, 'pos_saved_customers', JSON.stringify(filtered));
-      if (typeof renderSavedContacts === 'function') renderSavedContacts();
-      if (typeof syncContactsToBillingAndPurchase === 'function') syncContactsToBillingAndPurchase();
     }
-  }
 
-  setInterval(() => {
-    hookCustomerAddAndEdit();
-    enforceDeletedCustomerGuard();
-  }, 600);
+    // কাস্টমার সেভ / আপডেট বাটনে ক্লিক করলে
+    const onclickStr = btn.getAttribute('onclick') || '';
+    const bTxt = (btn.innerText || '').trim();
+    if (onclickStr.includes('Customer') || bTxt.includes('কাস্টমার সেভ') || bTxt.includes('কাস্টমার তথ্য আপডেট')) {
+      const nameInp = document.getElementById('new-cust-name');
+      const phoneInp = document.getElementById('new-cust-phone');
+      const typedName = (nameInp?.value || '').trim();
+      const typedPh = cleanDigits(phoneInp?.value || '');
+
+      // নতুন করে যোগ করলে যদি আগে ডিলিট লিস্টে থাকে তবে সেখান থেকে সরিয়ে নেওয়া
+      if (typedName || typedPh) {
+        const delSet = getDeletedTokens();
+        getCustTokens({ name: typedName, phone: typedPh }).forEach(t => delSet.delete(t));
+        saveDeletedTokens(delSet);
+      }
+
+      setTimeout(syncCustomersImmediatelyToAllClouds, 350);
+    }
+  }, true);
+
+  // ২. পেজ লোড হওয়ার পর ক্লাউড থেকে ডাটা এলেও ডিলিট করা কাস্টমার যেন না ঢোকে তা নিশ্চিত করা
+  const origSetItem = Storage.prototype.setItem;
+  Storage.prototype.setItem = function(key, val) {
+    if (this === window.localStorage && (key === 'pos_saved_customers' || key === 'savedCustomers' || key === 'pos_customers')) {
+      try {
+        const delSet = getDeletedTokens();
+        if (delSet.size > 0 && typeof val === 'string') {
+          const parsed = JSON.parse(val);
+          if (Array.isArray(parsed)) {
+            const cleaned = parsed.filter(c => !getCustTokens(c).some(t => delSet.has(t)));
+            return origSetItem.call(this, key, JSON.stringify(cleaned));
+          }
+        }
+      } catch (e) {}
+    }
+    return origSetItem.apply(this, arguments);
+  };
+})();
+</script>
+
+<!-- ==================== সুপার-ফাস্ট ও পাথরের মতো স্থির স্ক্রিন ফিক্স ==================== -->
+<script>
+(function makeMainSiteSuperFastAndRockSolid() {
+  const isPortal = window.location.search.toLowerCase().includes('order') ||
+                   window.location.search.toLowerCase().includes('shop') ||
+                   window.location.search.toLowerCase().includes('ice');
+  if (isPortal) return;
+
+  const pageBootTime = Date.now();
+  const origSetInterval = window.setInterval;
+
+  // ১. পেজ লোড হওয়ার পর ঘন ঘন চলা ব্যাকগ্রাউন্ড টাইমারগুলোকে নিয়ন্ত্রণ করা যাতে স্ক্রিন না কাঁপে
+  window.setInterval = function(fn, delay, ...args) {
+    const safeDelay = Number(delay) || 1000;
+    // যেসব টাইমার ২.৫ সেকেন্ডের চেয়ে দ্রুত (যেমন 400ms, 500ms, 800ms, 1000ms) চলে সেগুলোকে স্মার্টভাবে নিয়ন্ত্রণ করা
+    if (safeDelay < 2500) {
+      let runCount = 0;
+      return origSetInterval(function() {
+        const elapsed = Date.now() - pageBootTime;
+        runCount++;
+        // প্রথম ৩ সেকেন্ডে মাত্র ২ বার চলবে (সব বাটন ও UI সেট করার জন্য)
+        if (elapsed <= 3000) {
+          if (runCount <= 2) fn.apply(this, args);
+        } else {
+          // ৩ সেকেন্ড পর আর প্রতি সেকেন্ডে স্ক্রিন নাড়াবে না—শুধুমাত্র প্রতি ১৫ সেকেন্ডে একবার চেক করবে
+          if (runCount % 15 === 0) fn.apply(this, args);
+        }
+      }, 1000);
+    }
+    return origSetInterval(fn, delay, ...args);
+  };
+
+  // ২. প্রথম ৩ সেকেন্ড পর ভারী DOM অবজারভারগুলো বন্ধ করে ব্রাউজারকে একদম হালকা রাখা
+  const activeObservers = [];
+  const OrigObserver = window.MutationObserver;
+  window.MutationObserver = function(cb) {
+    const obs = new OrigObserver(cb);
+    activeObservers.push(obs);
+    return obs;
+  };
+  window.MutationObserver.prototype = OrigObserver.prototype;
+
+  setTimeout(function() {
+    // ৩.৫ সেকেন্ড পর সব DOM রি-রেন্ডারিং অবজারভার থামিয়ে স্ক্রিন স্থির করা
+    activeObservers.forEach(obs => {
+      try { obs.disconnect(); } catch (e) {}
+    });
+  }, 3500);
 })();
 </script>
 
