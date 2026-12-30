@@ -42252,6 +42252,354 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
   setInterval(applyRealOrderSubmitHandler, 800);
 })();
 </script>
+<!-- ==================== সর্বজনীন ১০০% অটো-ক্লাউড সুরক্ষা ও জিরো-ডাটা-লস সিস্টেম ==================== -->
+<style>
+  #universal-cloud-guard-badge {
+    position: fixed;
+    bottom: 10px;
+    left: 10px;
+    z-index: 999998;
+    background: #0f172a;
+    color: #4ade80;
+    border: 1.5px solid #22c55e;
+    padding: 5px 11px;
+    border-radius: 20px;
+    font-size: 11.5px;
+    font-weight: 700;
+    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.25);
+    pointer-events: none;
+    transition: all 0.2s ease;
+  }
+  @media print {
+    #universal-cloud-guard-badge { display: none !important; }
+  }
+</style>
+
+<script>
+(function initUniversalZeroDataLossCloudVault() {
+  const FB_HOST = "mysupershoppos-default-rtdb." + "firebaseio.com";
+  const FB_BASE = "https://" + FB_HOST;
+
+  const URL_MAIN_VAULT = FB_BASE + "/pos_backup_live.json";
+  const URL_ICE_VAULT = FB_BASE + "/icecream_backup_live.json";
+  const URL_ORDERS_VAULT = FB_BASE + "/pos_online_orders_live.json";
+
+  // যেসব লোকাল স্টোরেজ কী (Key) সবসময় সুরক্ষিত রাখতে হবে
+  const ALL_POS_KEYS = [
+    'pos_products',
+    'pos_sales',
+    'pos_saved_customers',
+    'pos_saved_suppliers',
+    'pos_saved_companies',
+    'pos_categories',
+    'customCategories',
+    'pos_expenses',
+    'pos_purchases',
+    'pos_cake_orders',
+    'pos_baking_items',
+    'pos_settings',
+    'pos_shop_settings',
+    'pos_customer_points',
+    'pos_combo_offers',
+    'pos_delivery_zones',
+    'pos_delivery_settings',
+    'pos_per_km_rate',
+    'pos_portal_notice',
+    'pos_portal_hero_banner',
+    'pos_customer_online_orders',
+    'ice_permanent_company_lock_v1'
+  ];
+
+  // স্ট্যাটাস ব্যাজ তৈরি
+  function updateVaultBadge(text, color, borderColor) {
+    let badge = document.getElementById('universal-cloud-guard-badge');
+    if (!badge && document.body) {
+      badge = document.createElement('div');
+      badge.id = 'universal-cloud-guard-badge';
+      document.body.appendChild(badge);
+    }
+    if (badge) {
+      badge.innerText = text;
+      badge.style.color = color || '#4ade80';
+      badge.style.borderColor = borderColor || '#22c55e';
+    }
+  }
+
+  // নিরাপদ JSON পার্সিং
+  function safeParse(raw, fallback) {
+    if (!raw) return fallback;
+    if (typeof raw === 'object') return raw;
+    try { return JSON.parse(raw); } catch (e) { return fallback; }
+  }
+
+  // ব্রাউজার ক্যাশ ক্লিয়ার করার পর খালি কি না তা যাচাই করা
+  function isLocalPosEmpty() {
+    const prods = safeParse(localStorage.getItem('pos_products'), []);
+    const sales = safeParse(localStorage.getItem('pos_sales'), []);
+    const custs = safeParse(localStorage.getItem('pos_saved_customers'), []);
+    return (!Array.isArray(prods) || prods.length === 0) &&
+           (!Array.isArray(sales) || sales.length === 0) &&
+           (!Array.isArray(custs) || custs.length === 0);
+  }
+
+  function isLocalIceEmpty() {
+    const raw = localStorage.getItem('icecream_enterprise_pos_v3');
+    if (!raw) return true;
+    const db = safeParse(raw, null);
+    if (!db || typeof db !== 'object') return true;
+    const hasProds = Array.isArray(db.products) && db.products.length > 0;
+    const hasSales = Array.isArray(db.sales) && db.sales.length > 0;
+    const hasCusts = Array.isArray(db.customers) && db.customers.length > 1;
+    return !hasProds && !hasSales && !hasCusts;
+  }
+
+  // সব পণ্যের দাম ও ওজন ফিল্ড নরমালাইজ করা
+  function normalizeProductList(list) {
+    if (!Array.isArray(list)) return [];
+    const bn = { '০':'0','১':'1','২':'2','৩':'3','৪':'4','৫':'5','৬':'6','৭':'7','৮':'8','৯':'9' };
+    return list.map(p => {
+      if (!p || typeof p !== 'object') return p;
+      const rawPrice = p.sell ?? p.sellPrice ?? p.retailPrice ?? p.price ?? 0;
+      const cleanPrice = parseFloat(String(rawPrice).replace(/[০-৯]/g, d => bn[d]).replace(/[^0-9.]/g, '')) || 0;
+      if (cleanPrice > 0) {
+        p.sell = cleanPrice;
+        p.sellPrice = cleanPrice;
+      }
+      return p;
+    });
+  }
+
+  // মেমোরিতে থাকা গ্লোবাল ভেরিয়েবল ও স্ক্রিন রিফ্রেশ করা
+  function reloadAllLiveVariablesAndUI() {
+    try {
+      const pList = normalizeProductList(safeParse(localStorage.getItem('pos_products'), []));
+      if (pList.length > 0) {
+        Storage.prototype.setItem.call(localStorage, 'pos_products', JSON.stringify(pList));
+        if (typeof window.products !== 'undefined' && Array.isArray(window.products)) {
+          window.products.length = 0;
+          pList.forEach(x => window.products.push(x));
+        }
+      }
+
+      const sList = safeParse(localStorage.getItem('pos_sales'), []);
+      if (Array.isArray(sList) && typeof window.sales !== 'undefined' && Array.isArray(window.sales)) {
+        window.sales.length = 0;
+        sList.forEach(x => window.sales.push(x));
+      }
+
+      const cList = safeParse(localStorage.getItem('pos_saved_customers'), []);
+      if (Array.isArray(cList) && typeof window.savedCustomers !== 'undefined' && Array.isArray(window.savedCustomers)) {
+        window.savedCustomers.length = 0;
+        cList.forEach(x => window.savedCustomers.push(x));
+      }
+
+      const compList = safeParse(localStorage.getItem('pos_saved_companies'), []);
+      if (Array.isArray(compList) && Array.isArray(window.savedCompanies)) {
+        window.savedCompanies.length = 0;
+        compList.forEach(x => window.savedCompanies.push(x));
+      }
+
+      const zList = safeParse(localStorage.getItem('pos_delivery_zones'), []);
+      if (Array.isArray(zList) && zList.length > 0) {
+        window.posDeliveryZones = zList;
+      }
+
+      if (typeof renderPosProducts === 'function') renderPosProducts();
+      if (typeof renderProductsTable === 'function') renderProductsTable();
+      if (typeof renderSavedContacts === 'function') renderSavedContacts();
+      if (typeof syncContactsToBillingAndPurchase === 'function') syncContactsToBillingAndPurchase();
+      if (typeof syncAllCompanyViews === 'function') syncAllCompanyViews();
+      if (typeof renderDeliveryZonesTable === 'function') renderDeliveryZonesTable();
+      if (typeof updateDashboard === 'function') updateDashboard();
+      if (typeof buildShwapnoPortalUI === 'function') buildShwapnoPortalUI();
+    } catch (err) {}
+  }
+
+  let initialCloudRestoreFinished = false;
+  let saveDebounceTimer = null;
+
+  // ১. পেজ লোড হওয়ার সাথে সাথে ক্লাউড থেকে সব ডাটা নিরাপদে নামিয়ে আনা (ক্যাশ ডিলিট হলেও সব ফিরিয়ে আনবে)
+  async function restoreEverythingFromCloudOnBoot() {
+    if (!navigator.onLine) {
+      initialCloudRestoreFinished = true;
+      updateVaultBadge('📴 অফলাইন (লোকালে সেভ হচ্ছে)', '#fbbf24', '#f59e0b');
+      return;
+    }
+
+    updateVaultBadge('⏳ ক্লাউড থেকে ডাটা যাচাই হচ্ছে...', '#38bdf8', '#0284c7');
+
+    try {
+      const [mainRes, iceRes, ordRes] = await Promise.all([
+        fetch(URL_MAIN_VAULT + '?t=' + Date.now()),
+        fetch(URL_ICE_VAULT + '?t=' + Date.now()),
+        fetch(URL_ORDERS_VAULT + '?t=' + Date.now())
+      ]);
+
+      const mainCloud = await mainRes.json();
+      const iceCloud = await iceRes.json();
+      const ordCloud = await ordRes.json();
+
+      const localEmpty = isLocalPosEmpty();
+      const cloudLastTime = Number(mainCloud?._lastUpdated || 0);
+      const localLastTime = Number(localStorage.getItem('pos_vault_last_sync') || 0);
+
+      // ক. সুপারশপ, বেকিং, কাস্টমার, কোম্পানি ও সেটিংস পুনরুদ্ধার
+      if (mainCloud && typeof mainCloud === 'object') {
+        const cloudProds = safeParse(mainCloud.pos_products, []);
+        const localProds = safeParse(localStorage.getItem('pos_products'), []);
+
+        // ব্রাউজার ক্যাশ ক্লিয়ার করা হলে (localEmpty) অথবা ক্লাউডের ডাটা নতুন হলে ক্লাউড থেকে রিস্টোর করবে
+        if (localEmpty || cloudLastTime > localLastTime || (localProds.length === 0 && cloudProds.length > 0)) {
+          ALL_POS_KEYS.forEach(k => {
+            if (mainCloud[k] !== undefined && mainCloud[k] !== null) {
+              const valStr = typeof mainCloud[k] === 'string' ? mainCloud[k] : JSON.stringify(mainCloud[k]);
+              Storage.prototype.setItem.call(localStorage, k, valStr);
+            }
+          });
+          if (cloudLastTime > 0) {
+            Storage.prototype.setItem.call(localStorage, 'pos_vault_last_sync', String(cloudLastTime));
+          }
+        }
+      }
+
+      // খ. অনলাইন অর্ডার পোর্টাল (?order) এবং ডেলিভারি জোন পুনরুদ্ধার
+      if (ordCloud && typeof ordCloud === 'object') {
+        if (Array.isArray(ordCloud.zones) && ordCloud.zones.length > 0) {
+          Storage.prototype.setItem.call(localStorage, 'pos_delivery_zones', JSON.stringify(ordCloud.zones));
+        }
+        if (Array.isArray(ordCloud.orders)) {
+          Storage.prototype.setItem.call(localStorage, 'pos_customer_online_orders', JSON.stringify(ordCloud.orders));
+        }
+        if (ordCloud.notice !== undefined) {
+          Storage.prototype.setItem.call(localStorage, 'pos_portal_notice', String(ordCloud.notice || ''));
+        }
+        if (ordCloud.heroBanner && typeof ordCloud.heroBanner === 'object') {
+          Storage.prototype.setItem.call(localStorage, 'pos_portal_hero_banner', JSON.stringify(ordCloud.heroBanner));
+        }
+      }
+
+      // গ. আইসক্রিম ডিস্ট্রিবিউশন ও দোকানদার পোর্টাল (?shop) পুনরুদ্ধার
+      if (iceCloud && typeof iceCloud === 'object' && iceCloud.data) {
+        const parsedIce = safeParse(iceCloud.data, null);
+        if (parsedIce && typeof parsedIce === 'object') {
+          if (isLocalIceEmpty()) {
+            Storage.prototype.setItem.call(localStorage, 'icecream_enterprise_pos_v3', JSON.stringify(parsedIce));
+            if (typeof window.iceDB !== 'undefined') {
+              Object.assign(window.iceDB, parsedIce);
+            }
+          } else if (typeof window.iceMergeCloudDataSafely === 'function') {
+            window.iceMergeCloudDataSafely(parsedIce);
+          }
+          if (typeof window.iceRefreshAllUI === 'function') {
+            window.iceRefreshAllUI();
+          }
+        }
+      }
+
+      reloadAllLiveVariablesAndUI();
+      initialCloudRestoreFinished = true;
+      updateVaultBadge('☁️ সব তথ্য ক্লাউডে সুরক্ষিত', '#4ade80', '#22c55e');
+
+      // যদি লোকালে নতুন কোনো ডাটা থাকে যা ক্লাউডে নেই, তবে এখন নিরাপদে পুশ করা
+      if (!isLocalPosEmpty() && localLastTime > cloudLastTime) {
+        pushAllPosDataToCloudVault();
+      }
+    } catch (err) {
+      initialCloudRestoreFinished = true;
+      updateVaultBadge('⚠️ সিঙ্ক পুনরায় চেষ্টা চলছে...', '#fbbf24', '#f59e0b');
+    }
+  }
+
+  // ২. যেকোনো তথ্য পরিবর্তনের সাথে সাথে ক্লাউডে অটো-সেভ ফাংশন
+  async function pushAllPosDataToCloudVault() {
+    if (!initialCloudRestoreFinished || !navigator.onLine) return;
+
+    // সুরক্ষা গার্ড: ব্রাউজার খালি থাকলে কখনোই ক্লাউডের আসল ডাটা ওভাররাইট করবে না
+    if (isLocalPosEmpty()) return;
+
+    updateVaultBadge('🔄 ক্লাউডে সেভ হচ্ছে...', '#38bdf8', '#0284c7');
+    const nowTs = Date.now();
+    Storage.prototype.setItem.call(localStorage, 'pos_vault_last_sync', String(nowTs));
+
+    try {
+      const payload = { _lastUpdated: nowTs };
+      ALL_POS_KEYS.forEach(k => {
+        const val = localStorage.getItem(k);
+        if (val !== null && val !== undefined) {
+          payload[k] = val;
+        }
+      });
+
+      await fetch(URL_MAIN_VAULT, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload)
+      });
+
+      // ডেলিভারি জোন ও নোটিশ অনলাইন অর্ডার ভল্টেও সিঙ্ক রাখা
+      const zones = safeParse(localStorage.getItem('pos_delivery_zones'), []);
+      if (Array.isArray(zones) && zones.length > 0) {
+        const oRes = await fetch(URL_ORDERS_VAULT + '?t=' + Date.now());
+        const oData = (await oRes.json()) || {};
+        oData.zones = zones;
+        oData.notice = localStorage.getItem('pos_portal_notice') || oData.notice || '';
+        const heroB = safeParse(localStorage.getItem('pos_portal_hero_banner'), null);
+        if (heroB) oData.heroBanner = heroB;
+
+        await fetch(URL_ORDERS_VAULT, {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(oData)
+        });
+      }
+
+      updateVaultBadge('☁️ সব তথ্য ক্লাউডে সুরক্ষিত', '#4ade80', '#22c55e');
+    } catch (e) {
+      updateVaultBadge('⚠️ অফলাইন — অনলাইন হলে অটো সেভ হবে', '#fbbf24', '#f59e0b');
+    }
+  }
+
+  function scheduleAutoCloudSave() {
+    if (!initialCloudRestoreFinished) return;
+    clearTimeout(saveDebounceTimer);
+    saveDebounceTimer = setTimeout(pushAllPosDataToCloudVault, 1500);
+  }
+
+  // ৩. localStorage.setItem হুক করা যাতে যেকোনো মডিউল ডাটা সেভ করলেই অটো ক্লাউডে চলে যায়
+  const originalSetItem = Storage.prototype.setItem;
+  Storage.prototype.setItem = function(key, value) {
+    originalSetItem.apply(this, arguments);
+    if (this === window.localStorage && ALL_POS_KEYS.includes(key)) {
+      scheduleAutoCloudSave();
+    }
+  };
+
+  // ৪. পেজ বন্ধ বা রিফ্রেশ করার ঠিক আগমুহূর্তেও অসমাপ্ত সেভ সম্পন্ন করা
+  window.addEventListener('beforeunload', function() {
+    if (initialCloudRestoreFinished && !isLocalPosEmpty() && navigator.onLine) {
+      const payload = { _lastUpdated: Date.now() };
+      ALL_POS_KEYS.forEach(k => {
+        const val = localStorage.getItem(k);
+        if (val !== null) payload[k] = val;
+      });
+      fetch(URL_MAIN_VAULT, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+        keepalive: true
+      }).catch(() => {});
+    }
+  });
+
+  // ইন্টারনেট ফিরে এলে অটো-সিঙ্ক চালু করা
+  window.addEventListener('online', function() {
+    pushAllPosDataToCloudVault();
+  });
+
+  // সফটওয়্যার চালু হওয়ার সাথে সাথেই ক্লাউড সুরক্ষা চালু করা
+  restoreEverythingFromCloudOnBoot();
+})();
+</script>
 
 </body>
 </html>
