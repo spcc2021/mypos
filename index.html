@@ -46610,6 +46610,184 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
   setInterval(injectCakeButtonInSubnav, 600);
 })();
 </script>
+<!-- ==================== হুবহু মূল ফর্মের ফ্লেভার + ওজন/পাউন্ড ড্রপডাউন + পাশে মূল্য (৳) ফিক্স ==================== -->
+<script>
+(function exactCloneNativeCakeFlavorAndWeight() {
+  const FB_HOST = "mysupershoppos-default-rtdb." + "firebaseio.com";
+  const URL_ORDERS_VAULT = "https://" + FB_HOST + "/pos_online_orders_live.json";
+
+  const isOrderMode = window.location.search.toLowerCase().includes('order') ||
+                      window.location.hash.toLowerCase().includes('order');
+
+  // ১. আপনার মূল "কেক বিক্রি বা কাস্টম অর্ডার এন্ট্রি" ফর্মের লেবেল দেখে আসল ফ্লেভার ও ওজন/পাউন্ড অপশন হুবহু কপি করা
+  function cloneExactOptionsFromNativeEntryForm() {
+    let foundFlavors = [];
+    let foundWeights = [];
+
+    // মূল এন্ট্রি কার্ডটি খুঁজে বের করা ("কেক বিক্রি বা কাস্টম অর্ডার এন্ট্রি" লেখা দেখে)
+    const entryHeading = Array.from(document.querySelectorAll('h2, h3, .card-header')).find(el =>
+      (el.textContent || '').includes('কেক বিক্রি বা কাস্টম অর্ডার এন্ট্রি')
+    );
+    const entryCard = entryHeading ? (entryHeading.closest('.card') || entryHeading.parentElement.parentElement) : document;
+
+    // ওই ফর্মের প্রতিটি লেবেল ও ইনপুট/সিলেক্ট পরীক্ষা করা
+    entryCard.querySelectorAll('label').forEach(lbl => {
+      if (lbl.closest('#owner-online-cake-manager-wrap') || lbl.closest('#upgraded-cake-catalog-card')) return;
+      const lblText = (lbl.textContent || '').trim();
+      const wrap = lbl.parentElement;
+      if (!wrap) return;
+
+      const sel = wrap.querySelector('select');
+      const inp = wrap.querySelector('input');
+      let opts = [];
+
+      if (sel) {
+        opts = Array.from(sel.options).map(o => ({
+          val: o.value,
+          txt: (o.textContent || '').trim()
+        })).filter(o => o.txt && !o.txt.includes('নির্বাচন') && !o.txt.includes('বাছুন'));
+      } else if (inp && inp.getAttribute('list')) {
+        const dl = document.getElementById(inp.getAttribute('list'));
+        if (dl) {
+          opts = Array.from(dl.querySelectorAll('option')).map(o => ({
+            val: o.value,
+            txt: (o.value || o.textContent || '').trim()
+          })).filter(o => o.txt);
+        }
+      }
+
+      if (opts.length === 0) return;
+
+      if (lblText.includes('ফ্লেভার') || lblText.includes('কেকের ফ্লেভার')) {
+        foundFlavors = opts;
+      } else if (lblText.includes('ওজন') || lblText.includes('পাউন্ড')) {
+        foundWeights = opts;
+      }
+    });
+
+    if (foundFlavors.length > 0) {
+      window.exactNativeFlavors = foundFlavors;
+      Storage.prototype.setItem.call(localStorage, 'pos_exact_native_flavors', JSON.stringify(foundFlavors));
+    }
+    if (foundWeights.length > 0) {
+      window.exactNativeWeights = foundWeights;
+      Storage.prototype.setItem.call(localStorage, 'pos_exact_native_weights', JSON.stringify(foundWeights));
+    }
+
+    return {
+      flavors: foundFlavors.length > 0 ? foundFlavors : JSON.parse(localStorage.getItem('pos_exact_native_flavors') || '[]'),
+      weights: foundWeights.length > 0 ? foundWeights : JSON.parse(localStorage.getItem('pos_exact_native_weights') || '[]')
+    };
+  }
+
+  // ২. কাস্টমার পোর্টাল (?order): মূল সাইটের হুবহু ফ্লেভার ও ওজন/পাউন্ড ড্রপডাউন বসানো
+  if (isOrderMode) {
+    setInterval(() => {
+      const flavors = JSON.parse(localStorage.getItem('pos_exact_native_flavors') || '[]');
+      const weights = JSON.parse(localStorage.getItem('pos_exact_native_weights') || '[]');
+
+      const pFlavSel = document.getElementById('ck-flavor');
+      const pWeightSel = document.getElementById('ck-weight-sel');
+
+      if (pFlavSel && flavors.length > 0 && !pFlavSel.dataset.exactSynced) {
+        const prev = pFlavSel.value;
+        pFlavSel.innerHTML = '<option value="">-- কেকের ফ্লেভার / নাম নির্বাচন করুন --</option>' +
+          flavors.map(f => `<option value="${f.txt}">${f.txt}</option>`).join('');
+        if (prev) pFlavSel.value = prev;
+        pFlavSel.dataset.exactSynced = '1';
+      }
+
+      if (pWeightSel && weights.length > 0 && !pWeightSel.dataset.exactSynced) {
+        const prevW = pWeightSel.value;
+        pWeightSel.innerHTML = weights.map(w => `<option value="${w.txt}">${w.txt}</option>`).join('');
+        if (prevW) pWeightSel.value = prevW;
+        pWeightSel.dataset.exactSynced = '1';
+      }
+    }, 500);
+    return;
+  }
+
+  // ৩. মালিকের বেকিং সাইটে ক্যাটালগ ফর্ম আপডেট:
+  // [ ১. কেকের নাম / ফ্লেভার * (হুবহু মূল ড্রপডাউন) ] | [ ২. ওজন / পাউন্ড * (হুবহু মূল ড্রপডাউন) ] | [ ৩. মূল্য (৳) * ] | [ ৪. বিবরণ ]
+  function applyExactCatalogFormLayout() {
+    const { flavors, weights } = cloneExactOptionsFromNativeEntryForm();
+    if (flavors.length === 0 && weights.length === 0) return;
+
+    const targetCard = document.getElementById('upgraded-cake-catalog-card') ||
+      Array.from(document.querySelectorAll('.cake-mgr-card, .card')).find(c =>
+        (c.textContent || '').includes('কাস্টমার পোর্টালের কেক ক্যাটালগ')
+      );
+
+    if (!targetCard) return;
+
+    const titleEl = targetCard.querySelector('h2');
+    if (titleEl) {
+      titleEl.innerText = '🎂 কাস্টমার পোর্টালের কেক ক্যাটালগ (ফ্লেভার, ওজন / পাউন্ড ও মূল্য সেট করুন)';
+    }
+
+    const bodyDiv = targetCard.querySelector('#cake-cat-body-new, #cake-cat-body');
+    if (!bodyDiv) return;
+
+    const gridRow = bodyDiv.firstElementChild;
+    if (!gridRow || gridRow.dataset.exactThreeColsReady === '1') return;
+    gridRow.dataset.exactThreeColsReady = '1';
+
+    const flavorOpts = flavors.map(f => `<option value="${f.txt}">${f.txt}</option>`).join('');
+    const weightOpts = weights.map(w => `<option value="${w.txt}">${w.txt}</option>`).join('');
+
+    gridRow.style.gridTemplateColumns = '1.3fr 1.2fr 0.9fr 1.1fr';
+    gridRow.innerHTML = `
+      <div>
+        <label style="font-size:11.5px; font-weight:bold; color:#5b21b6;">১. কেকের নাম / ফ্লেভার *</label>
+        <select id="cc-flavor-sel" style="font-weight:bold; border:1.5px solid #7c3aed;">
+          <option value="">-- কেকের ফ্লেভার / নাম বেছে নিন --</option>
+          ${flavorOpts}
+        </select>
+      </div>
+      <div>
+        <label style="font-size:11.5px; font-weight:bold; color:#0369a1;">২. ওজন / পাউন্ড *</label>
+        <select id="cc-weight-sel" style="font-weight:bold; border:1.5px solid #0284c7;">
+          <option value="">-- ওজন / পাউন্ড বেছে নিন --</option>
+          ${weightOpts}
+        </select>
+      </div>
+      <div>
+        <label style="font-size:11.5px; font-weight:bold; color:#db2777;">৩. মূল্য (৳) *</label>
+        <input type="number" id="cc-price-tk" min="1" placeholder="মূল্য লিখুন (৳)" style="font-weight:bold; border:1.5px solid #db2777;">
+      </div>
+      <div>
+        <label style="font-size:11.5px; font-weight:bold;">৪. বিবরণ (ঐচ্ছিক)</label>
+        <input type="text" id="cc-desc" placeholder="সংক্ষিপ্ত বিবরণ">
+      </div>
+    `;
+
+    // ক্লাউডেও হুবহু অপশনগুলো সেভ রাখা যাতে কাস্টমার পোর্টালে সাথে সাথে চলে যায়
+    if (navigator.onLine) {
+      fetch(URL_ORDERS_VAULT + '?t=' + Date.now())
+        .then(r => r.json())
+        .then(data => {
+          const payload = data || {};
+          payload.exactNativeFlavors = flavors;
+          payload.exactNativeWeights = weights;
+          return fetch(URL_ORDERS_VAULT, {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload)
+          });
+        }).catch(() => {});
+    }
+  }
+
+  // কাস্টমার পোর্টাল চালু হলে ক্লাউড থেকে exactNativeFlavors ও exactNativeWeights লোড রাখা
+  setTimeout(applyExactCatalogFormLayout, 700);
+  setTimeout(applyExactCatalogFormLayout, 1800);
+  document.addEventListener('click', function(e) {
+    if (e.target && (e.target.innerText || '').includes('বেকিং')) {
+      setTimeout(applyExactCatalogFormLayout, 150);
+    }
+  });
+})();
+</script>
 
 </body>
 </html>
