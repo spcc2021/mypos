@@ -43335,6 +43335,135 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
   }, 3500);
 })();
 </script>
+<!-- ==================== স্থায়ী সমাধান: সেভ করা কাস্টমারের ডেলিভারি এলাকা অটো-সিলেক্ট ==================== -->
+<script>
+(function autoSelectSavedCustomerDeliveryZone() {
+  const isOrderMode = window.location.search.toLowerCase().includes('order') ||
+                      window.location.hash.toLowerCase().includes('order');
+  if (!isOrderMode) return;
+
+  function cleanDigits(str) {
+    const bn = { '০':'0','১':'1','২':'2','৩':'3','৪':'4','৫':'5','৬':'6','৭':'7','৮':'8','৯':'9' };
+    return String(str || '').replace(/[০-৯]/g, d => bn[d]).replace(/[^0-9]/g, '');
+  }
+
+  let userManuallyChangedZone = false;
+
+  // হেডার বা কার্ট থেকে ইউজার নিজে এলাকা বদলালে তা মনে রাখা
+  document.addEventListener('change', function(e) {
+    if (e.target && e.target.closest('#shw-drawer-body') && e.target.tagName === 'SELECT') {
+      userManuallyChangedZone = true;
+    }
+  });
+  document.addEventListener('click', function(e) {
+    if (e.target && e.target.closest('#shw-zone-list-btns')) {
+      userManuallyChangedZone = true;
+    }
+  });
+
+  function applyCustomerSavedZoneAutomatically() {
+    if (userManuallyChangedZone) return;
+
+    const profile = JSON.parse(localStorage.getItem('shw_portal_customer') || 'null');
+    if (!profile || !profile.phone) return;
+
+    const ph = cleanDigits(profile.phone);
+    if (ph.length < 10) return;
+    const last10 = ph.slice(-10);
+
+    // মূল কাস্টমার তালিকা থেকে ওই কাস্টমারকে খোঁজা
+    const savedCusts = (Array.isArray(window.shwMasterSavedCustomers) && window.shwMasterSavedCustomers.length > 0)
+      ? window.shwMasterSavedCustomers
+      : JSON.parse(localStorage.getItem('pos_saved_customers') || '[]');
+
+    const cust = savedCusts.find(c => c && cleanDigits(c.phone || '').endsWith(last10));
+    if (!cust) return;
+
+    const savedZName = String(cust.deliveryZoneName || '').trim();
+    const savedZId = String(cust.deliveryZoneId || '').trim();
+    const savedZFee = cust.deliveryFee !== undefined ? Number(cust.deliveryFee) : null;
+
+    // যদি এই কাস্টমারের জন্য কোনো এলাকা সেভ করা না থাকে, তবে কিছু করার দরকার নেই
+    if (!savedZName && !savedZId) return;
+
+    // পোর্টালের ডেলিভারি এলাকা তালিকা থেকে আইডি অথবা নাম মিলিয়ে আসল জোনটি বের করা
+    const allZones = JSON.parse(localStorage.getItem('pos_delivery_zones') || '[]');
+    let matchedZone = null;
+
+    if (savedZId) {
+      matchedZone = allZones.find(z => String(z.id) === savedZId);
+    }
+    if (!matchedZone && savedZName) {
+      matchedZone = allZones.find(z =>
+        String(z.name || '').trim().toLowerCase() === savedZName.toLowerCase() ||
+        String(z.name || '').toLowerCase().includes(savedZName.toLowerCase()) ||
+        savedZName.toLowerCase().includes(String(z.name || '').toLowerCase())
+      );
+    }
+
+    // যদি পোর্টালের জোন লিস্টে নামটি না থাকে, তবে কাস্টমারের সেভ করা নাম ও চার্জ দিয়ে একটি জোন তৈরি করে লিস্টে যোগ করা
+    if (!matchedZone && savedZName) {
+      matchedZone = {
+        id: savedZId || ('CUST_ZONE_' + last10),
+        name: savedZName,
+        fee: savedZFee !== null ? savedZFee : 0
+      };
+      allZones.push(matchedZone);
+      Storage.prototype.setItem.call(localStorage, 'pos_delivery_zones', JSON.stringify(allZones));
+    }
+
+    if (!matchedZone) return;
+
+    const currentSelected = localStorage.getItem('pos_co_saved_zone_id');
+    const headerTxtEl = document.getElementById('shw-header-zone-text');
+    const drawerSel = document.querySelector('#shw-drawer-body select');
+
+    // যদি ইতিমধ্যে সঠিক এলাকা সিলেক্ট করা না থাকে, তবে অটোমেটিক সিলেক্ট করে দেওয়া
+    if (String(currentSelected) !== String(matchedZone.id)) {
+      Storage.prototype.setItem.call(localStorage, 'pos_co_saved_zone_id', String(matchedZone.id));
+      if (typeof window.shwChangeZone === 'function') {
+        window.shwChangeZone(String(matchedZone.id));
+      }
+    }
+
+    // ওপরের লাল হেডার বাটনে সেভ করা এলাকার নাম ও চার্জ নিশ্চিত করা
+    if (headerTxtEl) {
+      const expectedHeader = `${matchedZone.name} (${Number(matchedZone.fee) === 0 ? 'ফ্রি' : matchedZone.fee + '৳'})`;
+      if (headerTxtEl.innerText !== expectedHeader) {
+        headerTxtEl.innerText = expectedHeader;
+      }
+    }
+
+    // কার্ট ড্রয়ার খোলা থাকলে সেটির ড্রপডাউনেও ওই এলাকাটি সিলেক্ট রাখা
+    if (drawerSel) {
+      let opt = Array.from(drawerSel.options).find(o => String(o.value) === String(matchedZone.id));
+      if (!opt) {
+        opt = document.createElement('option');
+        opt.value = String(matchedZone.id);
+        opt.textContent = `${matchedZone.name} — ${Number(matchedZone.fee) === 0 ? 'ফ্রি (০৳)' : matchedZone.fee + ' ৳'}`;
+        drawerSel.appendChild(opt);
+      }
+      if (String(drawerSel.value) !== String(matchedZone.id)) {
+        drawerSel.value = String(matchedZone.id);
+      }
+    }
+  }
+
+  // পুরাতন কাস্টমার Sign in সম্পন্ন হলে রিসেট করে নতুন কাস্টমারের এলাকা প্রয়োগ করা
+  const prevOldLogin = window.shwCompleteOldCustomerSignIn;
+  if (typeof prevOldLogin === 'function') {
+    window.shwCompleteOldCustomerSignIn = function() {
+      userManuallyChangedZone = false;
+      prevOldLogin.apply(this, arguments);
+      setTimeout(applyCustomerSavedZoneAutomatically, 100);
+    };
+  }
+
+  // নিয়মিত চেক করা যাতে ক্লাউড থেকে কাস্টমার ডাটা আসার সাথে সাথেই এলাকা সিলেক্ট হয়ে যায়
+  setTimeout(applyCustomerSavedZoneAutomatically, 400);
+  setInterval(applyCustomerSavedZoneAutomatically, 800);
+})();
+</script>
 
 </body>
 </html>
