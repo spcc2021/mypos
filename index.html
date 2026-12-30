@@ -43037,6 +43037,69 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
   setInterval(ensurePickupInAllDropdowns, 500);
 })();
 </script>
+<!-- ==================== চূড়ান্ত স্পিড ও স্থির ট্যাব ফিক্স (৩০ সেকেন্ডের বদলে ১ সেকেন্ডে সিঙ্ক) ==================== -->
+<style>
+  /* লোড হওয়ার প্রথম মুহূর্ত থেকেই মেনুবার ও ট্যাবগুলোকে স্থির রাখা */
+  .navbar, .navbar .nav-tabs {
+    min-height: 46px !important;
+    contain: layout style;
+  }
+  .navbar .nav-btn, #nav-btn-icecream-main, #nav-btn-online-orders {
+    transition: none !important;
+  }
+</style>
+
+<script>
+(function optimizePageBootAndStabilizeTabs() {
+  // ১. প্রথম ৫ সেকেন্ডে একই ক্লাউড URL-এ অযথা ডুপ্লিকেট GET রিকোয়েস্ট আটকে ১ সেকেন্ডে ফাস্ট করা
+  const bootGetCache = new Map();
+  const prevFetch = window.fetch;
+
+  window.fetch = function(url, options) {
+    const urlStr = String(url || '');
+    const method = (options && options.method) ? options.method.toUpperCase() : 'GET';
+
+    if (method === 'GET' && urlStr.includes('firebaseio.com')) {
+      const baseKey = urlStr.split('?')[0];
+      const cached = bootGetCache.get(baseKey);
+      // ৩ সেকেন্ডের মধ্যে একই ফায়ারবেস ফাইল আবার চাইলে ক্যাশ থেকেই তাৎক্ষণিক উত্তর দেবে
+      if (cached && (Date.now() - cached.time) < 3000) {
+        return Promise.resolve(new Response(cached.text, {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' }
+        }));
+      }
+
+      return prevFetch.apply(this, arguments).then(async res => {
+        if (res && res.ok) {
+          const clone = res.clone();
+          const txt = await clone.text();
+          bootGetCache.set(baseKey, { time: Date.now(), text: txt });
+        }
+        return res;
+      });
+    }
+
+    return prevFetch.apply(this, arguments);
+  };
+
+  // ২. ট্যাবগুলোর অবস্থান একবারেই সেট করে দেওয়া যাতে ৩০ সেকেন্ড ধরে নড়াচড়া না করে
+  function stabilizeNavbarOnce() {
+    const navTabs = document.querySelector('.navbar .nav-tabs');
+    if (!navTabs) return;
+
+    const iceBtn = document.getElementById('nav-btn-icecream-main');
+    const bakeBtn = Array.from(navTabs.querySelectorAll('.nav-btn')).find(b => (b.innerText || '').includes('বেকিং'));
+    if (iceBtn && bakeBtn && bakeBtn.nextElementSibling !== iceBtn) {
+      navTabs.insertBefore(iceBtn, bakeBtn.nextSibling);
+    }
+  }
+
+  // লোড হওয়ার পর ১ম ও ২য় সেকেন্ডেই মেনুবার স্থির করা
+  setTimeout(stabilizeNavbarOnce, 300);
+  setTimeout(stabilizeNavbarOnce, 1200);
+})();
+</script>
 
 </body>
 </html>
