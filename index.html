@@ -43940,6 +43940,153 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
   };
 })();
 </script>
+<!-- ==================== ১-ক্লিক ইন-অ্যাপ প্রোডাক্ট ইমেজ সার্চ (ডাউনলোড ও আপলোড ছাড়াই) ==================== -->
+<script>
+(function initInAppAutoProductImageFinder() {
+  const isOrderMode = window.location.search.toLowerCase().includes('order') ||
+                      window.location.hash.toLowerCase().includes('order');
+  if (isOrderMode) return;
+
+  // ১. পপ-আপ ইমেজ গ্যালারি মোডাল তৈরি
+  function ensureImageSearchModal() {
+    if (document.getElementById('inapp-img-finder-modal')) return;
+    const modal = document.createElement('div');
+    modal.id = 'inapp-img-finder-modal';
+    modal.style.cssText = 'display:none; position:fixed; inset:0; background:rgba(15,23,42,0.8); z-index:999999; align-items:center; justify-content:center; padding:12px;';
+    modal.innerHTML = `
+      <div style="background:#fff; border-radius:12px; width:100%; max-width:560px; max-height:88vh; display:flex; flex-direction:column; overflow:hidden; box-shadow:0 20px 40px rgba(0,0,0,0.4);">
+        <div style="background:#0369a1; color:#fff; padding:12px 16px; display:flex; justify-content:space-between; align-items:center;">
+          <strong style="font-size:15px;">🔍 পণ্যের ছবি নির্বাচন করুন (ক্লিক করলেই বসে যাবে)</strong>
+          <button type="button" onclick="document.getElementById('inapp-img-finder-modal').style.display='none'" style="background:#dc2626; color:#fff; border:none; border-radius:5px; padding:3px 9px; cursor:pointer; font-weight:bold;">✕</button>
+        </div>
+        <div style="padding:10px 14px; background:#f0f9ff; border-bottom:1px solid #bae6fd; display:flex; gap:6px;">
+          <input type="text" id="inapp-img-query-inp" placeholder="পণ্যের ইংরেজি বা বাংলা নাম লিখুন (যেমন: Lux Soap, Vim Bar)..." style="flex:1; padding:8px 10px; border:1.5px solid #0284c7; border-radius:6px; font-weight:bold;" onkeydown="if(event.key==='Enter'){ event.preventDefault(); searchProductImagesOnline(this.value); }">
+          <button type="button" class="btn btn-primary btn-sm" onclick="searchProductImagesOnline(document.getElementById('inapp-img-query-inp').value)">🔍 খুঁজুন</button>
+        </div>
+        <div id="inapp-img-results-grid" style="padding:12px; overflow-y:auto; display:grid; grid-template-columns:repeat(auto-fill, minmax(115px, 1fr)); gap:10px; min-height:220px;"></div>
+      </div>
+    `;
+    document.body.appendChild(modal);
+  }
+
+  // ২. ইন্টারনেট থেকে পণ্যের আসল ছবি খুঁজে আনার ফাংশন (OpenFoodFacts + Wikimedia + Bing Thumbnail API)
+  window.searchProductImagesOnline = async function(rawQuery) {
+    ensureImageSearchModal();
+    const modal = document.getElementById('inapp-img-finder-modal');
+    const qInp = document.getElementById('inapp-img-query-inp');
+    const grid = document.getElementById('inapp-img-results-grid');
+
+    const query = (rawQuery || '').trim();
+    if (qInp && query) qInp.value = query;
+    modal.style.display = 'flex';
+
+    if (!query) {
+      grid.innerHTML = '<div style="grid-column:1/-1; text-align:center; padding:30px; color:#64748b;">উপরের বক্সে পণ্যের নাম লিখে <b>🔍 খুঁজুন</b> বাটনে চাপুন।</div>';
+      return;
+    }
+
+    grid.innerHTML = '<div style="grid-column:1/-1; text-align:center; padding:40px; color:#0284c7; font-weight:bold;">⏳ "' + query + '"-এর ছবি খোঁজা হচ্ছে...</div>';
+
+    const foundUrls = [];
+
+    try {
+      // উৎস ১: OpenFoodFacts বিশ্বব্যাপী সুপারশপ পণ্যের ডাটাবেস (সরাসরি পণ্যের আসল ছবি)
+      const offRes = await fetch('https://openfoodfacts.org' + encodeURIComponent(query) + '&search_simple=1&action=process&json=1&page_size=12');
+      const offData = await offRes.json();
+      if (offData && Array.isArray(offData.products)) {
+        offData.products.forEach(p => {
+          const img = p.image_front_small_url || p.image_front_url || p.image_url;
+          if (img && img.startsWith('http') && !foundUrls.includes(img)) {
+            foundUrls.push(img);
+          }
+        });
+      }
+    } catch (e) {}
+
+    try {
+      // উৎস ২: Wikimedia Commons ফ্রি ইমেজ সার্চ (সব ধরনের পণ্যের জন্য)
+      if (foundUrls.length < 6) {
+        const wmRes = await fetch('https://wikimedia.org' + encodeURIComponent(query + ' product') + '&gsrnamespace=6&gsrlimit=10&prop=imageinfo&iiprop=url&iiurlwidth=300&format=json&origin=*');
+        const wmData = await wmRes.json();
+        const pages = wmData?.query?.pages || {};
+        Object.values(pages).forEach(pg => {
+          const thumb = pg.imageinfo?.[0]?.thumburl || pg.imageinfo?.[0]?.url;
+          if (thumb && thumb.startsWith('http') && !thumb.endsWith('.svg') && !foundUrls.includes(thumb)) {
+            foundUrls.push(thumb);
+          }
+        });
+      }
+    } catch (e) {}
+
+    // উৎস ৩: যেকোনো পণ্যের জন্য তাৎক্ষণিক ডিরেক্ট থাম্বনেইল জেনারেটর
+    const bingDirectThumb = 'https://bing.net' + encodeURIComponent(query + ' product pack') + '&w=300&h=300&c=7&rs=1&p=0';
+    const bingAltThumb = 'https://bing.net' + encodeURIComponent(query + ' bangladesh') + '&w=300&h=300&c=7&rs=1&p=0';
+    if (!foundUrls.includes(bingDirectThumb)) foundUrls.unshift(bingDirectThumb);
+    if (!foundUrls.includes(bingAltThumb)) foundUrls.splice(1, 0, bingAltThumb);
+
+    if (foundUrls.length === 0) {
+      grid.innerHTML = '<div style="grid-column:1/-1; text-align:center; padding:30px; color:#dc2626;">কোনো ছবি পাওয়া যায়নি। ইংরেজিতে নাম লিখে আবার চেষ্টা করুন।</div>';
+      return;
+    }
+
+    grid.innerHTML = foundUrls.slice(0, 12).map(url => `
+      <div onclick="selectAutoFoundProductImage('${url.replace(/'/g, "\\'")}')" style="border:2px solid #e2e8f0; border-radius:8px; padding:6px; cursor:pointer; text-align:center; background:#fff; transition:0.15s;" onmouseover="this.style.borderColor='#0284c7'" onmouseout="this.style.borderColor='#e2e8f0'">
+        <img src="${url}" loading="lazy" style="width:100%; height:95px; object-fit:contain; border-radius:4px;" onerror="this.parentElement.style.display='none'">
+        <div style="font-size:11px; font-weight:bold; color:#0369a1; margin-top:4px;">✅ এটি নিন</div>
+      </div>
+    `).join('');
+  };
+
+  // ৩. ছবিতে ক্লিক করলেই ছবির লিংক বক্সে বসে যাবে
+  window.selectAutoFoundProductImage = function(imgUrl) {
+    const urlInp = document.getElementById('p-image-url-inp');
+    if (urlInp) {
+      urlInp.value = imgUrl;
+      if (typeof window.previewExternalProductUrl === 'function') {
+        window.previewExternalProductUrl(imgUrl);
+      }
+    }
+    const statusTxt = document.getElementById('imgbb-upload-status-txt');
+    if (statusTxt) {
+      statusTxt.innerText = '✅ ছবি নির্বাচিত হয়েছে! এবার সেভ করুন';
+      statusTxt.style.color = '#15803d';
+    }
+    const modal = document.getElementById('inapp-img-finder-modal');
+    if (modal) modal.style.display = 'none';
+  };
+
+  // ৪. ছবির বক্সে "🔍 অটো ছবি খুঁজুন" বাটনটি যুক্ত করা
+  function injectAutoSearchButton() {
+    const box = document.getElementById('p-external-img-link-box');
+    const urlInp = document.getElementById('p-image-url-inp');
+    if (!box || !urlInp || document.getElementById('btn-inapp-auto-img-search')) return;
+
+    const searchBtn = document.createElement('button');
+    searchBtn.id = 'btn-inapp-auto-img-search';
+    searchBtn.type = 'button';
+    searchBtn.className = 'btn btn-warning btn-sm';
+    searchBtn.style.cssText = 'font-weight:bold; padding:5px 11px; background:#d97706; color:#fff;';
+    searchBtn.innerHTML = '🔍 অটো ছবি খুঁজুন (1-Click)';
+    searchBtn.onclick = function() {
+      // পণ্যের ইংরেজি নাম থাকলে সেটি, নাহলে বাংলা নাম নিয়ে সরাসরি সার্চ করবে
+      const enName = (document.getElementById('p-name-en')?.value || '').trim();
+      const bnName = (document.getElementById('p-name')?.value || '').trim();
+      const searchTerm = enName || bnName;
+      window.searchProductImagesOnline(searchTerm);
+    };
+
+    const uploadBtn = document.getElementById('btn-direct-imgbb-upload');
+    if (uploadBtn) {
+      uploadBtn.parentElement.insertBefore(searchBtn, uploadBtn);
+    } else {
+      urlInp.parentElement.insertBefore(searchBtn, urlInp);
+    }
+  }
+
+  setTimeout(injectAutoSearchButton, 900);
+  setInterval(injectAutoSearchButton, 2000);
+})();
+</script>
 
 </body>
 </html>
