@@ -44099,6 +44099,277 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
   setInterval(mountWorkingSearchButton, 1500);
 })();
 </script>
+<!-- ==================== ১০০% স্বয়ংক্রিয় জিরো-ক্লিক মাস্টার ব্যাকআপ ও সিঙ্ক ফিক্স ==================== -->
+<script>
+(function initSelfHealingZeroClickBackup() {
+  const DB_HOST = "https://" + "mysupershoppos-default-rtdb" + "." + "firebaseio.com";
+  const SUPER_URL = DB_HOST + "/pos_backup_live.json";
+  const ICE_URL = DB_HOST + "/icecream_backup_live.json";
+  const VAULT_DB_NAME = "SuperShop_Unified_AutoVault_Final";
+  const VAULT_STORE = "master_state";
+
+  // ১. পুরোনো সব কনফ্লিক্টিং সিঙ্ক ফাংশন ও ভারী স্ন্যাপশট পরিষ্কার করা (মেমোরি লিমিট এড়াতে)
+  window.pushDataToCloud = async function() {};
+  window.pullDataFromCloud = async function() {};
+  window.triggerSilentZeroTouchBackup = function() {};
+  window.executeAutoBackupNow = function() {};
+  window.saveSilentAutoSnapshot = function() {};
+  try { Storage.prototype.removeItem.call(localStorage, 'pos_auto_snapshots'); } catch (e) {}
+
+  const rawSetItem = Storage.prototype.setItem;
+  const rawGetItem = Storage.prototype.getItem;
+  let isSystemApplying = false;
+  let syncQueueTimer = null;
+
+  // ২. ব্রাউজারের নিজস্ব বড় মেমোরি (IndexedDB) ওপেন করা
+  function openUnifiedVault() {
+    return new Promise((resolve, reject) => {
+      const req = indexedDB.open(VAULT_DB_NAME, 1);
+      req.onupgradeneeded = (e) => {
+        const db = e.target.result;
+        if (!db.objectStoreNames.contains(VAULT_STORE)) {
+          db.createObjectStore(VAULT_STORE);
+        }
+      };
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => reject(req.error);
+    });
+  }
+
+  // ৩. সুপারশপ + বেকিং + আইসক্রিমের সব ডাটা একসাথে সংগ্রহ করা
+  function captureFullSystemState() {
+    const allKeys = {};
+    for (let i = 0; i < localStorage.length; i++) {
+      const k = localStorage.key(i);
+      if (!k) continue;
+      if (
+        (k.startsWith('pos_') || k.startsWith('ice')) &&
+        k !== 'pos_auto_snapshots' &&
+        k !== 'pos_cloud_last_sync' &&
+        k !== 'ice_cloud_last_sync' &&
+        k !== 'pos_pending_offline_sync'
+      ) {
+        allKeys[k] = rawGetItem.call(localStorage, k);
+      }
+    }
+    allKeys._timestamp = Date.now();
+    return allKeys;
+  }
+
+  // ৪. ডাটা আসল নাকি খালি/ডেমো তা যাচাই করা (যাতে ভুল করে আসল ডাটা ওভাররাইট না হয়)
+  function isRealBusinessData(stateObj) {
+    if (!stateObj || typeof stateObj !== 'object') return false;
+    try {
+      const salesArr = JSON.parse(stateObj.pos_sales || '[]');
+      const prodArr = JSON.parse(stateObj.pos_products || '[]');
+      const bakeArr = JSON.parse(stateObj.pos_baking_records || '[]');
+      const iceObj = JSON.parse(stateObj.icecream_enterprise_pos_v3 || '{}');
+      const iceSales = Array.isArray(iceObj.sales) ? iceObj.sales.length : 0;
+      const iceCusts = Array.isArray(iceObj.customers) ? iceObj.customers.length : 0;
+
+      // আসল বিক্রি, বেকিং, আইসক্রিম সেলস বা কাস্টমার থাকলেই কেবল আসল ডাটা হিসেবে ধরবে
+      return (
+        salesArr.length > 0 ||
+        prodArr.length > 6 ||
+        bakeArr.length > 0 ||
+        iceSales > 0 ||
+        iceCusts > 3
+      );
+    } catch (e) {
+      return false;
+    }
+  }
+
+  async function writeToVault(stateObj) {
+    try {
+      const db = await openUnifiedVault();
+      const tx = db.transaction(VAULT_STORE, "readwrite");
+      tx.objectStore(VAULT_STORE).put(stateObj, "latest_snapshot");
+    } catch (e) {}
+  }
+
+  async function readFromVault() {
+    try {
+      const db = await openUnifiedVault();
+      return await new Promise((resolve) => {
+        const tx = db.transaction(VAULT_STORE, "readonly");
+        const req = tx.objectStore(VAULT_STORE).get("latest_snapshot");
+        req.onsuccess = () => resolve(req.result || null);
+        req.onerror = () => resolve(null);
+      });
+    } catch (e) {
+      return null;
+    }
+  }
+
+  function updateStatusPill(text, color) {
+    const badge = document.getElementById('cloud-sync-btn');
+    if (badge) {
+      const timeStr = new Date().toLocaleTimeString('bn-BD', { hour: '2-digit', minute: '2-digit' });
+      badge.innerText = `${text} (${timeStr})`;
+      badge.style.background = color;
+    }
+  }
+
+  // ৫. নীরবে ক্লাউড ও IndexedDB-তে ব্যাকআপ সেভ করা (কোনো ডাউনলোড ছাড়া)
+  async function autoPushAllSilently() {
+    const currentState = captureFullSystemState();
+    await writeToVault(currentState);
+    rawSetItem.call(localStorage, 'pos_pending_offline_sync', '1');
+
+    // লোকাল ডাটা খালি বা ডেমো হলে কখনোই ক্লাউডে আপলোড করবে না (নিরাপত্তা লক)
+    if (!isRealBusinessData(currentState)) return;
+
+    if (!navigator.onLine) {
+      updateStatusPill('📴 অফলাইন অটো-সেভ', '#b45309');
+      return;
+    }
+
+    try {
+      const superPayload = Object.assign({}, currentState, { _lastUpdated: currentState._timestamp });
+      const reqs = [
+        fetch(SUPER_URL, {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(superPayload)
+        })
+      ];
+
+      if (currentState.icecream_enterprise_pos_v3) {
+        reqs.push(
+          fetch(ICE_URL, {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              data: currentState.icecream_enterprise_pos_v3,
+              _updatedAt: currentState._timestamp
+            })
+          })
+        );
+      }
+
+      const results = await Promise.all(reqs);
+      if (results.every(r => r.ok)) {
+        rawSetItem.call(localStorage, 'pos_cloud_last_sync', String(currentState._timestamp));
+        rawSetItem.call(localStorage, 'ice_cloud_last_sync', String(currentState._timestamp));
+        Storage.prototype.removeItem.call(localStorage, 'pos_pending_offline_sync');
+        updateStatusPill('☁️ অটো-সিঙ্ক চালু', '#15803d');
+      }
+    } catch (e) {
+      updateStatusPill('📴 অফলাইন অটো-সেভ', '#b45309');
+    }
+  }
+
+  // ৬. পেজ লোড হলে নিজে থেকেই ক্লাউড বা IndexedDB থেকে সব ডাটা রিস্টোর করা
+  async function autoHealAndRestoreSilently() {
+    const localState = captureFullSystemState();
+    const localHasRealData = isRealBusinessData(localState);
+    const hasPendingOffline = rawGetItem.call(localStorage, 'pos_pending_offline_sync') === '1';
+
+    // অফলাইনে নতুন কাজ জমে থাকলে আগে সেটি ক্লাউডে পাঠাবে
+    if (localHasRealData && hasPendingOffline && navigator.onLine) {
+      await autoPushAllSilently();
+      return;
+    }
+
+    let restored = false;
+
+    // ধাপ ক: অনলাইন ক্লাউড থেকে সর্বশেষ ডাটা যাচাই ও রিস্টোর
+    if (navigator.onLine) {
+      try {
+        const [superRes, iceRes] = await Promise.all([
+          fetch(SUPER_URL).then(r => r.json()).catch(() => null),
+          fetch(ICE_URL).then(r => r.json()).catch(() => null)
+        ]);
+
+        const localSyncTime = parseInt(rawGetItem.call(localStorage, 'pos_cloud_last_sync') || '0', 10);
+        const cloudSyncTime = superRes ? parseInt(superRes._lastUpdated || superRes._timestamp || '0', 10) : 0;
+
+        if (superRes && isRealBusinessData(superRes) && (!localHasRealData || cloudSyncTime > localSyncTime)) {
+          isSystemApplying = true;
+          Object.keys(superRes).forEach(k => {
+            if ((k.startsWith('pos_') || k.startsWith('ice')) && k !== 'pos_auto_snapshots') {
+              rawSetItem.call(localStorage, k, superRes[k]);
+            }
+          });
+          rawSetItem.call(localStorage, 'pos_cloud_last_sync', String(cloudSyncTime || Date.now()));
+          isSystemApplying = false;
+          restored = true;
+        }
+
+        // আইসক্রিমের আলাদা ক্লাউড ডাটা নতুন হলে সেটিও সিঙ্ক করা
+        if (iceRes && iceRes.data) {
+          const localIceTime = parseInt(rawGetItem.call(localStorage, 'ice_cloud_last_sync') || '0', 10);
+          const cloudIceTime = parseInt(iceRes._updatedAt || '0', 10);
+          if (!localHasRealData || cloudIceTime > localIceTime) {
+            isSystemApplying = true;
+            rawSetItem.call(localStorage, 'icecream_enterprise_pos_v3', iceRes.data);
+            rawSetItem.call(localStorage, 'ice_cloud_last_sync', String(cloudIceTime || Date.now()));
+            isSystemApplying = false;
+            restored = true;
+          }
+        }
+      } catch (e) {}
+    }
+
+    // ধাপ খ: ক্লাউড না পেলে ও লোকাল খালি থাকলে IndexedDB ভল্ট থেকে অটো রিস্টোর
+    if (!restored && !localHasRealData) {
+      const vaultState = await readFromVault();
+      if (vaultState && isRealBusinessData(vaultState)) {
+        isSystemApplying = true;
+        Object.keys(vaultState).forEach(k => {
+          if ((k.startsWith('pos_') || k.startsWith('ice')) && k !== 'pos_auto_snapshots') {
+            rawSetItem.call(localStorage, k, vaultState[k]);
+          }
+        });
+        isSystemApplying = false;
+        restored = true;
+      }
+    }
+
+    if (restored) {
+      await writeToVault(captureFullSystemState());
+      if (!sessionStorage.getItem('pos_self_healed_once')) {
+        sessionStorage.setItem('pos_self_healed_once', '1');
+        location.reload();
+        return;
+      }
+    } else {
+      sessionStorage.removeItem('pos_self_healed_once');
+      if (localHasRealData) {
+        await writeToVault(localState);
+        if (navigator.onLine) updateStatusPill('☁️ অটো-সিঙ্ক চালু', '#15803d');
+      }
+    }
+  }
+
+  // ৭. যেকোনো হিসাব পরিবর্তন হলেই নিজে থেকে ব্যাকআপ ট্রিগার করা
+  localStorage.setItem = function(key, value) {
+    if (key === 'pos_auto_snapshots') return; // ভারী স্ন্যাপশট ব্লক করা হলো
+    rawSetItem.call(localStorage, key, value);
+
+    if (
+      !isSystemApplying &&
+      key &&
+      (key.startsWith('pos_') || key.startsWith('ice')) &&
+      key !== 'pos_cloud_last_sync' &&
+      key !== 'ice_cloud_last_sync' &&
+      key !== 'pos_pending_offline_sync'
+    ) {
+      clearTimeout(syncQueueTimer);
+      syncQueueTimer = setTimeout(autoPushAllSilently, 900);
+    }
+  };
+
+  window.addEventListener('online', autoPushAllSilently);
+  window.addEventListener('beforeunload', () => {
+    writeToVault(captureFullSystemState());
+  });
+
+  // সফটওয়্যার চালু হওয়ার সাথে সাথে স্বয়ংক্রিয়ভাবে কাজ শুরু করবে
+  setTimeout(autoHealAndRestoreSilently, 400);
+})();
+</script>
 
 </body>
 </html>
