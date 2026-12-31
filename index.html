@@ -49547,6 +49547,223 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
   setInterval(cleanExtraBadges, 1000);
 })();
 </script>
+<!-- ==================== কেক ক্যাটালগ ও কেক বিক্রি ফর্ম ইউনিফাইড সিঙ্ক ==================== -->
+<script>
+(function syncCakeCatalogWithOrderForm() {
+  // ১. কাস্টমার পোর্টালের কেক ক্যাটালগ থেকে সব ফ্লেভার, ওজন ও মূল্য সংগ্রহ করা
+  function getUnifiedCakeCatalogData() {
+    const possibleKeys = [
+      'pos_cake_catalog',
+      'cake_catalog',
+      'pos_online_cake_catalog',
+      'baking_cake_catalog'
+    ];
+
+    let catalogList = [];
+    for (let k of possibleKeys) {
+      try {
+        const raw = localStorage.getItem(k);
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          if (Array.isArray(parsed) && parsed.length > 0) {
+            catalogList = parsed;
+            break;
+          }
+        }
+      } catch (e) {}
+    }
+
+    // ক্যাটালগ থেকে না পেলে কেক ক্যাটাগরির প্রোডাক্ট থেকে নেওয়া
+    if (catalogList.length === 0) {
+      try {
+        const prods = JSON.parse(localStorage.getItem('pos_products') || '[]');
+        prods.forEach(p => {
+          const cat = (p.category || '').toLowerCase();
+          if (cat.includes('cake') || cat.includes('কেক') || cat.includes('baking') || cat.includes('বেকিং')) {
+            catalogList.push({
+              name: p.name,
+              flavor: p.name,
+              weight: p.weight || '1',
+              price: Number(p.sellPrice || p.price || 0)
+            });
+          }
+        });
+      } catch (e) {}
+    }
+
+    return catalogList;
+  }
+
+  // ২. কেক বিক্রি / কাস্টম অর্ডার ফর্মের ফ্লেভার ও ওজন ইনপুট/ড্রপডাউন আপডেট করা
+  function syncCatalogToBakingOrderForm() {
+    const catalog = getUnifiedCakeCatalogData();
+    if (!catalog || catalog.length === 0) return;
+
+    // ফর্মের ফ্লেভার ও ওজন ইনপুট ফিল্ডগুলো খুঁজে বের করা
+    const flavorInputs = document.querySelectorAll(
+      '#baking-flavor, #cake-flavor, #custom-cake-flavor, input[placeholder*="ফ্লেভার"], input[placeholder*="কেকের নাম"], select[id*="flavor"]'
+    );
+    const weightInputs = document.querySelectorAll(
+      '#baking-weight, #cake-weight, #custom-cake-weight, input[placeholder*="পাউন্ড"], input[placeholder*="ওজন"], select[id*="weight"], select[id*="pound"]'
+    );
+
+    // ইউনিক ফ্লেভার ও ওজন লিস্ট তৈরি করা
+    const uniqueFlavors = [...new Set(catalog.map(item => (item.flavor || item.name || '').trim()).filter(Boolean))];
+    const uniqueWeights = [...new Set(catalog.map(item => String(item.weight || item.pound || '1').trim()).filter(Boolean))];
+
+    // ফ্লেভার ফিল্ডে Datalist / Dropdown যুক্ত করা
+    if (uniqueFlavors.length > 0) {
+      let flavorDatalist = document.getElementById('unified-cake-flavor-list');
+      if (!flavorDatalist) {
+        flavorDatalist = document.createElement('datalist');
+        flavorDatalist.id = 'unified-cake-flavor-list';
+        document.body.appendChild(flavorDatalist);
+      }
+      flavorDatalist.innerHTML = uniqueFlavors.map(f => `<option value="${f}">`).join('');
+
+      flavorInputs.forEach(el => {
+        if (el.tagName === 'SELECT') {
+          const currentVal = el.value;
+          el.innerHTML = '<option value="">-- কেকের ফ্লেভার বেছে নিন --</option>' +
+            uniqueFlavors.map(f => `<option value="${f}">${f}</option>`).join('');
+          if (currentVal) el.value = currentVal;
+        } else {
+          el.setAttribute('list', 'unified-cake-flavor-list');
+          el.setAttribute('autocomplete', 'off');
+        }
+      });
+    }
+
+    // ওজন (পাউন্ড) ফিল্ডে Datalist / Dropdown যুক্ত করা
+    if (uniqueWeights.length > 0) {
+      let weightDatalist = document.getElementById('unified-cake-weight-list');
+      if (!weightDatalist) {
+        weightDatalist = document.createElement('datalist');
+        weightDatalist.id = 'unified-cake-weight-list';
+        document.body.appendChild(weightDatalist);
+      }
+      weightDatalist.innerHTML = uniqueWeights.map(w => `<option value="${w}">`).join('');
+
+      weightInputs.forEach(el => {
+        if (el.tagName === 'SELECT') {
+          const currentVal = el.value;
+          el.innerHTML = '<option value="">-- ওজন (পাউন্ড) --</option>' +
+            uniqueWeights.map(w => `<option value="${w}">${w} পাউন্ড</option>`).join('');
+          if (currentVal) el.value = currentVal;
+        } else {
+          el.setAttribute('list', 'unified-cake-weight-list');
+          el.setAttribute('autocomplete', 'off');
+        }
+      });
+    }
+
+    // ৩. ফ্লেভার ও পাউন্ড সিলেক্ট করলে ক্যাটালগ অনুযায়ী অটোমেটিক মূল্য বসিয়ে দেওয়া
+    function autoCalculateCatalogPrice() {
+      const fInput = flavorInputs[0];
+      const wInput = weightInputs[0];
+      const priceInput = document.querySelector(
+        '#baking-price, #cake-price, #custom-cake-price, #baking-total, input[placeholder*="মূল্য"], input[placeholder*="দাম"]'
+      );
+
+      if (!fInput || !priceInput) return;
+
+      const selectedFlavor = (fInput.value || '').trim().toLowerCase();
+      const selectedWeight = wInput ? parseFloat(wInput.value) || 1 : 1;
+
+      if (!selectedFlavor) return;
+
+      // ক্যাটালগে হুবহু ফ্লেভার ও ওজন খোঁজা
+      let exactMatch = catalog.find(item => {
+        const itemFlavor = (item.flavor || item.name || '').trim().toLowerCase();
+        const itemWeight = parseFloat(item.weight || item.pound || 1);
+        return itemFlavor === selectedFlavor && itemWeight === selectedWeight;
+      });
+
+      if (exactMatch && Number(exactMatch.price) > 0) {
+        priceInput.value = Number(exactMatch.price);
+        priceInput.dispatchEvent(new Event('input', { bubbles: true }));
+        priceInput.dispatchEvent(new Event('change', { bubbles: true }));
+        return;
+      }
+
+      // হুবহু ওজন না মিললে প্রতি পাউন্ডের দাম অনুযায়ী হিসাব করা
+      let flavorMatch = catalog.find(item => {
+        const itemFlavor = (item.flavor || item.name || '').trim().toLowerCase();
+        return itemFlavor === selectedFlavor && Number(item.price) > 0;
+      });
+
+      if (flavorMatch) {
+        const baseWeight = parseFloat(flavorMatch.weight || flavorMatch.pound || 1) || 1;
+        const perPoundRate = Number(flavorMatch.price) / baseWeight;
+        priceInput.value = Math.round(perPoundRate * selectedWeight);
+        priceInput.dispatchEvent(new Event('input', { bubbles: true }));
+        priceInput.dispatchEvent(new Event('change', { bubbles: true }));
+      }
+    }
+
+    flavorInputs.forEach(el => {
+      if (!el.dataset.catalogBound) {
+        el.dataset.catalogBound = '1';
+        el.addEventListener('change', autoCalculateCatalogPrice);
+        el.addEventListener('input', autoCalculateCatalogPrice);
+      }
+    });
+
+    weightInputs.forEach(el => {
+      if (!el.dataset.catalogBound) {
+        el.dataset.catalogBound = '1';
+        el.addEventListener('change', autoCalculateCatalogPrice);
+        el.addEventListener('input', autoCalculateCatalogPrice);
+      }
+    });
+  }
+
+  // পেজ লোড হওয়ার পর এবং প্রতি ২ সেকেন্ড পরপর সিঙ্ক সচল রাখা
+  setTimeout(syncCatalogToBakingOrderForm, 1000);
+  setInterval(syncCatalogToBakingOrderForm, 2000);
+})();
+</script>
+<!-- ==================== বাটন কাঁপা ও ডুপ্লিকেট ব্যাজ ইনস্ট্যান্ট ফিক্স ==================== -->
+<style>
+  /* মেনুবার ও বাটনের লেআউট ফিক্সড রাখা যাতে লোড হওয়ার সময় বাটন না সরে */
+  #cloud-sync-btn {
+    white-space: nowrap !important;
+    flex-shrink: 0 !important;
+  }
+  /* নিচের মেনুবারে যদি কোনো ডুপ্লিকেট সিঙ্ক ব্যাজ তৈরি হয় তবে শুরুতেই লুকিয়ে রাখা */
+  nav button[id*="sync"]:not(#cloud-sync-btn),
+  nav span[id*="sync"]:not(#cloud-sync-btn),
+  .nav-tabs button[id*="backup"],
+  .nav-tabs span[id*="backup"] {
+    display: none !important;
+  }
+</style>
+
+<script>
+(function instantLockNavbarAndRemoveDuplicate() {
+  function removeExtraSyncElement() {
+    const mainBadge = document.getElementById('cloud-sync-btn');
+    const candidates = document.querySelectorAll('button, span, div');
+
+    for (let i = 0; i < candidates.length; i++) {
+      const el = candidates[i];
+      if (el === mainBadge) continue;
+      if (el.children.length === 0 && el.textContent && el.textContent.indexOf('অটো-ব্যাকআপ চালু') !== -1) {
+        // হাইড করার বদলে সরাসরি মুছে ফেলা যাতে বাটনগুলোর জায়গা নষ্ট না হয়
+        el.remove();
+      }
+    }
+  }
+
+  // পেজ লোড হওয়ার সাথে সাথে এবং DOM-এ নতুন কিছু যোগ হওয়ামাত্র (০ মিলিসেকেন্ডে) ডুপ্লিকেট মুছে ফেলা
+  removeExtraSyncElement();
+  const observer = new MutationObserver(removeExtraSyncElement);
+  observer.observe(document.documentElement, { childList: true, subtree: true });
+
+  // ৫ সেকেন্ড পর অপ্রয়োজনীয় অবজারভার বন্ধ করে ব্রাউজার হালকা রাখা
+  setTimeout(() => observer.disconnect(), 5000);
+})();
+</script>
 
 </body>
 </html>
