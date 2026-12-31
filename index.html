@@ -49092,6 +49092,414 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
   setTimeout(restoreProductsFromPermanentVault, 400);
 })();
 </script>
+<!-- ==================== ইউনিফাইড মাস্টার ব্যাকআপ, ক্লাউড সিঙ্ক ও রিস্টোর ফিক্স (v3.0 Final) ==================== -->
+<script>
+(function initUnifiedMasterBackupAndSyncSystem() {
+  const DB_URL = "https://firebaseio.com";
+  const IDB_NAME = "SuperShop_Unified_Vault_Final";
+  const STORE_NAME = "master_store";
+  const qStr = window.location.search.toLowerCase();
+
+  // কাস্টমার বা দোকানদার পোর্টাল মোড শনাক্ত করা
+  const isPublicPortal = (
+    qStr.indexOf('order') !== -1 ||
+    qStr.indexOf('shop') !== -1 ||
+    Boolean(sessionStorage.getItem('pos_co_logged_phone')) ||
+    Boolean(sessionStorage.getItem('ice_shop_portal_cust_id'))
+  );
+
+  // ১. পুরনো সব কনফ্লিক্টিং সিঙ্ক ফাংশন সম্পূর্ণ নিষ্ক্রিয় করা
+  window.pushDataToCloud = async function() {};
+  window.pullDataFromCloud = async function() {};
+  window.triggerSilentZeroTouchBackup = function() {};
+  window.executeAutoBackupNow = function() {};
+  window.runAutomaticFileBackupIfDue = function() {};
+
+  const nativeSetItem = Storage.prototype.setItem;
+  const nativeRemoveItem = Storage.prototype.removeItem;
+  let isInternalSyncing = false;
+  let syncDebounceTimer = null;
+
+  // ২. IndexedDB অফলাইন ভল্ট (ব্রাউজার ক্যাশ পরিষ্কার করলেও ডাটা সুরক্ষিত রাখতে)
+  function openUnifiedVault() {
+    return new Promise((resolve, reject) => {
+      const req = indexedDB.open(IDB_NAME, 1);
+      req.onupgradeneeded = (e) => {
+        const db = e.target.result;
+        if (!db.objectStoreNames.contains(STORE_NAME)) {
+          db.createObjectStore(STORE_NAME);
+        }
+      };
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => reject(req.error);
+    });
+  }
+
+  async function saveSnapshotToVault(dataObj) {
+    try {
+      const db = await openUnifiedVault();
+      const tx = db.transaction(STORE_NAME, "readwrite");
+      tx.objectStore(STORE_NAME).put(dataObj, "latest_snapshot");
+    } catch (e) {}
+  }
+
+  async function loadSnapshotFromVault() {
+    try {
+      const db = await openUnifiedVault();
+      return await new Promise((resolve) => {
+        const tx = db.transaction(STORE_NAME, "readonly");
+        const req = tx.objectStore(STORE_NAME).get("latest_snapshot");
+        req.onsuccess = () => resolve(req.result || null);
+        req.onerror = () => resolve(null);
+      });
+    } catch (e) {
+      return null;
+    }
+  }
+
+  // ৩. সফটওয়্যারের সকল ডাটা (POS + আইসক্রিম + বেকিং) ডাইনামিকভাবে সংগ্রহ করা
+  function collectAllSoftwareKeys() {
+    const payload = {
+      _metaVersion: "3.0-Unified",
+      _lastUpdated: Date.now(),
+      _savedDateBn: new Date().toLocaleString('bn-BD')
+    };
+
+    for (let i = 0; i < localStorage.length; i++) {
+      const k = localStorage.key(i);
+      if (!k) continue;
+      // টেম্পোরারি সিঙ্ক ফ্ল্যাগ বাদে সব POS ও IceCream ডাটা সংগ্রহ
+      if ((k.startsWith('pos_') || k.startsWith('ice')) &&
+          k !== 'pos_cloud_last_sync' &&
+          k !== 'pos_pending_offline_sync' &&
+          k !== 'pos_auto_snapshots') {
+        payload[k] = localStorage.getItem(k);
+      }
+    }
+    return payload;
+  }
+
+  // ৪. ম্যানুয়াল ব্যাকআপ ডাউনলোড (১০০% সম্পূর্ণ ডাটা সহ)
+  window.exportBackup = function() {
+    try {
+      const fullData = collectAllSoftwareKeys();
+      const jsonStr = JSON.stringify(fullData, null, 2);
+      const blob = new Blob([jsonStr], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = 'Complete_POS_IceCream_Backup_' + new Date().toISOString().slice(0, 10) + '.json';
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+
+      const nowStr = new Date().toLocaleString('bn-BD');
+      nativeSetItem.call(localStorage, 'pos_last_backup_iso', new Date().toISOString().split('T')[0]);
+      nativeSetItem.call(localStorage, 'pos_last_backup_datetime', nowStr);
+      alert('✅ সম্পূর্ণ ডাটা ব্যাকআপ (সুপারশপ + বেকিং + আইসক্রিম ডিস্ট্রিবিউশন) সফলভাবে ডাউনলোড হয়েছে!');
+    } catch (err) {
+      alert('❌ ব্যাকআপ তৈরিতে সমস্যা হয়েছে: ' + err.message);
+    }
+  };
+
+  // ৫. ম্যানুয়াল ডাটা রিস্টোর (ভ্যালিডেশন ও সব নতুন ফিচারের ডাটা রিস্টোরসহ)
+  window.importBackup = function(e) {
+    const file = e.target?.files?.[0];
+    if (!file) return;
+
+    const reader = new FileReader();
+    reader.onload = async function(evt) {
+      try {
+        const parsed = JSON.parse(evt.target.result);
+        if (!parsed || typeof parsed !== 'object') {
+          throw new Error('ফাইলটি সঠিক JSON ফরম্যাটে নেই!');
+        }
+
+        // ব্যাকআপ ফাইলে আসল ডাটা আছে কি না তা যাচাই করা
+        const keys = Object.keys(parsed);
+        const hasValidPOS = keys.some(k => k.startsWith('pos_') || k.startsWith('ice')) || parsed.products || parsed.sales;
+        if (!hasValidPOS) {
+          alert('❌ এটি সঠিক POS ব্যাকআপ ফাইল নয়!');
+          e.target.value = '';
+          return;
+        }
+
+        if (!confirm('⚠️ আপনি কি নিশ্চিত এই ব্যাকআপ ফাইলটি রিস্টোর করতে চান?\n(বর্তমান ব্রাউজারের সব হিসাব পরিবর্তন হয়ে ব্যাকআপ ফাইলের সব ডাটা বসে যাবে)')) {
+          e.target.value = '';
+          return;
+        }
+
+        isInternalSyncing = true;
+
+        // নতুন ভার্সনের ডাইনামিক কী রিস্টোর (যেখানে সব pos_ এবং ice কী স্ট্রিং হিসেবে আছে)
+        keys.forEach(k => {
+          if (k.startsWith('pos_') || k.startsWith('ice')) {
+            const val = typeof parsed[k] === 'string' ? parsed[k] : JSON.stringify(parsed[k]);
+            nativeSetItem.call(localStorage, k, val);
+          }
+        });
+
+        // পুরনো ভার্সনের ব্যাকআপ ফাইল হলে তার ম্যানুয়াল প্রপার্টিগুলোও রিস্টোর করা
+        const legacyMap = {
+          products: 'pos_products',
+          sales: 'pos_sales',
+          purchases: 'pos_purchases',
+          shopSettings: 'pos_settings',
+          invCounter: 'pos_inv_counter',
+          expenses: 'pos_expenses',
+          salesReturns: 'pos_sales_returns',
+          purchaseReturns: 'pos_purchase_returns',
+          customCategories: 'pos_categories',
+          savedCustomers: 'pos_saved_customers',
+          savedSuppliers: 'pos_saved_suppliers',
+          savedCompanies: 'pos_saved_companies',
+          supplierPayments: 'pos_supplier_payments',
+          purchaseOrders: 'pos_purchase_orders',
+          heldBills: 'pos_held_bills',
+          customerPointsMap: 'pos_customer_points',
+          loyaltyConfig: 'pos_loyalty_config',
+          savedCustDiscountRules: 'pos_saved_cust_discounts',
+          dailyOpeningCashMap: 'pos_daily_opening_cash',
+          bakingOpeningCashMap: 'pos_baking_opening_cash',
+          bakingRecords: 'pos_baking_records',
+          bakingCustomers: 'pos_baking_customers',
+          bakingInvCounter: 'pos_baking_inv_counter',
+          posPromoCoupons: 'pos_promo_coupons',
+          posComboOffers: 'pos_combo_offers',
+          referralConfig: 'pos_referral_config',
+          referralLogs: 'pos_referral_logs',
+          dueCollectionLogs: 'pos_due_collection_logs',
+          adminPass: 'pos_admin_pass'
+        };
+
+        Object.keys(legacyMap).forEach(prop => {
+          if (parsed[prop] !== undefined && !parsed[legacyMap[prop]]) {
+            const val = typeof parsed[prop] === 'string' ? parsed[prop] : JSON.stringify(parsed[prop]);
+            nativeSetItem.call(localStorage, legacyMap[prop], val);
+          }
+        });
+
+        const freshSnapshot = collectAllSoftwareKeys();
+        await saveSnapshotToVault(freshSnapshot);
+        nativeSetItem.call(localStorage, 'pos_cloud_last_sync', String(Date.now()));
+        nativeRemoveItem.call(localStorage, 'pos_pending_offline_sync');
+
+        // ক্লাউডেও রিস্টোর করা ডাটা আপলোড করে দেওয়া
+        if (navigator.onLine && !isPublicPortal) {
+          await fetch(`${DB_URL}/pos_backup_live.json`, {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(freshSnapshot)
+          }).catch(() => {});
+        }
+
+        isInternalSyncing = false;
+        alert('✅ সম্পূর্ণ ডাটা সফলভাবে রিস্টোর হয়েছে! সফটওয়্যার রিলোড হচ্ছে...');
+        location.reload();
+      } catch (err) {
+        isInternalSyncing = false;
+        alert('❌ ব্যাকআপ ফাইলটি ক্ষতিগ্রস্ত বা ভুল ফরম্যাটের! (' + err.message + ')');
+        e.target.value = '';
+      }
+    };
+    reader.readAsText(file);
+  };
+
+  // ৬. নিরাপদ ক্লাউড মার্জ (অফলাইনে দুই ডিভাইসে কাজ করলেও ডাটা না হারানোর জন্য)
+  function safeMergeArraysByUniqueKey(localJsonStr, cloudJsonStr, idField) {
+    try {
+      const localArr = JSON.parse(localJsonStr || '[]');
+      const cloudArr = JSON.parse(cloudJsonStr || '[]');
+      if (!Array.isArray(localArr) || !Array.isArray(cloudArr)) return cloudJsonStr;
+
+      const map = new Map();
+      cloudArr.forEach(item => {
+        if (item && item[idField] !== undefined) map.set(String(item[idField]), item);
+      });
+      localArr.forEach(item => {
+        if (item && item[idField] !== undefined) map.set(String(item[idField]), item);
+      });
+      return JSON.stringify(Array.from(map.values()));
+    } catch (e) {
+      return cloudJsonStr || localJsonStr;
+    }
+  }
+
+  // ৭. মেনুবারের স্ট্যাটাস ব্যাজ আপডেট
+  function updateSyncStatusBadge(text, bgColor, timeMs) {
+    const badge = document.getElementById('cloud-sync-btn');
+    if (!badge) return;
+    const tStr = timeMs
+      ? ' | ' + new Date(Number(timeMs)).toLocaleTimeString('bn-BD', { hour: '2-digit', minute: '2-digit' })
+      : '';
+    badge.innerText = text + tStr;
+    badge.style.background = bgColor;
+    badge.onclick = () => unifiedCloudSync(true);
+  }
+
+  // ৮. ইউনিফাইড ক্লাউড সিঙ্ক ইঞ্জিন (Push ও Pull)
+  async function unifiedCloudSync(isManual = false) {
+    // কাস্টমার বা দোকানদার পোর্টাল (?order / ?shop) থেকে কখনোই মূল ডাটাবেসে রাইট হবে না
+    if (isPublicPortal) return;
+
+    const hasOfflinePending = localStorage.getItem('pos_pending_offline_sync') === '1';
+    const isLocalEmpty = !localStorage.getItem('pos_products') && !localStorage.getItem('pos_sales');
+
+    // অফলাইনে পরিবর্তন থাকলে আগে সেগুলো ক্লাউডে পুশ করবে
+    if (hasOfflinePending && !isLocalEmpty && navigator.onLine) {
+      await pushUnifiedDataToCloud();
+      if (isManual) alert('✅ অফলাইনে করা সব হিসাব ক্লাউডে সিঙ্ক হয়েছে!');
+      return;
+    }
+
+    if (navigator.onLine) {
+      updateSyncStatusBadge('🔄 সিঙ্ক হচ্ছে...', '#0284c7');
+      try {
+        const res = await fetch(`${DB_URL}/pos_backup_live.json?t=${Date.now()}`);
+        const cloudData = await res.json();
+
+        if (cloudData && typeof cloudData === 'object' && (cloudData.pos_products || cloudData.pos_sales)) {
+          const localTime = parseInt(localStorage.getItem('pos_cloud_last_sync') || '0', 10);
+          const cloudTime = parseInt(cloudData._lastUpdated || '0', 10);
+
+          if (isLocalEmpty || cloudTime > localTime) {
+            isInternalSyncing = true;
+
+            // গুরুত্বপূর্ণ ইনভয়েস ও রেকর্ডগুলো মার্জ করে নেওয়া যাতে কোনো ডাটা না হারায়
+            if (localStorage.getItem('pos_sales') && cloudData.pos_sales) {
+              cloudData.pos_sales = safeMergeArraysByUniqueKey(localStorage.getItem('pos_sales'), cloudData.pos_sales, 'invNo');
+            }
+            if (localStorage.getItem('pos_baking_records') && cloudData.pos_baking_records) {
+              cloudData.pos_baking_records = safeMergeArraysByUniqueKey(localStorage.getItem('pos_baking_records'), cloudData.pos_baking_records, 'invNo');
+            }
+
+            Object.keys(cloudData).forEach(k => {
+              if (k.startsWith('pos_') || k.startsWith('ice')) {
+                nativeSetItem.call(localStorage, k, cloudData[k]);
+              }
+            });
+
+            nativeSetItem.call(localStorage, 'pos_cloud_last_sync', String(cloudTime || Date.now()));
+            nativeRemoveItem.call(localStorage, 'pos_pending_offline_sync');
+            await saveSnapshotToVault(cloudData);
+            isInternalSyncing = false;
+
+            updateSyncStatusBadge('☁️ অটো-ব্যাকআপ চালু', '#15803d', cloudTime);
+            if (isManual) {
+              alert('✅ ক্লাউড থেকে সর্বশেষ ডাটা আপডেট হয়েছে! পেজ রিলোড হচ্ছে...');
+              location.reload();
+            } else if (!sessionStorage.getItem('unified_reloaded_once')) {
+              sessionStorage.setItem('unified_reloaded_once', '1');
+              location.reload();
+            }
+            return;
+          }
+        } else if (!isLocalEmpty) {
+          await pushUnifiedDataToCloud();
+          return;
+        }
+        updateSyncStatusBadge('☁️ অটো-ব্যাকআপ চালু', '#15803d', localTime);
+      } catch (err) {
+        updateSyncStatusBadge('📴 অফলাইন মোড', '#b45309');
+      }
+    } else if (isLocalEmpty) {
+      // ইন্টারনেট না থাকলে ও ব্রাউজার খালি থাকলে IndexedDB ভল্ট থেকে রিস্টোর
+      const vaultData = await loadSnapshotFromVault();
+      if (vaultData && (vaultData.pos_products || vaultData.pos_sales)) {
+        isInternalSyncing = true;
+        Object.keys(vaultData).forEach(k => {
+          if (k.startsWith('pos_') || k.startsWith('ice')) {
+            nativeSetItem.call(localStorage, k, vaultData[k]);
+          }
+        });
+        isInternalSyncing = false;
+        location.reload();
+      }
+    }
+  }
+
+  async function pushUnifiedDataToCloud() {
+    if (isPublicPortal) return;
+    const payload = collectAllSoftwareKeys();
+
+    // ডাটা সাইজ ৪.৫ এমবির বেশি হলে সতর্কতা দেওয়া (৫ এমবি লিমিট এড়াতে)
+    const sizeBytes = new Blob([JSON.stringify(payload)]).size;
+    if (sizeBytes > 4500000) {
+      console.warn('Warning: Storage size nearing 5MB limit:', (sizeBytes / 1048576).toFixed(2) + ' MB');
+    }
+
+    await saveSnapshotToVault(payload);
+    nativeSetItem.call(localStorage, 'pos_pending_offline_sync', '1');
+
+    if (!navigator.onLine) {
+      updateSyncStatusBadge('📴 অফলাইন সেভ', '#b45309', payload._lastUpdated);
+      return;
+    }
+
+    updateSyncStatusBadge('⏳ সেভ হচ্ছে...', '#0284c7');
+    try {
+      const res = await fetch(`${DB_URL}/pos_backup_live.json`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload)
+      });
+
+      if (res.ok) {
+        nativeSetItem.call(localStorage, 'pos_cloud_last_sync', String(payload._lastUpdated));
+        nativeRemoveItem.call(localStorage, 'pos_pending_offline_sync');
+        updateSyncStatusBadge('☁️ অটো-ব্যাকআপ চালু', '#15803d', payload._lastUpdated);
+      }
+    } catch (e) {
+      updateSyncStatusBadge('📴 অফলাইন সেভ', '#b45309', payload._lastUpdated);
+    }
+  }
+
+  // ৯. দোকানের লোগো আপলোড করার সময় ছবি অটো-কম্প্রেস করা (যাতে localStorage ভরে না যায়)
+  window.handleLogoUpload = function(e) {
+    const file = e.target?.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = function(evt) {
+      const img = new Image();
+      img.onload = function() {
+        const canvas = document.createElement('canvas');
+        const maxW = 220;
+        const scale = Math.min(1, maxW / img.width);
+        canvas.width = img.width * scale;
+        canvas.height = img.height * scale;
+        const ctx = canvas.getContext('2d');
+        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+        // লোগোকে হালকা JPEG/PNG তে রূপান্তর
+        shopSettings.logo = canvas.toDataURL('image/png', 0.7);
+        if (typeof loadShopSettings === 'function') loadShopSettings();
+      };
+      img.src = evt.target.result;
+    };
+    reader.readAsDataURL(file);
+  };
+
+  // ১০. একক localStorage হুক (অন্য সব পুরনো হুক রিপ্লেস করে)
+  localStorage.setItem = function(key, value) {
+    nativeSetItem.call(localStorage, key, value);
+    if (!isInternalSyncing && !isPublicPortal && key && (key.startsWith('pos_') || key.startsWith('ice')) &&
+        key !== 'pos_cloud_last_sync' && key !== 'pos_pending_offline_sync') {
+      clearTimeout(syncDebounceTimer);
+      syncDebounceTimer = setTimeout(pushUnifiedDataToCloud, 900);
+    }
+  };
+
+  window.addEventListener('online', () => {
+    if (!isPublicPortal) pushUnifiedDataToCloud();
+  });
+  window.addEventListener('offline', () => {
+    updateSyncStatusBadge('📴 অফলাইন মোড', '#b45309');
+  });
+
+  // সফটওয়্যার লোড হওয়ার ১.৫ সেকেন্ড পর ইউনিফাইড সিঙ্ক চালু করা
+  setTimeout(() => unifiedCloudSync(false), 1500);
+})();
+</script>
 
 </body>
 </html>
