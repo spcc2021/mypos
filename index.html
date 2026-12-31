@@ -7148,9 +7148,12 @@ renderBakingDashboard();
                 fList.id = 'bk-flavor-list';
                 document.body.appendChild(fList);
             }
-            fList.innerHTML = flavors.map(f => `<option value="${f}">`).join('');
-            flavorInput.setAttribute('list', 'bk-flavor-list');
-            flavorInput.placeholder = 'ফ্লেভার সিলেক্ট করুন বা লিখুন...';
+            const newFHtml = flavors.map(f => `<option value="${f}">`).join('');
+            if (fList.innerHTML !== newFHtml) fList.innerHTML = newFHtml;
+            if (flavorInput.getAttribute('list') !== 'bk-flavor-list') {
+                flavorInput.setAttribute('list', 'bk-flavor-list');
+                flavorInput.placeholder = 'ফ্লেভার সিলেক্ট করুন বা লিখুন...';
+            }
         }
 
         const weightInput = document.getElementById('bk-weight');
@@ -7161,9 +7164,12 @@ renderBakingDashboard();
                 wList.id = 'bk-weight-list';
                 document.body.appendChild(wList);
             }
-            wList.innerHTML = weights.map(w => `<option value="${w}">`).join('');
-            weightInput.setAttribute('list', 'bk-weight-list');
-            weightInput.placeholder = 'পাউন্ড সিলেক্ট করুন বা লিখুন...';
+            const newWHtml = weights.map(w => `<option value="${w}">`).join('');
+            if (wList.innerHTML !== newWHtml) wList.innerHTML = newWHtml;
+            if (weightInput.getAttribute('list') !== 'bk-weight-list') {
+                weightInput.setAttribute('list', 'bk-weight-list');
+                weightInput.placeholder = 'পাউন্ড সিলেক্ট করুন বা লিখুন...';
+            }
         }
 
         document.querySelectorAll('select').forEach(sel => {
