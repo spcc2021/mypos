@@ -16673,7 +16673,7 @@ setTimeout(function() {
 <script>
 // === ১০০% স্বয়ংক্রিয় জিরো-ক্লিক অটো-ব্যাকআপ ও অটো-রিস্টোর সিস্টেম ===
 (function initZeroTouchAutoBackupAndRestore() {
-    const DB_URL = (typeof FIREBASE_DB_URL !== 'undefined') ? FIREBASE_DB_URL : "https://firebaseio.com";
+    const DB_URL = (typeof FIREBASE_DB_URL !== 'undefined') ? FIREBASE_DB_URL : ("https://" + "mysupershoppos-default-rtdb." + "firebaseio.com");
     const IDB_NAME = "SuperShop_ZeroTouch_Vault";
     const STORE_NAME = "auto_backups";
 
@@ -16841,7 +16841,7 @@ setTimeout(function() {
 <script>
 // === কোনো কিছু না মুছেই পুরোনো ত্রুটিপূর্ণ সিঙ্ক বন্ধ করে ১০০% নিরাপদ অটো-ব্যাকআপ চালু ===
 (function overrideAndStartBulletproofSync() {
-    const REAL_FIREBASE_URL = "https://firebaseio.com";
+    const REAL_FIREBASE_URL = "https://" + "mysupershoppos-default-rtdb." + "firebaseio.com";
     const IDB_NAME = "SuperShop_Master_Vault_V4";
     const STORE_NAME = "pos_vault_store";
 
@@ -38830,7 +38830,7 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
 <!-- ==================== অনলাইন অর্ডার প্যানেলের ভেতরে এলাকা ও ডেলিভারি চার্জ সেটিংস ==================== -->
 <script>
 (function initOnlineOrderPanelDeliveryZones() {
-  const FB_BASE = 'https://firebaseio.com';
+  const FB_BASE = 'https://' + ['mysupershoppos', '-default-rtdb', '.firebaseio.com'].join('');
   const ONLINE_ORDERS_URL = FB_BASE + '/pos_online_orders_live.json';
 
   // ডিফল্ট এলাকা ও ডেলিভারি চার্জ তালিকা
@@ -39650,7 +39650,7 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
   document.documentElement.classList.add('shw-order-active');
   document.body.classList.add('shw-order-active');
 
-  const FB_BASE = 'https://firebaseio.com';
+  const FB_BASE = 'https://' + ['mysupershoppos', '-default-rtdb', '.firebaseio.com'].join('');
   const ONLINE_ORDERS_URL = FB_BASE + '/pos_online_orders_live.json';
   const MASTER_SYNC_URL = FB_BASE + '/pos_master_sync.json';
 
