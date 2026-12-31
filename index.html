@@ -7220,11 +7220,13 @@ renderBakingDashboard();
         }
     }
 
-    syncAllCakeDropdowns();
+        syncAllCakeDropdowns();
     bindAutoLearnNewOptions();
-    setTimeout(() => { syncAllCakeDropdowns(); bindAutoLearnNewOptions(); }, 1000);
+    setInterval(() => {
+        syncAllCakeDropdowns();
+        bindAutoLearnNewOptions();
+    }, 1000);
 })();
-
 // === ১ম অংশ: বেকিং কাস্টমার সেভ বাটন ও তালিকা ডিজাইন ===
 window.bakingCustomers = JSON.parse(localStorage.getItem('pos_baking_customers')) || [];
 
