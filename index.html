@@ -37926,7 +37926,6 @@ setInterval(function() {
     btn.id = 'nav-btn-online-orders';
     btn.type = 'button';
     btn.className = 'nav-btn';
-    btn.setAttribute('data-keep', '1');
     btn.innerHTML = '🛵 অনলাইন অর্ডার <span id="online-order-nav-badge" style="display:none; background:#dc2626; color:#fff; font-size:11px; padding:1px 6px; border-radius:10px; margin-left:4px;">0</span>';
     btn.onclick = function() {
       if (typeof switchTab === 'function') switchTab('online-orders-tab', this);
@@ -49456,29 +49455,40 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
     const uniqueFlavors = [...new Set(catalog.map(item => (item.flavor || item.name || '').trim()).filter(Boolean))];
     const uniqueWeights = [...new Set(catalog.map(item => String(item.weight || item.pound || '1').trim()).filter(Boolean))];
 
+      const allF = [...new Set([
+      'ভ্যানিলা', 'চকলেট', 'রেডভেলবেট',
+      'প্রিমিয়াম ভ্যানিলা', 'প্রিমিয়াম চকলেট', 'প্রিমিয়াম রেড ভেলবেট',
+      ...(JSON.parse(localStorage.getItem('pos_custom_cake_flavors') || '[]')),
+      ...(JSON.parse(localStorage.getItem('pos_custom_added_cake_flavors') || '[]')),
+      ...uniqueFlavors
+    ])];
+
+    const allW = [...new Set([
+      'হাফ পাউন্ড', 'এক পাউন্ড', 'দেড় পাউন্ড', 'দুই পাউন্ড',
+      'আড়াই পাউন্ড', 'তিন পাউন্ড', 'সাড়ে তিন পাউন্ড', 'চার পাউন্ড', 'পাঁচ পাউন্ড',
+      ...(JSON.parse(localStorage.getItem('pos_custom_cake_weights') || '[]')),
+      ...(JSON.parse(localStorage.getItem('pos_custom_added_cake_weights') || '[]')),
+      ...uniqueWeights
+    ])];
+
     // ফ্লেভার ফিল্ডে Datalist / Dropdown যুক্ত করা
-    if (uniqueFlavors.length > 0) {
+    if (allF.length > 0) {
       let flavorDatalist = document.getElementById('unified-cake-flavor-list');
       if (!flavorDatalist) {
         flavorDatalist = document.createElement('datalist');
         flavorDatalist.id = 'unified-cake-flavor-list';
         document.body.appendChild(flavorDatalist);
       }
-      flavorDatalist.innerHTML = uniqueFlavors.map(f => `<option value="${f}">`).join('');
+      const newFListHtml = allF.map(f => `<option value="${f}">`).join('');
+      if (flavorDatalist.innerHTML !== newFListHtml) flavorDatalist.innerHTML = newFListHtml;
 
-           const allF = [...new Set([
-        'ভ্যানিলা', 'চকলেট', 'রেডভেলবেট',
-        'প্রিমিয়াম ভ্যানিলা', 'প্রিমিয়াম চকলেট', 'প্রিমিয়াম রেড ভেলবেট',
-        ...(JSON.parse(localStorage.getItem('pos_custom_cake_flavors') || '[]')),
-        ...uniqueFlavors
-      ])];
-      const allW = [...new Set([
-        'হাফ পাউন্ড', 'এক পাউন্ড', 'দেড় পাউন্ড', 'দুই পাউন্ড',
-        'আড়াই পাউন্ড', 'তিন পাউন্ড', 'সাড়ে তিন পাউন্ড', 'চার পাউন্ড', 'পাঁচ পাউন্ড',
-        ...(JSON.parse(localStorage.getItem('pos_custom_cake_weights') || '[]')),
-        ...uniqueWeights
-      ])];
-
+      let bkFList = document.getElementById('bk-flavor-list');
+      if (!bkFList) {
+        bkFList = document.createElement('datalist');
+        bkFList.id = 'bk-flavor-list';
+        document.body.appendChild(bkFList);
+      }
+      if (bkFList.innerHTML !== newFListHtml) bkFList.innerHTML = newFListHtml;
       flavorInputs.forEach(el => {
         if (el.tagName === 'SELECT') {
           const newHtml = '<option value="">-- কেকের ফ্লেভার বেছে নিন --</option>' +
@@ -49599,7 +49609,6 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
   /* শুধুমাত্র বাইরে রাখার জন্য অনুমোদিত বাটনগুলোই (data-keep="1") দৃশ্যমান থাকবে */
   .navbar .nav-btn[data-keep="1"],
   #nav-btn-icecream-main,
-  #nav-btn-online-orders,
   #btn-all-functions-tab,
   #cloud-sync-btn {
     white-space: nowrap !important;
