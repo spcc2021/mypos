@@ -49522,6 +49522,31 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
   setTimeout(() => unifiedCloudSync(false), 1500);
 })();
 </script>
+<script>
+(function hideDuplicateBackupBadge() {
+  function cleanExtraBadges() {
+    // একই টেক্সটযুক্ত সব বাটন/ব্যাজ খুঁজে বের করা
+    const allElements = document.querySelectorAll('button, span, div');
+    let foundTopOne = false;
+
+    allElements.forEach(el => {
+      if (el.children.length === 0 && el.innerText && el.innerText.includes('অটো-ব্যাকআপ চালু')) {
+        if (!foundTopOne) {
+          // উপরের মূল ব্যাজটি রেখে দেওয়া হলো
+          foundTopOne = true;
+        } else {
+          // নিচের ডুপ্লিকেট ব্যাজটি হাইড করা হলো
+          el.style.display = 'none';
+        }
+      }
+    });
+  }
+
+  // পেজ লোড হওয়ার পর এবং প্রতি ১ সেকেন্ড পরপর ডুপ্লিকেট চেক করে হাইড করবে
+  cleanExtraBadges();
+  setInterval(cleanExtraBadges, 1000);
+})();
+</script>
 
 </body>
 </html>
