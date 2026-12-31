@@ -49764,6 +49764,62 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
   setTimeout(() => observer.disconnect(), 5000);
 })();
 </script>
+<!-- ==================== ০ সেকেন্ডে বাটন ও মেনুবার স্থির রাখার স্থায়ী সমাধান ==================== -->
+<style>
+  /* মেনুবার ও বাটনগুলোর অবস্থান ও উচ্চতা শুরু থেকেই স্থির রাখা */
+  header, nav, .navbar, .nav-tabs {
+    min-height: 44px !important;
+  }
+  #cloud-sync-btn {
+    white-space: nowrap !important;
+    flex-shrink: 0 !important;
+    display: inline-flex !important;
+    align-items: center !important;
+  }
+  /* পুরনো স্ক্রিপ্টগুলো যে আইডি দিয়ে ডুপ্লিকেট বাটন বানায় সেগুলো CSS দিয়েই চিরতরে ব্লক করা */
+  #zero-touch-badge,
+  #bulletproof-sync-badge,
+  #auto-backup-status-badge,
+  .duplicate-sync-badge {
+    display: none !important;
+    width: 0 !important;
+    height: 0 !important;
+    overflow: hidden !important;
+    position: absolute !important;
+    pointer-events: none !important;
+  }
+</style>
+
+<script>
+(function permanentNavbarStabilizer() {
+  function purgeDuplicateBadges() {
+    const mainBadge = document.getElementById('cloud-sync-btn');
+    const nodes = document.querySelectorAll('button, span, div, a');
+
+    for (let i = 0; i < nodes.length; i++) {
+      const el = nodes[i];
+      if (!el || el === mainBadge || (mainBadge && mainBadge.contains(el))) continue;
+
+      const txt = (el.textContent || '').trim();
+      if (
+        el.children.length === 0 &&
+        (txt.includes('অটো-ব্যাকআপ চালু') || txt.includes('লাস্ট আপডেট:'))
+      ) {
+        // এলিমেন্টটি রিমুভ করার বদলে জায়গা দখল না করে অদৃশ্য রাখা, যাতে পুরনো স্ক্রিপ্ট বারবার নতুন করে তৈরি না করে
+        el.style.cssText = 'display:none !important; position:absolute !important; width:0 !important; height:0 !important; overflow:hidden !important;';
+      }
+    }
+  }
+
+  // পেজ লোডের মুহূর্ত থেকেই চালু রাখা
+  purgeDuplicateBadges();
+  const observer = new MutationObserver(purgeDuplicateBadges);
+  observer.observe(document.documentElement, { childList: true, subtree: true });
+
+  // ২০ সেকেন্ড পর্যন্ত নজরদারি রাখা যাতে পুরনো সব স্ক্রিপ্টের কাজ শেষ হওয়া পর্যন্ত কোনো নড়াচড়া না হয়
+  setTimeout(() => observer.disconnect(), 20000);
+})();
+</script>
 
 </body>
 </html>
