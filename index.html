@@ -47511,21 +47511,74 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
     await pushBakingConfigToCloud();
   };
 
-  window.bkConfirmOnlineOrder = async function(id) {
+   window.bkConfirmOnlineOrder = async function(id) {
     const list = JSON.parse(localStorage.getItem('pos_online_cake_orders') || '[]');
     const ord = list.find(o => String(o.id) === String(id));
     if (!ord) return;
+
     const pStr = prompt(`অর্ডার #${ord.id} এর চূড়ান্ত মোট বিল (৳) নিশ্চিত করুন:`, ord.totalPrice);
     if (pStr === null) return;
+
     ord.totalPrice = Math.max(0, parseFloat(pStr) || 0);
     ord.dueAmount = Math.max(0, ord.totalPrice - (Number(ord.advancePaid) || 0));
     ord.status = 'confirmed';
     ord.updatedAt = Date.now();
     Storage.prototype.setItem.call(localStorage, 'pos_online_cake_orders', JSON.stringify(list));
+
+    // ১. মূল বেকিং অর্ডার ও বিক্রির তালিকায় (pos_baking_records) যোগ করা
+    const bRecords = JSON.parse(localStorage.getItem('pos_baking_records') || '[]');
+    const addonsTxt = (Array.isArray(ord.addons) && ord.addons.length > 0) ? ` [${ord.addons.join(', ')}]` : '';
+    const msgTxt = ord.cakeMessage ? ` | লেখা: "${ord.cakeMessage}"` : '';
+    const fullDesc = `${ord.cakeFlavor} (${ord.weightLabel || ord.pounds})${addonsTxt}${msgTxt}`;
+
+    const newRecord = {
+      invNo: ord.id,
+      id: ord.id,
+      date: new Date().toISOString().split('T')[0],
+      deliveryDate: ord.deliveryDate || '',
+      deliveryTime: ord.deliveryTime || '',
+      custName: ord.customerName || 'কাস্টমার',
+      customerName: ord.customerName || 'কাস্টমার',
+      customer: ord.customerName || 'কাস্টমার',
+      custPhone: ord.customerPhone || '',
+      phone: ord.customerPhone || '',
+      flavor: fullDesc,
+      item: fullDesc,
+      weight: ord.weightLabel || String(ord.pounds || '1'),
+      pounds: Number(ord.pounds) || 1,
+      message: ord.cakeMessage || '',
+      total: ord.totalPrice,
+      advance: Number(ord.advancePaid) || 0,
+      paid: Number(ord.advancePaid) || 0,
+      due: ord.dueAmount,
+      payMethod: ord.paymentMethod || 'Cash',
+      status: 'Pending',
+      isDelivered: false
+    };
+
+    const existingIdx = bRecords.findIndex(r => String(r.invNo || r.id) === String(ord.id));
+    if (existingIdx >= 0) {
+      bRecords[existingIdx] = Object.assign({}, bRecords[existingIdx], newRecord);
+    } else {
+      bRecords.unshift(newRecord);
+    }
+
+    Storage.prototype.setItem.call(localStorage, 'pos_baking_records', JSON.stringify(bRecords));
+    if (typeof window.bakingRecords !== 'undefined' && Array.isArray(window.bakingRecords)) {
+      window.bakingRecords.length = 0;
+      bRecords.forEach(x => window.bakingRecords.push(x));
+    }
+
+    // ২. মূল সফটওয়্যারের বেকিং টেবিল ও সামারি হিসাব রিফ্রেশ করা
+    if (typeof renderBakingTable === 'function') renderBakingTable();
+    if (typeof renderBakingRecords === 'function') renderBakingRecords();
+    if (typeof updateBakingSummary === 'function') updateBakingSummary();
+
     window.onBakingSubSectionOpened();
     await pushBakingConfigToCloud();
-    alert(`✅ অর্ডার #${ord.id} কনফার্ম হয়েছে!`);
+    alert(`✅ অর্ডার #${ord.id} কনফার্ম হয়েছে এবং "বেকিং অর্ডার ও বিক্রির তালিকা"-য় যুক্ত হয়েছে!`);
   };
+
 
   window.bkCancelOnlineOrder = async function(id) {
     const list = JSON.parse(localStorage.getItem('pos_online_cake_orders') || '[]');
