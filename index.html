@@ -47610,7 +47610,21 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
     await pushBakingConfigToCloud();
   };
 
-  window.bkChangeOnlineOrderStatus = async function(id, st) {
+   window.bkChangeOnlineOrderStatus = async function(id, st) {
+    if (st === 'confirmed' || st === 'baking' || st === 'ready') {
+      await window.bkConfirmOnlineOrder(id);
+      const listAfter = JSON.parse(localStorage.getItem('pos_online_cake_orders') || '[]');
+      const ordAfter = listAfter.find(o => String(o.id) === String(id));
+      if (ordAfter && ordAfter.status !== st) {
+        ordAfter.status = st;
+        ordAfter.updatedAt = Date.now();
+        Storage.prototype.setItem.call(localStorage, 'pos_online_cake_orders', JSON.stringify(listAfter));
+        window.onBakingSubSectionOpened();
+        await pushBakingConfigToCloud();
+      }
+      return;
+    }
+
     const list = JSON.parse(localStorage.getItem('pos_online_cake_orders') || '[]');
     const ord = list.find(o => String(o.id) === String(id));
     if (!ord) return;
@@ -47620,6 +47634,7 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
     window.onBakingSubSectionOpened();
     await pushBakingConfigToCloud();
   };
+
 
   window.bkDeleteOnlineOrderForever = async function(id) {
     if (!confirm(`⚠️ অর্ডার #${id} স্থায়ীভাবে মুছে ফেলবেন?`)) return;
