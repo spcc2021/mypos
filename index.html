@@ -49708,12 +49708,28 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
       }
       flavorDatalist.innerHTML = uniqueFlavors.map(f => `<option value="${f}">`).join('');
 
+           const allF = [...new Set([
+        'ভ্যানিলা', 'চকলেট', 'রেডভেলবেট',
+        'প্রিমিয়াম ভ্যানিলা', 'প্রিমিয়াম চকলেট', 'প্রিমিয়াম রেড ভেলবেট',
+        ...(JSON.parse(localStorage.getItem('pos_custom_cake_flavors') || '[]')),
+        ...uniqueFlavors
+      ])];
+      const allW = [...new Set([
+        'হাফ পাউন্ড', 'এক পাউন্ড', 'দেড় পাউন্ড', 'দুই পাউন্ড',
+        'আড়াই পাউন্ড', 'তিন পাউন্ড', 'সাড়ে তিন পাউন্ড', 'চার পাউন্ড', 'পাঁচ পাউন্ড',
+        ...(JSON.parse(localStorage.getItem('pos_custom_cake_weights') || '[]')),
+        ...uniqueWeights
+      ])];
+
       flavorInputs.forEach(el => {
         if (el.tagName === 'SELECT') {
-          const currentVal = el.value;
-          el.innerHTML = '<option value="">-- কেকের ফ্লেভার বেছে নিন --</option>' +
-            uniqueFlavors.map(f => `<option value="${f}">${f}</option>`).join('');
-          if (currentVal) el.value = currentVal;
+          const newHtml = '<option value="">-- কেকের ফ্লেভার বেছে নিন --</option>' +
+            allF.map(f => `<option value="${f}">${f}</option>`).join('');
+          if (el.innerHTML !== newHtml) {
+            const currentVal = el.value;
+            el.innerHTML = newHtml;
+            if (currentVal) el.value = currentVal;
+          }
         } else {
           el.setAttribute('list', 'unified-cake-flavor-list');
           el.setAttribute('autocomplete', 'off');
@@ -49722,27 +49738,32 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
     }
 
     // ওজন (পাউন্ড) ফিল্ডে Datalist / Dropdown যুক্ত করা
-    if (uniqueWeights.length > 0) {
+    if (allW.length > 0) {
       let weightDatalist = document.getElementById('unified-cake-weight-list');
       if (!weightDatalist) {
         weightDatalist = document.createElement('datalist');
         weightDatalist.id = 'unified-cake-weight-list';
         document.body.appendChild(weightDatalist);
       }
-      weightDatalist.innerHTML = uniqueWeights.map(w => `<option value="${w}">`).join('');
+      const newWListHtml = allW.map(w => `<option value="${w}">`).join('');
+      if (weightDatalist.innerHTML !== newWListHtml) weightDatalist.innerHTML = newWListHtml;
 
       weightInputs.forEach(el => {
         if (el.tagName === 'SELECT') {
-          const currentVal = el.value;
-          el.innerHTML = '<option value="">-- ওজন (পাউন্ড) --</option>' +
-            uniqueWeights.map(w => `<option value="${w}">${w} পাউন্ড</option>`).join('');
-          if (currentVal) el.value = currentVal;
+          const newHtml = '<option value="">-- ওজন (পাউন্ড) --</option>' +
+            allW.map(w => `<option value="${w}">${w}</option>`).join('');
+          if (el.innerHTML !== newHtml) {
+            const currentVal = el.value;
+            el.innerHTML = newHtml;
+            if (currentVal) el.value = currentVal;
+          }
         } else {
           el.setAttribute('list', 'unified-cake-weight-list');
           el.setAttribute('autocomplete', 'off');
         }
       });
     }
+
 
     // ৩. ফ্লেভার ও পাউন্ড সিলেক্ট করলে ক্যাটালগ অনুযায়ী অটোমেটিক মূল্য বসিয়ে দেওয়া
     function autoCalculateCatalogPrice() {
