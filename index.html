@@ -47593,13 +47593,16 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
       const savedCusts = JSON.parse(localStorage.getItem('pos_saved_customers') || '[]');
       const cleanPh = String(ord.customerPhone).replace(/[^0-9]/g, '');
       if (!savedCusts.some(c => String(c.phone || '').replace(/[^0-9]/g, '') === cleanPh)) {
-        savedCusts.unshift({
+                savedCusts.unshift({
           id: Date.now() + 1,
           name: ord.customerName.trim(),
           phone: ord.customerPhone.trim(),
-          address: ord.address || ord.deliveryZone || '',
+          addr: ord.address || ord.deliveryZone || '',
+          bday: ord.deliveryDate || '',
+          anniv: '',
           points: 0
         });
+
         localStorage.setItem('pos_saved_customers', JSON.stringify(savedCusts));
         if (typeof window.savedCustomers !== 'undefined' && Array.isArray(window.savedCustomers)) {
           window.savedCustomers.length = 0;
