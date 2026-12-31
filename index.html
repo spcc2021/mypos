@@ -40882,8 +40882,8 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
       } catch (e) {}
     }
 
-    setTimeout(syncNewPortalCustomersToMainTable, 1500);
-    setInterval(syncNewPortalCustomersToMainTable, 8000);
+    setTimeout(syncNewPortalCustomersToMainTable, 4000);
+    setInterval(syncNewPortalCustomersToMainTable, 60000);
     return;
   }
 
@@ -49611,10 +49611,9 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
     contain: layout style !important;
   }
   /* শুধুমাত্র বাইরে রাখার জন্য অনুমোদিত বাটনগুলোই (data-keep="1") দৃশ্যমান থাকবে */
-  .navbar .nav-btn[data-keep="1"],
+    .navbar .nav-btn[data-keep="1"],
   #nav-btn-icecream-main,
-  #btn-all-functions-tab,
-  #cloud-sync-btn {
+  #btn-all-functions-tab {
     white-space: nowrap !important;
     flex-shrink: 0 !important;
     display: inline-flex !important;
@@ -49622,6 +49621,20 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
     transition: none !important;
     animation: none !important;
   }
+  #cloud-sync-btn {
+    white-space: nowrap !important;
+    flex-shrink: 0 !important;
+    display: inline-flex !important;
+    align-items: center !important;
+    justify-content: center !important;
+    min-width: 195px !important;
+    max-width: 195px !important;
+    overflow: hidden !important;
+    text-overflow: ellipsis !important;
+    transition: none !important;
+    animation: none !important;
+  }
+
   /* অল ফাংশানের ভেতরে পাঠানো বাটনগুলো মেনুবারে আর কখনো দেখাবে না */
   .navbar .nav-btn:not([data-keep="1"]):not(#nav-btn-icecream-main):not(#nav-btn-online-orders):not(#btn-all-functions-tab):not(#cloud-sync-btn) {
     display: none !important;
