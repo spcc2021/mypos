@@ -7110,9 +7110,9 @@ renderBakingDashboard = function() {
 };
 
 renderBakingDashboard();
-// === নতুন আপডেট: বেকিং ট্যাবে নির্দিষ্ট কেকের ফ্লেভার ও পাউন্ডের ড্রপডাউন তালিকা ===
+// === নতুন আপডেট: বেকিং ট্যাব ও কাস্টমার পোর্টাল ক্যাটালগে ইউনিফাইড কেকের ফ্লেভার ও পাউন্ড সিঙ্ক ===
 (function setupBakingFlavorAndWeightOptions() {
-    const flavors = [
+    const defaultFlavors = [
         'ভ্যানিলা',
         'চকলেট',
         'রেডভেলবেট',
@@ -7121,7 +7121,7 @@ renderBakingDashboard();
         'প্রিমিয়াম রেড ভেলবেট'
     ];
 
-    const weights = [
+    const defaultWeights = [
         'হাফ পাউন্ড',
         'এক পাউন্ড',
         'দেড় পাউন্ড',
@@ -7133,34 +7133,98 @@ renderBakingDashboard();
         'পাঁচ পাউন্ড'
     ];
 
-    // ১. ফ্লেভার ইনপুট ঘরে ড্রপডাউন সাজেশন (datalist) যুক্ত করা
-    const flavorInput = document.getElementById('bk-flavor');
-    if (flavorInput) {
-        let fList = document.getElementById('bk-flavor-list');
-        if (!fList) {
-            fList = document.createElement('datalist');
-            fList.id = 'bk-flavor-list';
-            document.body.appendChild(fList);
+    const savedCustomFlavors = JSON.parse(localStorage.getItem('pos_custom_cake_flavors') || '[]');
+    const savedCustomWeights = JSON.parse(localStorage.getItem('pos_custom_cake_weights') || '[]');
+
+    const flavors = [...new Set([...defaultFlavors, ...savedCustomFlavors])];
+    const weights = [...new Set([...defaultWeights, ...savedCustomWeights])];
+
+    function syncAllCakeDropdowns() {
+        const flavorInput = document.getElementById('bk-flavor');
+        if (flavorInput) {
+            let fList = document.getElementById('bk-flavor-list');
+            if (!fList) {
+                fList = document.createElement('datalist');
+                fList.id = 'bk-flavor-list';
+                document.body.appendChild(fList);
+            }
+            fList.innerHTML = flavors.map(f => `<option value="${f}">`).join('');
+            flavorInput.setAttribute('list', 'bk-flavor-list');
+            flavorInput.placeholder = 'ফ্লেভার সিলেক্ট করুন বা লিখুন...';
         }
-        fList.innerHTML = flavors.map(f => `<option value="${f}">`).join('');
-        flavorInput.setAttribute('list', 'bk-flavor-list');
-        flavorInput.placeholder = 'ফ্লেভার সিলেক্ট করুন বা লিখুন...';
+
+        const weightInput = document.getElementById('bk-weight');
+        if (weightInput) {
+            let wList = document.getElementById('bk-weight-list');
+            if (!wList) {
+                wList = document.createElement('datalist');
+                wList.id = 'bk-weight-list';
+                document.body.appendChild(wList);
+            }
+            wList.innerHTML = weights.map(w => `<option value="${w}">`).join('');
+            weightInput.setAttribute('list', 'bk-weight-list');
+            weightInput.placeholder = 'পাউন্ড সিলেক্ট করুন বা লিখুন...';
+        }
+
+        document.querySelectorAll('select').forEach(sel => {
+            const firstOpt = sel.options[0] ? sel.options[0].text : '';
+            if (firstOpt.includes('কেকের ফ্লেভার / নাম বেছে নিন')) {
+                const cur = sel.value;
+                sel.innerHTML = '<option value="">-- কেকের ফ্লেভার / নাম বেছে নিন --</option>' +
+                    flavors.map(f => `<option value="${f}">${f}</option>`).join('');
+                if (cur) sel.value = cur;
+            }
+            if (firstOpt.includes('ওজন / পাউন্ড বেছে নিন')) {
+                const cur = sel.value;
+                sel.innerHTML = '<option value="">-- ওজন / পাউন্ড বেছে নিন --</option>' +
+                    weights.map(w => `<option value="${w}">${w}</option>`).join('');
+                if (cur) sel.value = cur;
+            }
+        });
     }
 
-    // ২. পাউন্ড / ওজন ইনপুট ঘরে ড্রপডাউন সাজেশন (datalist) যুক্ত করা
-    const weightInput = document.getElementById('bk-weight');
-    if (weightInput) {
-        let wList = document.getElementById('bk-weight-list');
-        if (!wList) {
-            wList = document.createElement('datalist');
-            wList.id = 'bk-weight-list';
-            document.body.appendChild(wList);
+    function bindAutoLearnNewOptions() {
+        const flavorInput = document.getElementById('bk-flavor');
+        const weightInput = document.getElementById('bk-weight');
+
+        if (flavorInput && !flavorInput.dataset.autoLearnBound) {
+            flavorInput.dataset.autoLearnBound = '1';
+            flavorInput.addEventListener('change', function() {
+                const val = this.value.trim();
+                if (val && !flavors.includes(val)) {
+                    flavors.push(val);
+                    const custom = JSON.parse(localStorage.getItem('pos_custom_cake_flavors') || '[]');
+                    if (!custom.includes(val)) {
+                        custom.push(val);
+                        localStorage.setItem('pos_custom_cake_flavors', JSON.stringify(custom));
+                    }
+                    syncAllCakeDropdowns();
+                }
+            });
         }
-        wList.innerHTML = weights.map(w => `<option value="${w}">`).join('');
-        weightInput.setAttribute('list', 'bk-weight-list');
-        weightInput.placeholder = 'পাউন্ড সিলেক্ট করুন বা লিখুন...';
+
+        if (weightInput && !weightInput.dataset.autoLearnBound) {
+            weightInput.dataset.autoLearnBound = '1';
+            weightInput.addEventListener('change', function() {
+                const val = this.value.trim();
+                if (val && !weights.includes(val)) {
+                    weights.push(val);
+                    const custom = JSON.parse(localStorage.getItem('pos_custom_cake_weights') || '[]');
+                    if (!custom.includes(val)) {
+                        custom.push(val);
+                        localStorage.setItem('pos_custom_cake_weights', JSON.stringify(custom));
+                    }
+                    syncAllCakeDropdowns();
+                }
+            });
+        }
     }
+
+    syncAllCakeDropdowns();
+    bindAutoLearnNewOptions();
+    setTimeout(() => { syncAllCakeDropdowns(); bindAutoLearnNewOptions(); }, 1000);
 })();
+
 // === ১ম অংশ: বেকিং কাস্টমার সেভ বাটন ও তালিকা ডিজাইন ===
 window.bakingCustomers = JSON.parse(localStorage.getItem('pos_baking_customers')) || [];
 
