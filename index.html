@@ -49092,10 +49092,10 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
   setTimeout(restoreProductsFromPermanentVault, 400);
 })();
 </script>
-<!-- ==================== ইউনিফাইড মাস্টার ব্যাকআপ, ক্লাউড সিঙ্ক ও রিস্টোর ফিক্স (v3.0 Final) ==================== -->
+<!-- ==================== চূড়ান্ত ইউনিফাইড মাস্টার ব্যাকআপ, ক্লাউড সিঙ্ক ও রিস্টোর (v3.1 Final) ==================== -->
 <script>
 (function initUnifiedMasterBackupAndSyncSystem() {
-  const DB_URL = "https://firebaseio.com";
+  const DB_URL = "https://mysupershoppos-default-rtdb.firebaseio.com";
   const IDB_NAME = "SuperShop_Unified_Vault_Final";
   const STORE_NAME = "master_store";
   const qStr = window.location.search.toLowerCase();
@@ -49108,7 +49108,7 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
     Boolean(sessionStorage.getItem('ice_shop_portal_cust_id'))
   );
 
-  // ১. পুরনো সব কনফ্লিক্টিং সিঙ্ক ফাংশন সম্পূর্ণ নিষ্ক্রিয় করা
+  // ১. পুরনো কনফ্লিক্টিং সিঙ্ক ফাংশনগুলো নিষ্ক্রিয় করা
   window.pushDataToCloud = async function() {};
   window.pullDataFromCloud = async function() {};
   window.triggerSilentZeroTouchBackup = function() {};
@@ -49120,7 +49120,7 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
   let isInternalSyncing = false;
   let syncDebounceTimer = null;
 
-  // ২. IndexedDB অফলাইন ভল্ট (ব্রাউজার ক্যাশ পরিষ্কার করলেও ডাটা সুরক্ষিত রাখতে)
+  // ২. IndexedDB অফলাইন ভল্ট (ব্রাউজার ক্যাশ ক্লিয়ার করলেও ডাটা ধরে রাখতে)
   function openUnifiedVault() {
     return new Promise((resolve, reject) => {
       const req = indexedDB.open(IDB_NAME, 1);
@@ -49157,10 +49157,10 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
     }
   }
 
-  // ৩. সফটওয়্যারের সকল ডাটা (POS + আইসক্রিম + বেকিং) ডাইনামিকভাবে সংগ্রহ করা
+  // ৩. সফটওয়্যারের সকল ডাটা (POS + আইসক্রিম + বেকিং) সংগ্রহ করা
   function collectAllSoftwareKeys() {
     const payload = {
-      _metaVersion: "3.0-Unified",
+      _metaVersion: "3.1-Unified-Final",
       _lastUpdated: Date.now(),
       _savedDateBn: new Date().toLocaleString('bn-BD')
     };
@@ -49168,7 +49168,6 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
     for (let i = 0; i < localStorage.length; i++) {
       const k = localStorage.key(i);
       if (!k) continue;
-      // টেম্পোরারি সিঙ্ক ফ্ল্যাগ বাদে সব POS ও IceCream ডাটা সংগ্রহ
       if ((k.startsWith('pos_') || k.startsWith('ice')) &&
           k !== 'pos_cloud_last_sync' &&
           k !== 'pos_pending_offline_sync' &&
@@ -49203,7 +49202,7 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
     }
   };
 
-  // ৫. ম্যানুয়াল ডাটা রিস্টোর (ভ্যালিডেশন ও সব নতুন ফিচারের ডাটা রিস্টোরসহ)
+  // ৫. ম্যানুয়াল ডাটা রিস্টোর
   window.importBackup = function(e) {
     const file = e.target?.files?.[0];
     if (!file) return;
@@ -49216,7 +49215,6 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
           throw new Error('ফাইলটি সঠিক JSON ফরম্যাটে নেই!');
         }
 
-        // ব্যাকআপ ফাইলে আসল ডাটা আছে কি না তা যাচাই করা
         const keys = Object.keys(parsed);
         const hasValidPOS = keys.some(k => k.startsWith('pos_') || k.startsWith('ice')) || parsed.products || parsed.sales;
         if (!hasValidPOS) {
@@ -49232,7 +49230,6 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
 
         isInternalSyncing = true;
 
-        // নতুন ভার্সনের ডাইনামিক কী রিস্টোর (যেখানে সব pos_ এবং ice কী স্ট্রিং হিসেবে আছে)
         keys.forEach(k => {
           if (k.startsWith('pos_') || k.startsWith('ice')) {
             const val = typeof parsed[k] === 'string' ? parsed[k] : JSON.stringify(parsed[k]);
@@ -49240,7 +49237,6 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
           }
         });
 
-        // পুরনো ভার্সনের ব্যাকআপ ফাইল হলে তার ম্যানুয়াল প্রপার্টিগুলোও রিস্টোর করা
         const legacyMap = {
           products: 'pos_products',
           sales: 'pos_sales',
@@ -49285,8 +49281,8 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
         nativeSetItem.call(localStorage, 'pos_cloud_last_sync', String(Date.now()));
         nativeRemoveItem.call(localStorage, 'pos_pending_offline_sync');
 
-        // ক্লাউডেও রিস্টোর করা ডাটা আপলোড করে দেওয়া
         if (navigator.onLine && !isPublicPortal) {
+          await syncProductsPermanentVault(freshSnapshot.pos_products);
           await fetch(`${DB_URL}/pos_backup_live.json`, {
             method: 'PUT',
             headers: { 'Content-Type': 'application/json' },
@@ -49306,7 +49302,26 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
     reader.readAsText(file);
   };
 
-  // ৬. নিরাপদ ক্লাউড মার্জ (অফলাইনে দুই ডিভাইসে কাজ করলেও ডাটা না হারানোর জন্য)
+  // ৬. Permanent Products Vault সিঙ্ক (pos_products_permanent_vault)
+  async function syncProductsPermanentVault(productsJsonStr) {
+    if (!productsJsonStr || isPublicPortal) return;
+    try {
+      const prodArr = JSON.parse(productsJsonStr);
+      if (Array.isArray(prodArr) && prodArr.length > 0) {
+        await fetch(`${DB_URL}/pos_products_permanent_vault.json`, {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            count: prodArr.length,
+            products: prodArr,
+            updatedAt: Date.now()
+          })
+        });
+      }
+    } catch (e) {}
+  }
+
+  // ৭. নিরাপদ ক্লাউড মার্জ (অফলাইনে দুই ডিভাইসে কাজ করলেও ডাটা না হারানোর জন্য)
   function safeMergeArraysByUniqueKey(localJsonStr, cloudJsonStr, idField) {
     try {
       const localArr = JSON.parse(localJsonStr || '[]');
@@ -49326,7 +49341,7 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
     }
   }
 
-  // ৭. মেনুবারের স্ট্যাটাস ব্যাজ আপডেট
+  // ৮. মেনুবারের স্ট্যাটাস ব্যাজ আপডেট
   function updateSyncStatusBadge(text, bgColor, timeMs) {
     const badge = document.getElementById('cloud-sync-btn');
     if (!badge) return;
@@ -49338,15 +49353,13 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
     badge.onclick = () => unifiedCloudSync(true);
   }
 
-  // ৮. ইউনিফাইড ক্লাউড সিঙ্ক ইঞ্জিন (Push ও Pull)
+  // ৯. ইউনিফাইড ক্লাউড সিঙ্ক ইঞ্জিন
   async function unifiedCloudSync(isManual = false) {
-    // কাস্টমার বা দোকানদার পোর্টাল (?order / ?shop) থেকে কখনোই মূল ডাটাবেসে রাইট হবে না
     if (isPublicPortal) return;
 
     const hasOfflinePending = localStorage.getItem('pos_pending_offline_sync') === '1';
     const isLocalEmpty = !localStorage.getItem('pos_products') && !localStorage.getItem('pos_sales');
 
-    // অফলাইনে পরিবর্তন থাকলে আগে সেগুলো ক্লাউডে পুশ করবে
     if (hasOfflinePending && !isLocalEmpty && navigator.onLine) {
       await pushUnifiedDataToCloud();
       if (isManual) alert('✅ অফলাইনে করা সব হিসাব ক্লাউডে সিঙ্ক হয়েছে!');
@@ -49366,7 +49379,6 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
           if (isLocalEmpty || cloudTime > localTime) {
             isInternalSyncing = true;
 
-            // গুরুত্বপূর্ণ ইনভয়েস ও রেকর্ডগুলো মার্জ করে নেওয়া যাতে কোনো ডাটা না হারায়
             if (localStorage.getItem('pos_sales') && cloudData.pos_sales) {
               cloudData.pos_sales = safeMergeArraysByUniqueKey(localStorage.getItem('pos_sales'), cloudData.pos_sales, 'invNo');
             }
@@ -49395,6 +49407,17 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
             }
             return;
           }
+        } else if (isLocalEmpty) {
+          // যদি মূল ব্যাকআপ খালি থাকে, তবে Permanent Vault থেকে পণ্য রিকভার করবে
+          const vaultRes = await fetch(`${DB_URL}/pos_products_permanent_vault.json?t=${Date.now()}`);
+          const vaultObj = await vaultRes.json();
+          if (vaultObj && Array.isArray(vaultObj.products) && vaultObj.products.length > 0) {
+            isInternalSyncing = true;
+            nativeSetItem.call(localStorage, 'pos_products', JSON.stringify(vaultObj.products));
+            isInternalSyncing = false;
+            location.reload();
+            return;
+          }
         } else if (!isLocalEmpty) {
           await pushUnifiedDataToCloud();
           return;
@@ -49404,7 +49427,6 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
         updateSyncStatusBadge('📴 অফলাইন মোড', '#b45309');
       }
     } else if (isLocalEmpty) {
-      // ইন্টারনেট না থাকলে ও ব্রাউজার খালি থাকলে IndexedDB ভল্ট থেকে রিস্টোর
       const vaultData = await loadSnapshotFromVault();
       if (vaultData && (vaultData.pos_products || vaultData.pos_sales)) {
         isInternalSyncing = true;
@@ -49423,12 +49445,6 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
     if (isPublicPortal) return;
     const payload = collectAllSoftwareKeys();
 
-    // ডাটা সাইজ ৪.৫ এমবির বেশি হলে সতর্কতা দেওয়া (৫ এমবি লিমিট এড়াতে)
-    const sizeBytes = new Blob([JSON.stringify(payload)]).size;
-    if (sizeBytes > 4500000) {
-      console.warn('Warning: Storage size nearing 5MB limit:', (sizeBytes / 1048576).toFixed(2) + ' MB');
-    }
-
     await saveSnapshotToVault(payload);
     nativeSetItem.call(localStorage, 'pos_pending_offline_sync', '1');
 
@@ -49439,6 +49455,11 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
 
     updateSyncStatusBadge('⏳ সেভ হচ্ছে...', '#0284c7');
     try {
+      // Rules অনুযায়ী pos_products থাকা বাধ্যতামূলক, তাই নিশ্চিত করা হচ্ছে
+      if (!payload.pos_products) {
+        payload.pos_products = localStorage.getItem('pos_products') || '[]';
+      }
+
       const res = await fetch(`${DB_URL}/pos_backup_live.json`, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
@@ -49446,6 +49467,7 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
       });
 
       if (res.ok) {
+        await syncProductsPermanentVault(payload.pos_products);
         nativeSetItem.call(localStorage, 'pos_cloud_last_sync', String(payload._lastUpdated));
         nativeRemoveItem.call(localStorage, 'pos_pending_offline_sync');
         updateSyncStatusBadge('☁️ অটো-ব্যাকআপ চালু', '#15803d', payload._lastUpdated);
@@ -49455,7 +49477,7 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
     }
   }
 
-  // ৯. দোকানের লোগো আপলোড করার সময় ছবি অটো-কম্প্রেস করা (যাতে localStorage ভরে না যায়)
+  // ১০. দোকানের লোগো অটো-কম্প্রেস (যাতে ৫ এমবি লিমিট অতিক্রম না করে)
   window.handleLogoUpload = function(e) {
     const file = e.target?.files?.[0];
     if (!file) return;
@@ -49470,16 +49492,17 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
         canvas.height = img.height * scale;
         const ctx = canvas.getContext('2d');
         ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-        // লোগোকে হালকা JPEG/PNG তে রূপান্তর
-        shopSettings.logo = canvas.toDataURL('image/png', 0.7);
-        if (typeof loadShopSettings === 'function') loadShopSettings();
+        if (typeof shopSettings === 'object') {
+          shopSettings.logo = canvas.toDataURL('image/png', 0.7);
+          if (typeof loadShopSettings === 'function') loadShopSettings();
+        }
       };
       img.src = evt.target.result;
     };
     reader.readAsDataURL(file);
   };
 
-  // ১০. একক localStorage হুক (অন্য সব পুরনো হুক রিপ্লেস করে)
+  // ১১. একক localStorage হুক
   localStorage.setItem = function(key, value) {
     nativeSetItem.call(localStorage, key, value);
     if (!isInternalSyncing && !isPublicPortal && key && (key.startsWith('pos_') || key.startsWith('ice')) &&
@@ -49496,7 +49519,6 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
     updateSyncStatusBadge('📴 অফলাইন মোড', '#b45309');
   });
 
-  // সফটওয়্যার লোড হওয়ার ১.৫ সেকেন্ড পর ইউনিফাইড সিঙ্ক চালু করা
   setTimeout(() => unifiedCloudSync(false), 1500);
 })();
 </script>
