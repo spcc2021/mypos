@@ -38090,7 +38090,7 @@ setInterval(function() {
       document.getElementById('co-login-phone').value = savedPh;
       setTimeout(function() { window.coCustomerLogin(); }, 400);
     }
-    setInterval(function() { window.syncOnlineOrdersWithCloud(false); }, 4000);
+    setInterval(function() { window.syncOnlineOrdersWithCloud(false); }, 30000);
   } else {
     setTimeout(function() {
       injectOwnerOnlineOrdersTab();
@@ -38539,7 +38539,7 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
       }
       appendPaymentBadgesInOwnerTable();
     }
-  }, 1200);
+  }, 10000);
 })();
 </script>
 <!-- ==================== ১০০% স্থায়ী সমাধান: সিলেক্ট করা ক্যাটাগরি ফিল্টার লক (আর রিসেট হবে না) ==================== -->
@@ -38846,7 +38846,7 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
   setInterval(function() {
     if (isOrderPage) renderCustomerOfferAndPassbook();
     else injectOwnerOfferBannerInput();
-  }, 800);
+  }, 10000);
 
   setInterval(syncPassbookAndBannerData, 6000);
   setTimeout(syncPassbookAndBannerData, 1200);
@@ -42019,7 +42019,7 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
     setInterval(() => {
       hookExistingNoticeInput();
       injectBannerEditorBox();
-    }, 900);
+    }, 100000);
     return;
   }
 
