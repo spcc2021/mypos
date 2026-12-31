@@ -47510,7 +47510,7 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
     window.onBakingSubSectionOpened();
     await pushBakingConfigToCloud();
   };
-  window.bkConfirmOnlineOrder = async function(id) {
+    window.bkConfirmOnlineOrder = async function(id) {
     const list = JSON.parse(localStorage.getItem('pos_online_cake_orders') || '[]');
     const ord = list.find(o => String(o.id) === String(id));
     if (!ord) return;
@@ -47520,60 +47520,60 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
 
     ord.totalPrice = Math.max(0, parseFloat(pStr) || 0);
     ord.dueAmount = Math.max(0, ord.totalPrice - (Number(ord.advancePaid) || 0));
-    ord.status = 'confirmed';
+    if (ord.status === 'pending') {
+      ord.status = 'confirmed';
+    }
     ord.updatedAt = Date.now();
     Storage.prototype.setItem.call(localStorage, 'pos_online_cake_orders', JSON.stringify(list));
 
-    // ১. মূল সফটওয়্যারের bakingRecords তালিকায় হুবহু মূল ফরম্যাটে যোগ করা
-    const bRecords = JSON.parse(localStorage.getItem('pos_baking_records') || '[]');
-    const addonsTxt = (Array.isArray(ord.addons) && ord.addons.length > 0) ? ` + [${ord.addons.join(', ')}]` : '';
-    const msgTxt = ord.cakeMessage ? ` | লেখা: "${ord.cakeMessage}"` : '';
-    const fullFlavorTitle = `${ord.cakeFlavor}${addonsTxt}${msgTxt}`;
-    const weightText = ord.weightLabel || (ord.pounds ? `${ord.pounds} পাউন্ড` : '১ পাউন্ড');
+    // ১. মূল বেকিং অর্ডার ও বিক্রির তালিকায় (window.bakingRecords) হুবহু মূল ফরম্যাটে যোগ করা
+    if (!Array.isArray(window.bakingRecords)) {
+      window.bakingRecords = JSON.parse(localStorage.getItem('pos_baking_records') || '[]');
+    }
 
-    const newBakingEntry = {
+    const addonsTxt = (Array.isArray(ord.addons) && ord.addons.length > 0) ? ` [${ord.addons.join(', ')}]` : '';
+    const fullFlavor = `${ord.cakeFlavor}${addonsTxt}`;
+    const weightStr = ord.weightLabel || (ord.pounds ? `${ord.pounds} পাউন্ড` : '১ পাউন্ড');
+    const delivStr = `${ord.deliveryDate || ''} ${ord.deliveryTime || ''}`.trim() || '-';
+    const isCompleted = (ord.status === 'completed');
+
+    const newBakingRecord = {
       id: Date.now(),
       invNo: ord.id,
-      date: new Date().toLocaleDateString('bn-BD'),
       isoDate: new Date().toISOString().split('T')[0],
-      deliveryDate: ord.deliveryDate || new Date().toISOString().split('T')[0],
-      deliveryTime: ord.deliveryTime || '',
+      date: new Date().toLocaleDateString('bn-BD'),
+      type: 'order',
+      flavor: fullFlavor,
+      weight: weightStr,
+      delivTime: delivStr,
+      cakeText: ord.cakeMessage || '',
       custName: ord.customerName || 'কাস্টমার',
       custPhone: ord.customerPhone || '',
-      custAddress: ord.customerAddress || '',
-      flavor: fullFlavorTitle,
-      pounds: weightText,
       price: Number(ord.totalPrice) || 0,
-      advance: Number(ord.advancePaid) || 0,
-      due: Number(ord.dueAmount) || 0,
-      status: 'pending'
+      paid: isCompleted ? Number(ord.totalPrice) : (Number(ord.advancePaid) || 0),
+      due: isCompleted ? 0 : (Number(ord.dueAmount) || 0),
+      status: isCompleted ? 'delivered' : 'pending'
     };
 
-    const existingIdx = bRecords.findIndex(r => String(r.invNo) === String(ord.id));
+    const existingIdx = window.bakingRecords.findIndex(r => String(r.invNo) === String(ord.id));
     if (existingIdx >= 0) {
-      bRecords[existingIdx] = Object.assign({}, bRecords[existingIdx], newBakingEntry);
+      window.bakingRecords[existingIdx] = Object.assign({}, window.bakingRecords[existingIdx], newBakingRecord);
     } else {
-      bRecords.unshift(newBakingEntry);
+      window.bakingRecords.unshift(newBakingRecord);
     }
 
-    // ২. লোকাল স্টোরেজ ও মূল গ্লোবাল bakingRecords ভেরিয়েবলে সেভ করা
-    localStorage.setItem('pos_baking_records', JSON.stringify(bRecords));
-    if (typeof window.bakingRecords !== 'undefined' && Array.isArray(window.bakingRecords)) {
-      window.bakingRecords.length = 0;
-      bRecords.forEach(item => window.bakingRecords.push(item));
-    }
+    localStorage.setItem('pos_baking_records', JSON.stringify(window.bakingRecords));
 
-    // ৩. কাস্টমারের নাম ও মোবাইল নম্বর মূল কাস্টমার তালিকায় (savedCustomers) সেভ করা
+    // ২. কাস্টমারের নাম ও মোবাইল নম্বর মূল কাস্টমার তালিকায় সেভ করা
     if (ord.customerName && ord.customerPhone) {
       const savedCusts = JSON.parse(localStorage.getItem('pos_saved_customers') || '[]');
       const cleanPh = String(ord.customerPhone).replace(/[^0-9]/g, '');
-      const alreadyExists = savedCusts.some(c => String(c.phone || '').replace(/[^0-9]/g, '') === cleanPh);
-      if (!alreadyExists) {
+      if (!savedCusts.some(c => String(c.phone || '').replace(/[^0-9]/g, '') === cleanPh)) {
         savedCusts.unshift({
           id: Date.now() + 1,
           name: ord.customerName.trim(),
           phone: ord.customerPhone.trim(),
-          address: ord.customerAddress || '',
+          address: ord.address || ord.deliveryZone || '',
           points: 0
         });
         localStorage.setItem('pos_saved_customers', JSON.stringify(savedCusts));
@@ -47585,16 +47585,15 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
       }
     }
 
-    // ৪. মূল সফটওয়্যারের "সর্বশেষ ৫টি বেকিং অর্ডার ও বিক্রির তালিকা" ও সামারি কার্ড সাথে সাথে আপডেট করা
-    if (typeof renderBakingRecords === 'function') renderBakingRecords();
-    if (typeof updateDashboard === 'function') updateDashboard();
+    // ৩. মূল সফটওয়্যারের বেকিং ড্যাশবোর্ড ও "সর্বশেষ ৫টি বেকিং অর্ডার ও বিক্রির তালিকা" সাথে সাথে আপডেট করা
+    if (typeof renderBakingDashboard === 'function') {
+      renderBakingDashboard();
+    }
 
     window.onBakingSubSectionOpened();
     await pushBakingConfigToCloud();
-    alert(`✅ অর্ডার #${ord.id} কনফার্ম হয়েছে এবং "সর্বশেষ ৫টি বেকিং অর্ডার ও বিক্রির তালিকা" ও কাস্টমার তালিকায় যুক্ত হয়েছে!`);
+    alert(`✅ অর্ডার #${ord.id} কনফার্ম হয়েছে এবং "বেকিং অর্ডার ও বিক্রির তালিকা" ও কাস্টমার তালিকায় সেভ হয়েছে!`);
   };
-
-
 
   window.bkCancelOnlineOrder = async function(id) {
     const list = JSON.parse(localStorage.getItem('pos_online_cake_orders') || '[]');
@@ -47610,18 +47609,15 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
     await pushBakingConfigToCloud();
   };
 
-   window.bkChangeOnlineOrderStatus = async function(id, st) {
-    if (st === 'confirmed' || st === 'baking' || st === 'ready') {
-      await window.bkConfirmOnlineOrder(id);
-      const listAfter = JSON.parse(localStorage.getItem('pos_online_cake_orders') || '[]');
-      const ordAfter = listAfter.find(o => String(o.id) === String(id));
-      if (ordAfter && ordAfter.status !== st) {
-        ordAfter.status = st;
-        ordAfter.updatedAt = Date.now();
-        Storage.prototype.setItem.call(localStorage, 'pos_online_cake_orders', JSON.stringify(listAfter));
-        window.onBakingSubSectionOpened();
-        await pushBakingConfigToCloud();
+  window.bkChangeOnlineOrderStatus = async function(id, st) {
+    if (st === 'confirmed' || st === 'baking' || st === 'ready' || st === 'completed') {
+      const listPre = JSON.parse(localStorage.getItem('pos_online_cake_orders') || '[]');
+      const ordPre = listPre.find(o => String(o.id) === String(id));
+      if (ordPre) {
+        ordPre.status = st;
+        Storage.prototype.setItem.call(localStorage, 'pos_online_cake_orders', JSON.stringify(listPre));
       }
+      await window.bkConfirmOnlineOrder(id);
       return;
     }
 
@@ -47634,7 +47630,6 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
     window.onBakingSubSectionOpened();
     await pushBakingConfigToCloud();
   };
-
 
   window.bkDeleteOnlineOrderForever = async function(id) {
     if (!confirm(`⚠️ অর্ডার #${id} স্থায়ীভাবে মুছে ফেলবেন?`)) return;
