@@ -47534,7 +47534,7 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
     window.onBakingSubSectionOpened();
     await pushBakingConfigToCloud();
   };
-    window.bkConfirmOnlineOrder = async function(id) {
+     window.bkConfirmOnlineOrder = async function(id) {
     const list = JSON.parse(localStorage.getItem('pos_online_cake_orders') || '[]');
     const ord = list.find(o => String(o.id) === String(id));
     if (!ord) return;
@@ -47550,7 +47550,7 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
     ord.updatedAt = Date.now();
     Storage.prototype.setItem.call(localStorage, 'pos_online_cake_orders', JSON.stringify(list));
 
-    // ১. মূল বেকিং অর্ডার ও বিক্রির তালিকায় (window.bakingRecords) হুবহু মূল ফরম্যাটে যোগ করা
+    // ১. মূল বেকিং অর্ডার ও বিক্রির তালিকায় যোগ করা
     if (!Array.isArray(window.bakingRecords)) {
       window.bakingRecords = JSON.parse(localStorage.getItem('pos_baking_records') || '[]');
     }
@@ -47585,15 +47585,16 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
     } else {
       window.bakingRecords.unshift(newBakingRecord);
     }
-
     localStorage.setItem('pos_baking_records', JSON.stringify(window.bakingRecords));
 
-    // ২. কাস্টমারের নাম ও মোবাইল নম্বর মূল কাস্টমার তালিকায় সেভ করা
+    // ২. কাস্টমারের নাম, মোবাইল নম্বর ও ডেলিভারি তারিখ (জন্মদিন হিসেবে) অটো-সেভ করা
     if (ord.customerName && ord.customerPhone) {
       const savedCusts = JSON.parse(localStorage.getItem('pos_saved_customers') || '[]');
       const cleanPh = String(ord.customerPhone).replace(/[^0-9]/g, '');
-      if (!savedCusts.some(c => String(c.phone || '').replace(/[^0-9]/g, '') === cleanPh)) {
-                savedCusts.unshift({
+      const existingCust = savedCusts.find(c => String(c.phone || '').replace(/[^0-9]/g, '') === cleanPh);
+
+      if (!existingCust) {
+        savedCusts.unshift({
           id: Date.now() + 1,
           name: ord.customerName.trim(),
           phone: ord.customerPhone.trim(),
@@ -47602,25 +47603,29 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
           anniv: '',
           points: 0
         });
-
-        localStorage.setItem('pos_saved_customers', JSON.stringify(savedCusts));
-        if (typeof window.savedCustomers !== 'undefined' && Array.isArray(window.savedCustomers)) {
-          window.savedCustomers.length = 0;
-          savedCusts.forEach(c => window.savedCustomers.push(c));
-        }
-        if (typeof renderSavedContacts === 'function') renderSavedContacts();
+      } else {
+        if (!existingCust.bday && ord.deliveryDate) existingCust.bday = ord.deliveryDate;
+        if (!existingCust.addr && (ord.address || ord.deliveryZone)) existingCust.addr = ord.address || ord.deliveryZone;
       }
+
+      localStorage.setItem('pos_saved_customers', JSON.stringify(savedCusts));
+      if (typeof window.savedCustomers !== 'undefined' && Array.isArray(window.savedCustomers)) {
+        window.savedCustomers.length = 0;
+        savedCusts.forEach(c => window.savedCustomers.push(c));
+      }
+      if (typeof renderSavedContacts === 'function') renderSavedContacts();
+      if (typeof checkUpcomingCustomerOccasions === 'function') checkUpcomingCustomerOccasions();
     }
 
-    // ৩. মূল সফটওয়্যারের বেকিং ড্যাশবোর্ড ও "সর্বশেষ ৫টি বেকিং অর্ডার ও বিক্রির তালিকা" সাথে সাথে আপডেট করা
     if (typeof renderBakingDashboard === 'function') {
       renderBakingDashboard();
     }
 
     window.onBakingSubSectionOpened();
     await pushBakingConfigToCloud();
-    alert(`✅ অর্ডার #${ord.id} কনফার্ম হয়েছে এবং "বেকিং অর্ডার ও বিক্রির তালিকা" ও কাস্টমার তালিকায় সেভ হয়েছে!`);
+    alert(`✅ অর্ডার #${ord.id} কনফার্ম হয়েছে, মূল তালিকায় যুক্ত হয়েছে এবং বিশেষ দিন (অ্যালার্ট) সেভ হয়েছে!`);
   };
+
 
   window.bkCancelOnlineOrder = async function(id) {
     const list = JSON.parse(localStorage.getItem('pos_online_cake_orders') || '[]');
