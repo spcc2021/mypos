@@ -44370,6 +44370,214 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
   setTimeout(autoHealAndRestoreSilently, 400);
 })();
 </script>
+<script>
+(function initAutoRecoveryAndSync() {
+  const DB_URL = "https://firebaseio.com";
+  const SUPER_URL = DB_URL + "/pos_backup_live.json";
+  const ICE_URL = DB_URL + "/icecream_backup_live.json";
+  const VAULT_NAME = "SuperShop_Unified_AutoVault_Final";
+  const STORE_NAME = "master_state";
+
+  window.pushDataToCloud = async function() {};
+  window.pullDataFromCloud = async function() {};
+  window.triggerSilentZeroTouchBackup = function() {};
+  window.executeAutoBackupNow = function() {};
+  window.saveSilentAutoSnapshot = function() {};
+  try { Storage.prototype.removeItem.call(localStorage, 'pos_auto_snapshots'); } catch (e) {}
+
+  setTimeout(() => {
+    document.querySelectorAll('div,span,button').forEach(el => {
+      if (el.children.length === 0 && el.innerText && el.innerText.includes('অটো-ব্যাকআপ চালু')) {
+        el.remove();
+      }
+    });
+  }, 400);
+
+  const rawSetItem = Storage.prototype.setItem;
+  const rawGetItem = Storage.prototype.getItem;
+  let isApplying = false;
+  let timer = null;
+
+  function openVault(name) {
+    return new Promise((res, rej) => {
+      const req = indexedDB.open(name);
+      req.onupgradeneeded = e => {
+        if (name === VAULT_NAME && !e.target.result.objectStoreNames.contains(STORE_NAME)) {
+          e.target.result.createObjectStore(STORE_NAME);
+        }
+      };
+      req.onsuccess = () => res(req.result);
+      req.onerror = () => rej(req.error);
+    });
+  }
+
+  function getFullState() {
+    const state = {};
+    for (let i = 0; i < localStorage.length; i++) {
+      const k = localStorage.key(i);
+      if (k && (k.startsWith('pos_') || k.startsWith('ice')) && !['pos_auto_snapshots','pos_cloud_last_sync','ice_cloud_last_sync','pos_pending_offline_sync'].includes(k)) {
+        state[k] = rawGetItem.call(localStorage, k);
+      }
+    }
+    state._timestamp = Date.now();
+    return state;
+  }
+
+  function isRealData(obj) {
+    if (!obj || typeof obj !== 'object') return false;
+    try {
+      const s = JSON.parse(obj.pos_sales || '[]');
+      const p = JSON.parse(obj.pos_products || '[]');
+      const b = JSON.parse(obj.pos_baking_records || '[]');
+      const ic = JSON.parse(obj.icecream_enterprise_pos_v3 || '{}');
+      return s.length > 0 || p.length > 6 || b.length > 0 || (ic.sales && ic.sales.length > 0) || (ic.customers && ic.customers.length > 3);
+    } catch (e) { return false; }
+  }
+
+  async function saveVault(obj) {
+    try {
+      const db = await openVault(VAULT_NAME);
+      if (db.objectStoreNames.contains(STORE_NAME)) {
+        db.transaction(STORE_NAME, "readwrite").objectStore(STORE_NAME).put(obj, "latest");
+      }
+    } catch (e) {}
+  }
+
+  // পুরোনো সব ভল্ট খুঁজে স্বয়ংক্রিয়ভাবে ডাটা উদ্ধার করার ফাংশন
+  async function scanAllOldVaults() {
+    const oldVaults = [VAULT_NAME, "SuperShop_Master_Vault_V5", "SuperShop_Master_Vault_V4", "SuperShop_ZeroTouch_Vault"];
+    for (const vName of oldVaults) {
+      try {
+        const db = await openVault(vName);
+        const stores = Array.from(db.objectStoreNames);
+        for (const sName of stores) {
+          const items = await new Promise(res => {
+            const req = db.transaction(sName, "readonly").objectStore(sName).getAll();
+            req.onsuccess = () => res(req.result || []);
+            req.onerror = () => res([]);
+          });
+          for (const item of items) {
+            if (isRealData(item)) return item;
+            if (item && item.data && isRealData(item.data)) return item.data;
+          }
+        }
+      } catch (e) {}
+    }
+    return null;
+  }
+
+  function setBadge(txt, bg) {
+    const b = document.getElementById('cloud-sync-btn');
+    if (b) {
+      const t = new Date().toLocaleTimeString('bn-BD', { hour: '2-digit', minute: '2-digit' });
+      b.innerText = `${txt} (${t})`;
+      b.style.background = bg;
+    }
+  }
+
+  async function pushAll() {
+    const st = getFullState();
+    await saveVault(st);
+    rawSetItem.call(localStorage, 'pos_pending_offline_sync', '1');
+    if (!isRealData(st)) return;
+    if (!navigator.onLine) { setBadge('📴 অফলাইন সেভ', '#b45309'); return; }
+    try {
+      const tasks = [
+        fetch(SUPER_URL, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(Object.assign({}, st, { _lastUpdated: st._timestamp })) })
+      ];
+      if (st.icecream_enterprise_pos_v3) {
+        tasks.push(fetch(ICE_URL, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ data: st.icecream_enterprise_pos_v3, _updatedAt: st._timestamp }) }));
+      }
+      const res = await Promise.all(tasks);
+      if (res.every(r => r.ok)) {
+        rawSetItem.call(localStorage, 'pos_cloud_last_sync', String(st._timestamp));
+        rawSetItem.call(localStorage, 'ice_cloud_last_sync', String(st._timestamp));
+        Storage.prototype.removeItem.call(localStorage, 'pos_pending_offline_sync');
+        setBadge('☁️ অটো-সিঙ্ক চালু', '#15803d');
+      }
+    } catch (e) { setBadge('📴 অফলাইন সেভ', '#b45309'); }
+  }
+
+  async function pullAndHeal() {
+    const local = getFullState();
+    const hasLocal = isRealData(local);
+    if (hasLocal && rawGetItem.call(localStorage, 'pos_pending_offline_sync') === '1' && navigator.onLine) {
+      await pushAll();
+      return;
+    }
+    let restored = false;
+
+    // ১. অনলাইন ক্লাউড থেকে রিস্টোর চেষ্টা
+    if (navigator.onLine) {
+      try {
+        const [sRes, iRes] = await Promise.all([
+          fetch(SUPER_URL).then(r => r.json()).catch(() => null),
+          fetch(ICE_URL).then(r => r.json()).catch(() => null)
+        ]);
+        const lTime = parseInt(rawGetItem.call(localStorage, 'pos_cloud_last_sync') || '0', 10);
+        const cTime = sRes ? parseInt(sRes._lastUpdated || sRes._timestamp || '0', 10) : 0;
+        if (sRes && isRealData(sRes) && (!hasLocal || cTime > lTime)) {
+          isApplying = true;
+          Object.keys(sRes).forEach(k => { if ((k.startsWith('pos_') || k.startsWith('ice')) && k !== 'pos_auto_snapshots') rawSetItem.call(localStorage, k, sRes[k]); });
+          rawSetItem.call(localStorage, 'pos_cloud_last_sync', String(cTime || Date.now()));
+          isApplying = false;
+          restored = true;
+        }
+        if (iRes && iRes.data) {
+          const liTime = parseInt(rawGetItem.call(localStorage, 'ice_cloud_last_sync') || '0', 10);
+          const ciTime = parseInt(iRes._updatedAt || '0', 10);
+          if (!hasLocal || ciTime > liTime) {
+            isApplying = true;
+            rawSetItem.call(localStorage, 'icecream_enterprise_pos_v3', iRes.data);
+            rawSetItem.call(localStorage, 'ice_cloud_last_sync', String(ciTime || Date.now()));
+            isApplying = false;
+            restored = true;
+          }
+        }
+      } catch (e) {}
+    }
+
+    // ২. ক্লাউডে না পেলে পুরোনো সব ভল্ট স্ক্যান করে ডাটা উদ্ধার
+    if (!restored && !hasLocal) {
+      const recovered = await scanAllOldVaults();
+      if (recovered && isRealData(recovered)) {
+        isApplying = true;
+        Object.keys(recovered).forEach(k => { if ((k.startsWith('pos_') || k.startsWith('ice')) && k !== 'pos_auto_snapshots') rawSetItem.call(localStorage, k, recovered[k]); });
+        isApplying = false;
+        restored = true;
+        await pushAll();
+      }
+    }
+
+    if (restored) {
+      await saveVault(getFullState());
+      if (!sessionStorage.getItem('pos_healed_v2')) {
+        sessionStorage.setItem('pos_healed_v2', '1');
+        location.reload();
+        return;
+      }
+    } else {
+      sessionStorage.removeItem('pos_healed_v2');
+      if (hasLocal) {
+        await saveVault(local);
+        if (navigator.onLine) setBadge('☁️ অটো-সিঙ্ক চালু', '#15803d');
+      }
+    }
+  }
+
+  localStorage.setItem = function(k, v) {
+    if (k === 'pos_auto_snapshots') return;
+    rawSetItem.call(localStorage, k, v);
+    if (!isApplying && k && (k.startsWith('pos_') || k.startsWith('ice')) && !['pos_cloud_last_sync','ice_cloud_last_sync','pos_pending_offline_sync'].includes(k)) {
+      clearTimeout(timer);
+      timer = setTimeout(pushAll, 800);
+    }
+  };
+
+  window.addEventListener('online', pushAll);
+  setTimeout(pullAndHeal, 400);
+})();
+</script>
 
 </body>
 </html>
