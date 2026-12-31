@@ -48662,27 +48662,27 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
   const isOrderMode = window.location.search.toLowerCase().includes('order') ||
                       window.location.hash.toLowerCase().includes('order');
 
-  const DEFAULT_FLAVORS = [
-    'ভ্যানিলা ক্রিম কেক (Vanilla)',
-    'চকলেট ফাজ কেক (Chocolate)',
-    'ব্ল্যাক ফরেস্ট কেক (Black Forest)',
-    'রেড ভেলভেট কেক (Red Velvet)',
-    'বাটারস্কচ কেক (Butterscotch)',
-    'স্ট্রবেরি কেক (Strawberry)',
-    'হোয়াইট ফরেস্ট কেক (White Forest)',
-    'ম্যাঙ্গো ক্রিম কেক (Mango)',
-    'কাস্টম থিম কেক (Custom Theme)'
+    const DEFAULT_FLAVORS = [
+    'ভ্যানিলা',
+    'চকলেট',
+    'রেডভেলবেট',
+    'প্রিমিয়াম ভ্যানিলা',
+    'প্রিমিয়াম চকলেট',
+    'প্রিমিয়াম রেড ভেলবেট'
   ];
 
   const DEFAULT_WEIGHTS = [
-    'হাফ পাউন্ড (Half Pound)',
-    '১ পাউন্ড (1 Pound)',
-    'দেড় পাউন্ড (1.5 Pounds)',
-    '২ পাউন্ড (2 Pounds)',
-    '৩ পাউন্ড (3 Pounds)',
-    '৪ পাউন্ড (4 Pounds)',
-    '৫ পাউন্ড (5 Pounds)'
+    'হাফ পাউন্ড',
+    'এক পাউন্ড',
+    'দেড় পাউন্ড',
+    'দুই পাউন্ড',
+    'আড়াই পাউন্ড',
+    'তিন পাউন্ড',
+    'সাড়ে তিন পাউন্ড',
+    'চার পাউন্ড',
+    'পাঁচ পাউন্ড'
   ];
+
 
   // ১. মূল সফটওয়্যারের সব উৎস থেকে সব ফ্লেভার ও ওজন বের করা
   function getGuaranteedFlavorsAndWeights() {
@@ -49706,13 +49706,14 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
     const catalog = getUnifiedCakeCatalogData();
     if (!catalog || catalog.length === 0) return;
 
-    // ফর্মের ফ্লেভার ও ওজন ইনপুট ফিল্ডগুলো খুঁজে বের করা
-    const flavorInputs = document.querySelectorAll(
+       // ফর্মের ফ্লেভার ও ওজন ইনপুট ফিল্ডগুলো খুঁজে বের করা (ক্যাটালগের ইনপুট বাদে)
+    const flavorInputs = Array.from(document.querySelectorAll(
       '#baking-flavor, #cake-flavor, #custom-cake-flavor, input[placeholder*="ফ্লেভার"], input[placeholder*="কেকের নাম"], select[id*="flavor"]'
-    );
-    const weightInputs = document.querySelectorAll(
+    )).filter(el => el.id !== 'bk-cat-flavor-sel');
+
+    const weightInputs = Array.from(document.querySelectorAll(
       '#baking-weight, #cake-weight, #custom-cake-weight, input[placeholder*="পাউন্ড"], input[placeholder*="ওজন"], select[id*="weight"], select[id*="pound"]'
-    );
+    )).filter(el => el.id !== 'bk-cat-weight-sel');
 
     // ইউনিক ফ্লেভার ও ওজন লিস্ট তৈরি করা
     const uniqueFlavors = [...new Set(catalog.map(item => (item.flavor || item.name || '').trim()).filter(Boolean))];
