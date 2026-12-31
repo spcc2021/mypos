@@ -45004,7 +45004,7 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
     if (typeof window.shwOpenMyOrdersModal === 'function') window.shwOpenMyOrdersModal();
   };
 
-  const prevOpenMyOrders = window.shwOpenMyOrdersModal;
+   const prevOpenMyOrders = window.shwOpenMyOrdersModal;
   if (typeof prevOpenMyOrders === 'function') {
     window.shwOpenMyOrdersModal = async function(manualPhoneInput) {
       await prevOpenMyOrders.apply(this, arguments);
@@ -45014,9 +45014,33 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
       const ph = cleanDigits(manualPhoneInput !== undefined ? manualPhoneInput : (profile?.phone || ''));
       if (!box || ph.length < 10) return;
 
+      // সরাসরি ক্লাউড থেকে সর্বশেষ কেক অর্ডার ও ডিলিট তালিকা যাচাই করা
+      let latestCloudCakes = [];
+      let deletedSet = new Set(JSON.parse(localStorage.getItem('pos_deleted_cake_order_ids') || '[]').map(String));
+      try {
+        const res = await fetch('https://' + ['mysupershoppos-default-rtdb.', 'firebaseio.com'].join('') + Date.now());
+        const d = await res.json();
+        if (d && Array.isArray(d.deletedCakeOrderIds)) {
+          d.deletedCakeOrderIds.forEach(id => deletedSet.add(String(id)));
+          Storage.prototype.setItem.call(localStorage, 'pos_deleted_cake_order_ids', JSON.stringify(Array.from(deletedSet)));
+        }
+        if (d && Array.isArray(d.cakeOrders)) {
+          latestCloudCakes = d.cakeOrders.filter(c => c && !deletedSet.has(String(c.id)));
+          window.posOnlineCakeOrders = latestCloudCakes;
+          Storage.prototype.setItem.call(localStorage, 'pos_online_cake_orders', JSON.stringify(latestCloudCakes));
+        }
+      } catch (e) {
+        latestCloudCakes = (window.posOnlineCakeOrders || []).filter(c => c && !deletedSet.has(String(c.id)));
+      }
+
       const last10 = ph.slice(-10);
-      const myCakes = (window.posOnlineCakeOrders || []).filter(o => cleanDigits(o.customerPhone || '').endsWith(last10));
+      const myCakes = latestCloudCakes.filter(o => cleanDigits(o.customerPhone || '').endsWith(last10));
       if (myCakes.length === 0) return;
+
+      // কেক অর্ডার থাকলে "কোনো অর্ডার পাওয়া যায়নি" লাল বার্তাটি সরিয়ে দেওয়া
+      if (box.innerText.includes('কোনো অর্ডার পাওয়া যায়নি')) {
+        box.innerHTML = '';
+      }
 
       const stMap = {
         pending: '⏳ অনুমোদনের অপেক্ষায়',
@@ -45033,7 +45057,7 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
           ${myCakes.map(c => `
             <div style="border:1.5px solid #f472b6; border-radius:8px; padding:9px; margin-bottom:8px; background:#fdf2f8;">
               <div style="display:flex; justify-content:space-between; align-items:center;">
-                <strong>#${c.id} — ${c.cakeFlavor} (${c.pounds} পাউন্ড)</strong>
+                <strong>#${c.id} — ${c.cakeFlavor} (${c.weightLabel || c.pounds})</strong>
                 <span style="background:#fff; color:#be185d; padding:2px 8px; border-radius:10px; font-size:11px; font-weight:800;">${stMap[c.status] || c.status}</span>
               </div>
               <div style="font-size:12px; color:#334155; margin-top:4px;">
@@ -45051,6 +45075,7 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
       box.insertAdjacentHTML('afterbegin', cakeHtml);
     };
   }
+
 
   setInterval(injectCakeButtonInSubnav, 600);
 })();
