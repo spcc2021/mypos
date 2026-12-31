@@ -7172,22 +7172,32 @@ renderBakingDashboard();
             }
         }
 
-        document.querySelectorAll('select').forEach(sel => {
+                document.querySelectorAll('select').forEach(sel => {
             const firstOpt = sel.options[0] ? sel.options[0].text : '';
-            if (firstOpt.includes('কেকের ফ্লেভার / নাম বেছে নিন')) {
-                const cur = sel.value;
-                sel.innerHTML = '<option value="">-- কেকের ফ্লেভার / নাম বেছে নিন --</option>' +
+            const allText = sel.innerText || '';
+            const isCatalogFlavor = firstOpt.includes('ফ্লেভার') || firstOpt.includes('কেকের নাম') || allText.includes('ভ্যানিলা ক্রিম কেক') || sel.id.includes('cat-flavor');
+            const isCatalogWeight = firstOpt.includes('ওজন') || firstOpt.includes('পাউন্ড') || allText.includes('হাফ পাউন্ড') || sel.id.includes('cat-weight');
+
+            if (isCatalogFlavor && !sel.id.includes('bk-')) {
+                const targetHTML = '<option value="">-- কেকের ফ্লেভার / নাম বেছে নিন --</option>' +
                     flavors.map(f => `<option value="${f}">${f}</option>`).join('');
-                if (cur) sel.value = cur;
+                if (sel.innerHTML !== targetHTML) {
+                    const cur = sel.value;
+                    sel.innerHTML = targetHTML;
+                    if (cur) sel.value = cur;
+                }
             }
-            if (firstOpt.includes('ওজন / পাউন্ড বেছে নিন')) {
-                const cur = sel.value;
-                sel.innerHTML = '<option value="">-- ওজন / পাউন্ড বেছে নিন --</option>' +
+            if (isCatalogWeight && !sel.id.includes('bk-')) {
+                const targetHTML = '<option value="">-- ওজন / পাউন্ড বেছে নিন --</option>' +
                     weights.map(w => `<option value="${w}">${w}</option>`).join('');
-                if (cur) sel.value = cur;
+                if (sel.innerHTML !== targetHTML) {
+                    const cur = sel.value;
+                    sel.innerHTML = targetHTML;
+                    if (cur) sel.value = cur;
+                }
             }
         });
-    }
+
 
     function bindAutoLearnNewOptions() {
         const flavorInput = document.getElementById('bk-flavor');
