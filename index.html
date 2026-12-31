@@ -48441,9 +48441,42 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
     return { flavors, weights };
   }
 
-  // ২. ক্যাটালগের ফ্লেভার ও ওজন ড্রপডাউন সবসময় সচল ও পূর্ণ রাখা
+// ২. ক্যাটালগের ফ্লেভার ও ওজন ড্রপডাউন সবসময় সচল ও পূর্ণ রাখা
   function populateCatalogDropdownsNow() {
     const { flavors, weights } = collectAllValidFlavorsAndWeights();
+
+    // ২য় স্ক্রিনের (কেক বিক্রি / অর্ডার এন্ট্রি ফর্মের) ফ্লেভার ও পাউন্ড লিস্ট সরাসরি সংগ্রহ করা
+    const entryFlavors = [];
+    const entryWeights = [];
+
+    const bkFlavInp = document.getElementById('bk-flavor');
+    if (bkFlavInp && bkFlavInp.list) {
+      Array.from(bkFlavInp.list.options).forEach(o => {
+        if (o.value) entryFlavors.push(o.value.trim());
+      });
+    }
+    const bkWeightInp = document.getElementById('bk-weight');
+    if (bkWeightInp && bkWeightInp.list) {
+      Array.from(bkWeightInp.list.options).forEach(o => {
+        if (o.value) entryWeights.push(o.value.trim());
+      });
+    }
+
+    // মূল এন্ট্রি ফর্মের ফ্লেভার ও ওজন সেটিংসের কাস্টম তালিকা থেকেও নেওয়া
+    const customF = JSON.parse(localStorage.getItem('pos_custom_cake_flavors') || '[]');
+    const customW = JSON.parse(localStorage.getItem('pos_custom_cake_weights') || '[]');
+
+    const baseFlavors = [
+      'ভ্যানিলা', 'চকলেট', 'রেডভেলবেট',
+      'প্রিমিয়াম ভ্যানিলা', 'প্রিমিয়াম চকলেট', 'প্রিমিয়াম রেড ভেলবেট',
+      ...entryFlavors, ...customF, ...flavors
+    ];
+
+    const baseWeights = [
+      'হাফ পাউন্ড', 'এক পাউন্ড', 'দেড় পাউন্ড', 'দুই পাউন্ড',
+      'আড়াই পাউন্ড', 'তিন পাউন্ড', 'সাড়ে তিন পাউন্ড', 'চার পাউন্ড', 'পাঁচ পাউন্ড',
+      ...entryWeights, ...customW, ...weights
+    ];
 
     let fList = document.getElementById('bk-flavor-list');
     if (!fList) {
@@ -48452,7 +48485,7 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
       document.body.appendChild(fList);
     }
     const existingF = Array.from(fList.options).map(o => o.value);
-    const mergedF = [...new Set([...existingF, ...flavors])];
+    const mergedF = [...new Set([...baseFlavors, ...existingF])].filter(Boolean);
     fList.innerHTML = mergedF.map(f => `<option value="${f}">`).join('');
 
     let wList = document.getElementById('bk-weight-list');
@@ -48462,9 +48495,10 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
       document.body.appendChild(wList);
     }
     const existingW = Array.from(wList.options).map(o => o.value);
-    const mergedW = [...new Set([...existingW, ...weights])];
+    const mergedW = [...new Set([...baseWeights, ...existingW])].filter(Boolean);
     wList.innerHTML = mergedW.map(w => `<option value="${w}">`).join('');
   }
+
 
   // ৩. ক্যাটালগ ক্লাউডের সাথে নিরাপদ সিঙ্ক (ডিলিট করা আইটেম আর কখনো ফিরবে না)
   let catalogSyncLock = false;
