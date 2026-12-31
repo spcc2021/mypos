@@ -48130,7 +48130,7 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
   }
 
   setTimeout(syncCakeOrderCustomersToMainPOS, 1200);
-  setInterval(syncCakeOrderCustomersToMainPOS, 8000);
+  setInterval(syncCakeOrderCustomersToMainPOS, 30000);
 })();
 </script>
 <!-- ==================== চূড়ান্ত ফিক্স: কেক ক্যাটালগ ফ্লেভার/ওজন ড্রপডাউন + স্থায়ী যোগ ও ডিলিট ==================== -->
@@ -48610,7 +48610,6 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
     }
   }
 
-
   const prevRenderCat = window.renderCleanCatalogTableOnly;
   window.renderCleanCatalogTableOnly = function() {
     if (typeof prevRenderCat === 'function') prevRenderCat.apply(this, arguments);
@@ -48618,7 +48617,7 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
   };
 
   setTimeout(updateMainCatalogAndSettingsSelects, 800);
-  setInterval(updateMainCatalogAndSettingsSelects, 2000);
+  setInterval(updateMainCatalogAndSettingsSelects, 15000);
 })();
 </script>
 <!-- ==================== সর্বজনীন কাস্টমার সংগ্রহ ফিক্স (WhatsApp মার্কেটিং প্যানেলে ১০০% কাস্টমার) ==================== -->
@@ -49594,9 +49593,14 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
     });
   }
 
-  // পেজ লোড হওয়ার পর এবং প্রতি ২ সেকেন্ড পরপর সিঙ্ক সচল রাখা
+  // পেজ লোড হওয়ার পর সিঙ্ক সচল রাখা (ইনপুটে ক্লিক বা টাইপ করার সময় তালিকা স্থির থাকবে)
   setTimeout(syncCatalogToBakingOrderForm, 1000);
-  setInterval(syncCatalogToBakingOrderForm, 2000);
+  setInterval(function() {
+    const active = document.activeElement;
+    if (active && (active.tagName === 'INPUT' || active.tagName === 'SELECT')) return;
+    syncCatalogToBakingOrderForm();
+  }, 4000);
+
 })();
 </script>
 <!-- ==================== ০ সেকেন্ডে বাটন ও মেনুবার স্থির রাখার স্থায়ী সমাধান ==================== -->
@@ -49658,9 +49662,13 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
     }
   }
 
-  purgeDuplicateBadgesOnce();
-  setTimeout(purgeDuplicateBadgesOnce, 300);
-  setTimeout(purgeDuplicateBadgesOnce, 1200);
+    purgeDuplicateBadgesOnce();
+  if (typeof setupSingleCleanNavbar === 'function') setupSingleCleanNavbar();
+  setTimeout(function() {
+    purgeDuplicateBadgesOnce();
+    if (typeof setupSingleCleanNavbar === 'function') setupSingleCleanNavbar();
+  }, 1300);
+
 })();
 </script>
 </body>
