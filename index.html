@@ -7226,13 +7226,16 @@ renderBakingDashboard();
         }
     }
 
-        syncAllCakeDropdowns();
+           syncAllCakeDropdowns();
     bindAutoLearnNewOptions();
     setInterval(() => {
+        const activeTag = document.activeElement ? document.activeElement.tagName : '';
+        if (activeTag === 'INPUT' || activeTag === 'SELECT') return;
         syncAllCakeDropdowns();
         bindAutoLearnNewOptions();
-    }, 1000);
+    }, 2500);
 })();
+
 // === ১ম অংশ: বেকিং কাস্টমার সেভ বাটন ও তালিকা ডিজাইন ===
 window.bakingCustomers = JSON.parse(localStorage.getItem('pos_baking_customers')) || [];
 
