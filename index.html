@@ -7139,112 +7139,108 @@ renderBakingDashboard();
     const flavors = [...new Set([...defaultFlavors, ...savedCustomFlavors])];
     const weights = [...new Set([...defaultWeights, ...savedCustomWeights])];
 
+    function convertSelectToDatalistInput(sel, listId, placeholderText) {
+        if (!sel || sel.tagName !== 'SELECT') return null;
+        const inp = document.createElement('input');
+        inp.type = 'text';
+        if (sel.id) inp.id = sel.id;
+        if (sel.name) inp.name = sel.name;
+        if (sel.className) inp.className = sel.className;
+        if (sel.getAttribute('style')) inp.setAttribute('style', sel.getAttribute('style'));
+        if (sel.required) inp.required = true;
+        inp.setAttribute('list', listId);
+        inp.setAttribute('autocomplete', 'off');
+        inp.placeholder = placeholderText;
+        inp.value = sel.value || '';
+        sel.parentNode.replaceChild(inp, sel);
+        return inp;
+    }
+
+    function learnNewItem(val, arr, storageKey) {
+        const cleanVal = String(val || '').trim();
+        if (cleanVal && !arr.includes(cleanVal)) {
+            arr.push(cleanVal);
+            const custom = JSON.parse(localStorage.getItem(storageKey) || '[]');
+            if (!custom.includes(cleanVal)) {
+                custom.push(cleanVal);
+                localStorage.setItem(storageKey, JSON.stringify(custom));
+            }
+            syncAllCakeDropdowns();
+        }
+    }
+
+    function bindAutoLearnToField(el, arr, storageKey) {
+        if (!el || el.dataset.autoLearnBound === '1') return;
+        el.dataset.autoLearnBound = '1';
+        el.addEventListener('change', function() {
+            learnNewItem(this.value, arr, storageKey);
+        });
+    }
+
     function syncAllCakeDropdowns() {
+        let fList = document.getElementById('bk-flavor-list');
+        if (!fList) {
+            fList = document.createElement('datalist');
+            fList.id = 'bk-flavor-list';
+            document.body.appendChild(fList);
+        }
+        const newFHtml = flavors.map(f => `<option value="${f}">`).join('');
+        if (fList.innerHTML !== newFHtml) fList.innerHTML = newFHtml;
+
+        let wList = document.getElementById('bk-weight-list');
+        if (!wList) {
+            wList = document.createElement('datalist');
+            wList.id = 'bk-weight-list';
+            document.body.appendChild(wList);
+        }
+        const newWHtml = weights.map(w => `<option value="${w}">`).join('');
+        if (wList.innerHTML !== newWHtml) wList.innerHTML = newWHtml;
+
+        // ২য় স্ক্রিনের ফ্লেভার ও পাউন্ড ইনপুট
         const flavorInput = document.getElementById('bk-flavor');
         if (flavorInput) {
-            let fList = document.getElementById('bk-flavor-list');
-            if (!fList) {
-                fList = document.createElement('datalist');
-                fList.id = 'bk-flavor-list';
-                document.body.appendChild(fList);
-            }
-            const newFHtml = flavors.map(f => `<option value="${f}">`).join('');
-            if (fList.innerHTML !== newFHtml) fList.innerHTML = newFHtml;
             if (flavorInput.getAttribute('list') !== 'bk-flavor-list') {
                 flavorInput.setAttribute('list', 'bk-flavor-list');
                 flavorInput.placeholder = 'ফ্লেভার সিলেক্ট করুন বা লিখুন...';
             }
+            bindAutoLearnToField(flavorInput, flavors, 'pos_custom_cake_flavors');
         }
 
         const weightInput = document.getElementById('bk-weight');
         if (weightInput) {
-            let wList = document.getElementById('bk-weight-list');
-            if (!wList) {
-                wList = document.createElement('datalist');
-                wList.id = 'bk-weight-list';
-                document.body.appendChild(wList);
-            }
-            const newWHtml = weights.map(w => `<option value="${w}">`).join('');
-            if (wList.innerHTML !== newWHtml) wList.innerHTML = newWHtml;
             if (weightInput.getAttribute('list') !== 'bk-weight-list') {
                 weightInput.setAttribute('list', 'bk-weight-list');
                 weightInput.placeholder = 'পাউন্ড সিলেক্ট করুন বা লিখুন...';
             }
+            bindAutoLearnToField(weightInput, weights, 'pos_custom_cake_weights');
         }
 
-                document.querySelectorAll('select').forEach(sel => {
+        // ১ম স্ক্রিনের (কাস্টমার পোর্টালের কেক ক্যাটালগ) ফ্লেভার ও পাউন্ড ঘরকে ২য় স্ক্রিনের মতো রূপান্তর
+        document.querySelectorAll('select').forEach(sel => {
             const firstOpt = sel.options[0] ? sel.options[0].text : '';
             const allText = sel.innerText || '';
             const isCatalogFlavor = firstOpt.includes('ফ্লেভার') || firstOpt.includes('কেকের নাম') || allText.includes('ভ্যানিলা ক্রিম কেক') || sel.id.includes('cat-flavor');
             const isCatalogWeight = firstOpt.includes('ওজন') || firstOpt.includes('পাউন্ড') || allText.includes('হাফ পাউন্ড') || sel.id.includes('cat-weight');
 
             if (isCatalogFlavor && !sel.id.includes('bk-')) {
-                const targetHTML = '<option value="">-- কেকের ফ্লেভার / নাম বেছে নিন --</option>' +
-                    flavors.map(f => `<option value="${f}">${f}</option>`).join('');
-                if (sel.innerHTML !== targetHTML) {
-                    const cur = sel.value;
-                    sel.innerHTML = targetHTML;
-                    if (cur) sel.value = cur;
-                }
+                const newInp = convertSelectToDatalistInput(sel, 'bk-flavor-list', 'ফ্লেভার সিলেক্ট করুন বা লিখুন...');
+                bindAutoLearnToField(newInp, flavors, 'pos_custom_cake_flavors');
             }
             if (isCatalogWeight && !sel.id.includes('bk-')) {
-                const targetHTML = '<option value="">-- ওজন / পাউন্ড বেছে নিন --</option>' +
-                    weights.map(w => `<option value="${w}">${w}</option>`).join('');
-                if (sel.innerHTML !== targetHTML) {
-                    const cur = sel.value;
-                    sel.innerHTML = targetHTML;
-                    if (cur) sel.value = cur;
-                }
+                const newInp = convertSelectToDatalistInput(sel, 'bk-weight-list', 'পাউন্ড সিলেক্ট করুন বা লিখুন...');
+                bindAutoLearnToField(newInp, weights, 'pos_custom_cake_weights');
             }
         });
-}
-
-    function bindAutoLearnNewOptions() {
-        const flavorInput = document.getElementById('bk-flavor');
-        const weightInput = document.getElementById('bk-weight');
-
-        if (flavorInput && !flavorInput.dataset.autoLearnBound) {
-            flavorInput.dataset.autoLearnBound = '1';
-            flavorInput.addEventListener('change', function() {
-                const val = this.value.trim();
-                if (val && !flavors.includes(val)) {
-                    flavors.push(val);
-                    const custom = JSON.parse(localStorage.getItem('pos_custom_cake_flavors') || '[]');
-                    if (!custom.includes(val)) {
-                        custom.push(val);
-                        localStorage.setItem('pos_custom_cake_flavors', JSON.stringify(custom));
-                    }
-                    syncAllCakeDropdowns();
-                }
-            });
-        }
-
-        if (weightInput && !weightInput.dataset.autoLearnBound) {
-            weightInput.dataset.autoLearnBound = '1';
-            weightInput.addEventListener('change', function() {
-                const val = this.value.trim();
-                if (val && !weights.includes(val)) {
-                    weights.push(val);
-                    const custom = JSON.parse(localStorage.getItem('pos_custom_cake_weights') || '[]');
-                    if (!custom.includes(val)) {
-                        custom.push(val);
-                        localStorage.setItem('pos_custom_cake_weights', JSON.stringify(custom));
-                    }
-                    syncAllCakeDropdowns();
-                }
-            });
-        }
     }
 
-           syncAllCakeDropdowns();
-    bindAutoLearnNewOptions();
+    syncAllCakeDropdowns();
     setInterval(() => {
         const activeTag = document.activeElement ? document.activeElement.tagName : '';
         if (activeTag === 'INPUT' || activeTag === 'SELECT') return;
         syncAllCakeDropdowns();
-        bindAutoLearnNewOptions();
-    }, 2500);
+    }, 1000);
 })();
+
 
 // === ১ম অংশ: বেকিং কাস্টমার সেভ বাটন ও তালিকা ডিজাইন ===
 window.bakingCustomers = JSON.parse(localStorage.getItem('pos_baking_customers')) || [];
@@ -47315,7 +47311,7 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
     return { flavors, weights };
   }
 
-  // ২. ড্রপডাউন মেনুর সব প্যানেল তৈরি করা (#bk-extra-panels-host এর ভেতরে)
+  /// ২. ড্রপডাউন মেনুর সব প্যানেল তৈরি করা (#bk-extra-panels-host এর ভেতরে)
   function ensureAllBakingSubPanelsMounted() {
     const host = document.getElementById('bk-extra-panels-host');
     if (!host || document.getElementById('bk-slot-online-orders')) return;
@@ -47339,11 +47335,11 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
           <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(175px, 1fr)); gap:8px; margin-bottom:8px;">
             <div>
               <label style="font-size:11.5px; font-weight:bold; color:#5b21b6;">১. কেকের নাম / ফ্লেভার *</label>
-              <select id="bk-cat-flavor-sel" style="font-weight:bold; border:1.5px solid #7c3aed;"></select>
+              <input type="text" id="bk-cat-flavor-sel" list="bk-flavor-list" autocomplete="off" placeholder="ফ্লেভার সিলেক্ট করুন বা লিখুন..." style="font-weight:bold; border:1.5px solid #7c3aed;">
             </div>
             <div>
               <label style="font-size:11.5px; font-weight:bold; color:#0369a1;">২. ওজন / পাউন্ড *</label>
-              <select id="bk-cat-weight-sel" style="font-weight:bold; border:1.5px solid #0284c7;"></select>
+              <input type="text" id="bk-cat-weight-sel" list="bk-weight-list" autocomplete="off" placeholder="পাউন্ড সিলেক্ট করুন বা লিখুন..." style="font-weight:bold; border:1.5px solid #0284c7;">
             </div>
             <div>
               <label style="font-size:11.5px; font-weight:bold; color:#db2777;">৩. মূল্য (৳) *</label>
@@ -48447,25 +48443,27 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
 
   // ২. ক্যাটালগের ফ্লেভার ও ওজন ড্রপডাউন সবসময় সচল ও পূর্ণ রাখা
   function populateCatalogDropdownsNow() {
-    const fSel = document.getElementById('bk-cat-flavor-sel');
-    const wSel = document.getElementById('bk-cat-weight-sel');
-    if (!fSel && !wSel) return;
-
     const { flavors, weights } = collectAllValidFlavorsAndWeights();
 
-    if (fSel) {
-      const curF = fSel.value;
-      fSel.innerHTML = '<option value="">-- কেকের ফ্লেভার / নাম বেছে নিন --</option>' +
-        flavors.map(f => `<option value="${f}">${f}</option>`).join('');
-      if (curF && flavors.includes(curF)) fSel.value = curF;
+    let fList = document.getElementById('bk-flavor-list');
+    if (!fList) {
+      fList = document.createElement('datalist');
+      fList.id = 'bk-flavor-list';
+      document.body.appendChild(fList);
     }
+    const existingF = Array.from(fList.options).map(o => o.value);
+    const mergedF = [...new Set([...existingF, ...flavors])];
+    fList.innerHTML = mergedF.map(f => `<option value="${f}">`).join('');
 
-    if (wSel) {
-      const curW = wSel.value;
-      wSel.innerHTML = '<option value="">-- ওজন / পাউন্ড বেছে নিন --</option>' +
-        weights.map(w => `<option value="${w}">${w}</option>`).join('');
-      if (curW && weights.includes(curW)) wSel.value = curW;
+    let wList = document.getElementById('bk-weight-list');
+    if (!wList) {
+      wList = document.createElement('datalist');
+      wList.id = 'bk-weight-list';
+      document.body.appendChild(wList);
     }
+    const existingW = Array.from(wList.options).map(o => o.value);
+    const mergedW = [...new Set([...existingW, ...weights])];
+    wList.innerHTML = mergedW.map(w => `<option value="${w}">`).join('');
   }
 
   // ৩. ক্যাটালগ ক্লাউডের সাথে নিরাপদ সিঙ্ক (ডিলিট করা আইটেম আর কখনো ফিরবে না)
@@ -48791,25 +48789,12 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
     return;
   }
 
-  // ৩. মূল POS সাইট: ক্যাটালগ ও সেটিংসে ফ্লেভার ও ওজন নিশ্চিতভাবে বসানো এবং ক্লাউডে সিঙ্ক রাখা
+ // ৩. মূল POS সাইট: ক্যাটালগ ও সেটিংসে ফ্লেভার ও ওজন নিশ্চিতভাবে বসানো এবং ক্লাউডে সিঙ্ক রাখা
   function updateMainCatalogAndSettingsSelects() {
     const { flavors, weights } = getGuaranteedFlavorsAndWeights();
 
-    const fSel = document.getElementById('bk-cat-flavor-sel');
-    const wSel = document.getElementById('bk-cat-weight-sel');
-
-    if (fSel) {
-      const prevF = fSel.value;
-      fSel.innerHTML = '<option value="">-- কেকের ফ্লেভার / নাম বেছে নিন --</option>' +
-        flavors.map(f => `<option value="${f}">${f}</option>`).join('');
-      if (prevF && flavors.includes(prevF)) fSel.value = prevF;
-    }
-
-    if (wSel) {
-      const prevW = wSel.value;
-      wSel.innerHTML = '<option value="">-- ওজন / পাউন্ড বেছে নিন --</option>' +
-        weights.map(w => `<option value="${w}">${w}</option>`).join('');
-      if (prevW && weights.includes(prevW)) wSel.value = prevW;
+    if (typeof populateCatalogDropdownsNow === 'function') {
+      populateCatalogDropdownsNow();
     }
 
     // ক্লাউডেও সিঙ্ক রাখা যাতে কাস্টমার পোর্টাল (?order) সাথে সাথে পায়
@@ -48829,6 +48814,7 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
         }).catch(() => {});
     }
   }
+
 
   const prevRenderCat = window.renderCleanCatalogTableOnly;
   window.renderCleanCatalogTableOnly = function() {
