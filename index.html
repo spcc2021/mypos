@@ -43303,57 +43303,6 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
   };
 })();
 </script>
-
-<!-- ==================== সুপার-ফাস্ট ও পাথরের মতো স্থির স্ক্রিন ফিক্স ==================== -->
-<script>
-(function makeMainSiteSuperFastAndRockSolid() {
-  const isPortal = window.location.search.toLowerCase().includes('order') ||
-                   window.location.search.toLowerCase().includes('shop') ||
-                   window.location.search.toLowerCase().includes('ice');
-  if (isPortal) return;
-
-  const pageBootTime = Date.now();
-  const origSetInterval = window.setInterval;
-
-  // ১. পেজ লোড হওয়ার পর ঘন ঘন চলা ব্যাকগ্রাউন্ড টাইমারগুলোকে নিয়ন্ত্রণ করা যাতে স্ক্রিন না কাঁপে
-  window.setInterval = function(fn, delay, ...args) {
-    const safeDelay = Number(delay) || 1000;
-    // যেসব টাইমার ২.৫ সেকেন্ডের চেয়ে দ্রুত (যেমন 400ms, 500ms, 800ms, 1000ms) চলে সেগুলোকে স্মার্টভাবে নিয়ন্ত্রণ করা
-    if (safeDelay < 2500) {
-      let runCount = 0;
-      return origSetInterval(function() {
-        const elapsed = Date.now() - pageBootTime;
-        runCount++;
-        // প্রথম ৩ সেকেন্ডে মাত্র ২ বার চলবে (সব বাটন ও UI সেট করার জন্য)
-        if (elapsed <= 3000) {
-          if (runCount <= 2) fn.apply(this, args);
-        } else {
-          // ৩ সেকেন্ড পর আর প্রতি সেকেন্ডে স্ক্রিন নাড়াবে না—শুধুমাত্র প্রতি ১৫ সেকেন্ডে একবার চেক করবে
-          if (runCount % 15 === 0) fn.apply(this, args);
-        }
-      }, 1000);
-    }
-    return origSetInterval(fn, delay, ...args);
-  };
-
-  // ২. প্রথম ৩ সেকেন্ড পর ভারী DOM অবজারভারগুলো বন্ধ করে ব্রাউজারকে একদম হালকা রাখা
-  const activeObservers = [];
-  const OrigObserver = window.MutationObserver;
-  window.MutationObserver = function(cb) {
-    const obs = new OrigObserver(cb);
-    activeObservers.push(obs);
-    return obs;
-  };
-  window.MutationObserver.prototype = OrigObserver.prototype;
-
-  setTimeout(function() {
-    // ৩.৫ সেকেন্ড পর সব DOM রি-রেন্ডারিং অবজারভার থামিয়ে স্ক্রিন স্থির করা
-    activeObservers.forEach(obs => {
-      try { obs.disconnect(); } catch (e) {}
-    });
-  }, 3500);
-})();
-</script>
 <!-- ==================== স্থায়ী সমাধান: সেভ করা কাস্টমারের ডেলিভারি এলাকা অটো-সিলেক্ট ==================== -->
 <script>
 (function autoSelectSavedCustomerDeliveryZone() {
@@ -49640,47 +49589,6 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
   setInterval(syncCatalogToBakingOrderForm, 2000);
 })();
 </script>
-<!-- ==================== বাটন কাঁপা ও ডুপ্লিকেট ব্যাজ ইনস্ট্যান্ট ফিক্স ==================== -->
-<style>
-  /* মেনুবার ও বাটনের লেআউট ফিক্সড রাখা যাতে লোড হওয়ার সময় বাটন না সরে */
-  #cloud-sync-btn {
-    white-space: nowrap !important;
-    flex-shrink: 0 !important;
-  }
-  /* নিচের মেনুবারে যদি কোনো ডুপ্লিকেট সিঙ্ক ব্যাজ তৈরি হয় তবে শুরুতেই লুকিয়ে রাখা */
-  nav button[id*="sync"]:not(#cloud-sync-btn),
-  nav span[id*="sync"]:not(#cloud-sync-btn),
-  .nav-tabs button[id*="backup"],
-  .nav-tabs span[id*="backup"] {
-    display: none !important;
-  }
-</style>
-
-<script>
-(function instantLockNavbarAndRemoveDuplicate() {
-  function removeExtraSyncElement() {
-    const mainBadge = document.getElementById('cloud-sync-btn');
-    const candidates = document.querySelectorAll('button, span, div');
-
-    for (let i = 0; i < candidates.length; i++) {
-      const el = candidates[i];
-      if (el === mainBadge) continue;
-      if (el.children.length === 0 && el.textContent && el.textContent.indexOf('অটো-ব্যাকআপ চালু') !== -1) {
-        // হাইড করার বদলে সরাসরি মুছে ফেলা যাতে বাটনগুলোর জায়গা নষ্ট না হয়
-        el.remove();
-      }
-    }
-  }
-
-  // পেজ লোড হওয়ার সাথে সাথে এবং DOM-এ নতুন কিছু যোগ হওয়ামাত্র (০ মিলিসেকেন্ডে) ডুপ্লিকেট মুছে ফেলা
-  removeExtraSyncElement();
-  const observer = new MutationObserver(removeExtraSyncElement);
-  observer.observe(document.documentElement, { childList: true, subtree: true });
-
-  // ৫ সেকেন্ড পর অপ্রয়োজনীয় অবজারভার বন্ধ করে ব্রাউজার হালকা রাখা
-  setTimeout(() => observer.disconnect(), 5000);
-})();
-</script>
 <!-- ==================== ০ সেকেন্ডে বাটন ও মেনুবার স্থির রাখার স্থায়ী সমাধান ==================== -->
 <style>
   /* মেনুবার ও বাটনগুলোর উচ্চতা ও অবস্থান শুরু থেকেই স্থির রাখা */
@@ -49688,7 +49596,8 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
     min-height: 46px !important;
     contain: layout style !important;
   }
-  .navbar .nav-btn,
+  /* শুধুমাত্র বাইরে রাখার জন্য অনুমোদিত বাটনগুলোই (data-keep="1") দৃশ্যমান থাকবে */
+  .navbar .nav-btn[data-keep="1"],
   #nav-btn-icecream-main,
   #nav-btn-online-orders,
   #btn-all-functions-tab,
@@ -49700,7 +49609,11 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
     transition: none !important;
     animation: none !important;
   }
-  /* যেকোনো ডুপ্লিকেট ব্যাকআপ ব্যাজকে শুরুতেই CSS দিয়ে সম্পূর্ণ বন্ধ রাখা (JS লুপ ছাড়াই) */
+  /* অল ফাংশানের ভেতরে পাঠানো বাটনগুলো মেনুবারে আর কখনো দেখাবে না */
+  .navbar .nav-btn:not([data-keep="1"]):not(#nav-btn-icecream-main):not(#nav-btn-online-orders):not(#btn-all-functions-tab):not(#cloud-sync-btn) {
+    display: none !important;
+  }
+  /* যেকোনো ডুপ্লিকেট ব্যাকআপ ব্যাজকে শুরুতেই CSS দিয়ে সম্পূর্ণ বন্ধ রাখা */
   #zero-touch-badge,
   #bulletproof-sync-badge,
   #auto-backup-status-badge,
@@ -49736,13 +49649,10 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
     }
   }
 
-  // শুধুমাত্র পেজ লোডের মুহূর্তে ৩ বার দ্রুত চালিয়ে থেমে যাবে (কোনো ২০ সেকেন্ডের লুপ চলবে না)
   purgeDuplicateBadgesOnce();
   setTimeout(purgeDuplicateBadgesOnce, 300);
   setTimeout(purgeDuplicateBadgesOnce, 1200);
 })();
 </script>
-
-
 </body>
 </html>
