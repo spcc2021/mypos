@@ -50343,23 +50343,40 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
       alert(`✅ পেমেন্ট কনফার্ম হয়েছে! মোট অগ্রিম জমা: ৳${ord.advancePaid}`);
     }
   };
-  // ০-মিলিসেকেন্ড অবজারভার: কার্ড রিফ্রেশ হওয়া মাত্রই এক মুহূর্ত দেরি না করে বাটন বসিয়ে দেবে
+    // ০-মিলিসেকেন্ড অবজারভার ও সরাসরি টেবিল রেন্ডার হুক (এক মুহূর্তের জন্যও বাটন হারাবে না)
   const payBtnObserver = new MutationObserver(() => {
     injectOwnerConfirmAndPaymentUI();
   });
-  setTimeout(() => {
+
+  function attachAllPaymentObservers() {
     const cakeBox = document.getElementById('bk-online-orders-render-box');
-    if (cakeBox) {
+    if (cakeBox && !cakeBox.dataset.payObsAttached) {
+      cakeBox.dataset.payObsAttached = '1';
       payBtnObserver.observe(cakeBox, { childList: true, subtree: true });
     }
+    const shopTbody = document.getElementById('owner-online-orders-tbody');
+    if (shopTbody && !shopTbody.dataset.payObsAttached) {
+      shopTbody.dataset.payObsAttached = '1';
+      payBtnObserver.observe(shopTbody, { childList: true, subtree: true });
+    }
+    if (typeof window.renderOwnerOnlineOrdersTable === 'function' && !window.renderOwnerOnlineOrdersTable._payHooked) {
+      const origRenderShopTbl = window.renderOwnerOnlineOrdersTable;
+      window.renderOwnerOnlineOrdersTable = function() {
+        origRenderShopTbl.apply(this, arguments);
+        injectOwnerConfirmAndPaymentUI();
+      };
+      window.renderOwnerOnlineOrdersTable._payHooked = true;
+    }
     injectOwnerConfirmAndPaymentUI();
-  }, 800);
+  }
+
+  setTimeout(attachAllPaymentObservers, 1500);
 
   let lastOrdersSnapshot = '';
   setInterval(async () => {
+    attachAllPaymentObservers();
     await pullOrdersVault();
     const currentSnapshot = localStorage.getItem('pos_online_cake_orders') || '';
-    // শুধুমাত্র নতুন কোনো অর্ডার বা পেমেন্ট পরিবর্তন হলেই তালিকা আপডেট করবে (অযথা ব্লিঙ্ক করবে না)
     if (currentSnapshot !== lastOrdersSnapshot) {
       lastOrdersSnapshot = currentSnapshot;
       if (typeof window.onBakingSubSectionOpened === 'function') {
@@ -50370,6 +50387,7 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
   }, 6000);
 })();
 </script>
+
 
 
 </body>
