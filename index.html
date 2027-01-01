@@ -50340,14 +50340,34 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
       alert(`✅ পেমেন্ট কনফার্ম হয়েছে! মোট অগ্রিম জমা: ৳${ord.advancePaid}`);
     }
   };
+  // ০-মিলিসেকেন্ড অবজারভার: কার্ড রিফ্রেশ হওয়া মাত্রই এক মুহূর্ত দেরি না করে বাটন বসিয়ে দেবে
+  const payBtnObserver = new MutationObserver(() => {
+    injectOwnerConfirmAndPaymentUI();
+  });
+  setTimeout(() => {
+    const cakeBox = document.getElementById('bk-online-orders-render-box');
+    if (cakeBox) {
+      payBtnObserver.observe(cakeBox, { childList: true, subtree: true });
+    }
+    injectOwnerConfirmAndPaymentUI();
+  }, 800);
 
-  setInterval(injectOwnerConfirmAndPaymentUI, 600);
+  let lastOrdersSnapshot = '';
   setInterval(async () => {
     await pullOrdersVault();
-    if (typeof window.onBakingSubSectionOpened === 'function') window.onBakingSubSectionOpened();
+    const currentSnapshot = localStorage.getItem('pos_online_cake_orders') || '';
+    // শুধুমাত্র নতুন কোনো অর্ডার বা পেমেন্ট পরিবর্তন হলেই তালিকা আপডেট করবে (অযথা ব্লিঙ্ক করবে না)
+    if (currentSnapshot !== lastOrdersSnapshot) {
+      lastOrdersSnapshot = currentSnapshot;
+      if (typeof window.onBakingSubSectionOpened === 'function') {
+        window.onBakingSubSectionOpened();
+      }
+    }
+    injectOwnerConfirmAndPaymentUI();
   }, 6000);
 })();
 </script>
+
 
 </body>
 </html>
