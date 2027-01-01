@@ -50240,12 +50240,26 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
       alert(`✅ পেমেন্ট কনফার্ম হয়েছে! মোট অগ্রিম জমা: ৳${ord.advancePaid}`);
     }
   };
+  const origRenderShopOrders = window.renderOwnerOnlineOrdersTable;
+  if (typeof origRenderShopOrders === 'function') {
+    window.renderOwnerOnlineOrdersTable = function() {
+      origRenderShopOrders.apply(this, arguments);
+      injectOwnerConfirmAndPaymentUI();
+    };
+  }
 
   setInterval(injectOwnerConfirmAndPaymentUI, 600);
   setInterval(async () => {
     await pullOrdersVault();
-    if (typeof window.onBakingSubSectionOpened === 'function') window.onBakingSubSectionOpened();
+    if (typeof window.onBakingSubSectionOpened === 'function') {
+      window.onBakingSubSectionOpened();
+    }
+    if (typeof window.renderOwnerOnlineOrdersTable === 'function') {
+      window.renderOwnerOnlineOrdersTable();
+    }
+    injectOwnerConfirmAndPaymentUI();
   }, 6000);
+
 })();
 </script>
 
