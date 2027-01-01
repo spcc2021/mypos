@@ -46393,8 +46393,18 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
     const btn = document.getElementById('btn-submit-portal-cake');
     if (btn) { btn.disabled = true; btn.innerText = '⏳ অর্ডার পাঠানো হচ্ছে...'; }
 
-          try {
-      const FB_VAULT = "https://" + "mysupershoppos-default-rtdb." + "firebaseio.com" + "/pos_online_orders_live" + ".json";
+    try {
+      const FB_BASE_VAULT = "https://" + "mysupershoppos-default-rtdb." + "firebaseio.com" + "/pos_online_orders_live";
+      const FB_VAULT = FB_BASE_VAULT + ".json";
+
+      const directPutRes = await fetch(`${FB_BASE_VAULT}/cakeOrdersById/${newCakeOrder.id}.json`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(newCakeOrder)
+      });
+
+      if (!directPutRes.ok) throw new Error('Direct save failed');
+
       const res = await fetch(FB_VAULT + '?t=' + Date.now());
       const cloudData = (await res.json()) || {};
 
@@ -46407,11 +46417,16 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
       (Array.isArray(cloudData.cakeOrders) ? cloudData.cakeOrders : []).forEach(o => {
         if (o && o.id && !delSet.has(String(o.id))) orderMap.set(String(o.id), o);
       });
+      if (cloudData.cakeOrdersById && typeof cloudData.cakeOrdersById === 'object') {
+        Object.values(cloudData.cakeOrdersById).forEach(o => {
+          if (o && o.id && !delSet.has(String(o.id))) orderMap.set(String(o.id), o);
+        });
+      }
       orderMap.set(String(newCakeOrder.id), newCakeOrder);
 
       const mergedCakes = Array.from(orderMap.values()).sort((a, b) => (Number(b.createdAt) || 0) - (Number(a.createdAt) || 0));
 
-      const patchRes = await fetch(FB_VAULT, {
+      await fetch(FB_VAULT, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -46419,8 +46434,6 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
           updatedAt: Date.now()
         })
       });
-
-      if (!patchRes.ok) throw new Error('Cloud save failed');
 
       window.posOnlineCakeOrders = mergedCakes;
       Storage.prototype.setItem.call(localStorage, 'pos_online_cake_orders', JSON.stringify(mergedCakes));
@@ -46430,6 +46443,7 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
       alert(`🎉 ধন্যবাদ ${name}! আপনার কাস্টম কেক অর্ডার (#${newCakeOrder.id}) বেকিং সেকশনে পাঠানো হয়েছে।`);
       closePortalCakeSection();
     } catch (e) {
+
       alert('⚠️ অর্ডার পাঠাতে সমস্যা হয়েছে, ইন্টারনেট সংযোগ পরীক্ষা করুন।');
     } finally {
       if (btn) { btn.disabled = false; btn.innerText = '🎂 কেক অর্ডার কনফার্ম করুন'; }
@@ -47301,7 +47315,7 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
     } catch (e) {}
   }
 
-   window.bkPullAndRenderOnlineOrders = async function() {
+  window.bkPullAndRenderOnlineOrders = async function() {
     if (navigator.onLine) {
       try {
         const res = await fetch(URL_ORDERS_VAULT + '?t=' + Date.now());
@@ -47311,9 +47325,15 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
 
         const localArr = JSON.parse(localStorage.getItem('pos_online_cake_orders') || '[]');
         const cloudArr = Array.isArray(d.cakeOrders) ? d.cakeOrders : [];
+        const byIdObj = (d.cakeOrdersById && typeof d.cakeOrdersById === 'object') ? Object.values(d.cakeOrdersById) : [];
         const map = new Map();
 
-        cloudArr.forEach(o => { if (o && o.id && !delSet.has(String(o.id))) map.set(String(o.id), o); });
+        [...cloudArr, ...byIdObj].forEach(o => {
+          if (o && o.id && !delSet.has(String(o.id))) {
+            const ex = map.get(String(o.id));
+            if (!ex || (Number(o.updatedAt) || 0) >= (Number(ex.updatedAt) || 0)) map.set(String(o.id), o);
+          }
+        });
         localArr.forEach(o => {
           if (o && o.id && !delSet.has(String(o.id))) {
             const ex = map.get(String(o.id));
@@ -47335,6 +47355,7 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
     }
     window.onBakingSubSectionOpened();
   };
+
   window.onBakingSubSectionOpened = function() {
     ensureAllBakingSubPanelsMounted();
     const { flavors, weights } = syncExactBakingDropdownOptions();
