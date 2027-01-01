@@ -50149,21 +50149,9 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
         const statusCell = tr.cells[5];
         if (!actionCell || !statusCell) return;
 
-        const sel = statusCell.querySelector('select');
-        if (sel) {
-          if (!sel.querySelector('option[value="confirmed"]')) {
-            const opt = document.createElement('option');
-            opt.value = 'confirmed';
-            opt.text = '✅ কনফার্মড';
-            sel.insertBefore(opt, sel.options[1] || null);
-          }
-          if (sel.value !== String(ord.status)) sel.value = String(ord.status);
-        }
-
         const strip = document.createElement('div');
         strip.className = 'owner-shop-pay-strip';
         strip.style.marginTop = '5px';
-
 
         // পেন্ডিং থাকলে দ্রুত অর্ডার কনফার্ম বাটন
         if (String(ord.status).toLowerCase() === 'pending') {
@@ -50188,35 +50176,16 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
     }
   }
 
-   // মূল কোডের পুরোনো স্ট্যাটাস পরিবর্তন ফাংশনকেও ক্লাউডের সাথে সিঙ্ক রাখা (যাতে সিলেক্ট করলে হারিয়ে না যায়)
-  const origUpdateOrderStatus = window.updateCustomerOnlineOrderStatus;
-  window.updateCustomerOnlineOrderStatus = async function(oid, newStatus) {
-    if (typeof origUpdateOrderStatus === 'function') {
-      origUpdateOrderStatus.apply(this, arguments);
-    }
-    const list = JSON.parse(localStorage.getItem('pos_customer_online_orders') || '[]');
-    const ord = list.find(o => String(o.orderId || o.id) === String(oid));
-    if (ord) {
-      ord.status = newStatus;
-      ord.updatedAt = Date.now();
-      window.posCustomerOnlineOrders = list;
-      Storage.prototype.setItem.call(localStorage, 'pos_customer_online_orders', JSON.stringify(list));
-      lastRenderedShopSnapshot = '';
-      await patchOrdersVault({ orders: list });
-    }
-  };
-
   window.ownerConfirmShopOrder = async function(oid) {
-    const list = JSON.parse(localStorage.getItem('pos_customer_online_orders') || '[]');
+    await pullOrdersVault();
+    const list = window.posCustomerOnlineOrders || [];
     const ord = list.find(o => String(o.orderId || o.id) === String(oid));
     if (!ord) return;
     ord.status = 'confirmed';
     ord.updatedAt = Date.now();
-    window.posCustomerOnlineOrders = list;
     Storage.prototype.setItem.call(localStorage, 'pos_customer_online_orders', JSON.stringify(list));
-    lastRenderedShopSnapshot = '';
-    if (typeof window.renderOwnerOnlineOrdersTable === 'function') window.renderOwnerOnlineOrdersTable();
     await patchOrdersVault({ orders: list });
+    if (typeof window.renderOwnerOnlineOrdersTable === 'function') window.renderOwnerOnlineOrdersTable();
     alert(`✅ অর্ডার #${oid} কনফার্ম হয়েছে! এখন কাস্টমারের পপ-আপে বিকাশ/নগদে টাকা পাঠানোর বাটন দেখাবে।`);
   };
 
@@ -50271,93 +50240,12 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
       alert(`✅ পেমেন্ট কনফার্ম হয়েছে! মোট অগ্রিম জমা: ৳${ord.advancePaid}`);
     }
   };
-     // মূল কোডের অপ্রয়োজনীয় রি-রেন্ডার থামিয়ে টেবিল ও বাটন একদম স্থির রাখা
-  let lastRenderedShopSnapshot = '';
-  const origShopTableRender = window.renderOwnerOnlineOrdersTable;
-  if (typeof origShopTableRender === 'function') {
-    window.renderOwnerOnlineOrdersTable = function() {
-      const box = document.getElementById('owner-online-orders-tbody');
-      const curSnap = JSON.stringify((window.posCustomerOnlineOrders || []).map(o => ({
-        id: o.orderId || o.id,
-        st: o.status,
-        pv: o.paymentVerifyStatus,
-        pa: o.pendingPayInfo?.amount,
-        ap: o.advancePaid
-      })));
-      // ডাটায় আসল পরিবর্তন না হলে টেবিল মুছে নতুন করে আঁকবে না (ফলে বাটন কখনোই নড়বে না)
-      if (box && box.rows.length > 0 && curSnap === lastRenderedShopSnapshot) {
-        injectOwnerConfirmAndPaymentUI();
-        return;
-      }
-      lastRenderedShopSnapshot = curSnap;
-      origShopTableRender.apply(this, arguments);
-      injectOwnerConfirmAndPaymentUI();
-    };
-  }
 
-  // '📥 বিলে লোড' চাপলে কাস্টমারের পাঠানো অগ্রিম টাকা স্বয়ংক্রিয়ভাবে বিলে বসানো
-  const origLoadOrderToBill = window.loadOnlineOrderToBilling;
-  if (typeof origLoadOrderToBill === 'function') {
-    window.loadOnlineOrderToBilling = function(oid) {
-      origLoadOrderToBill.apply(this, arguments);
-      const ord = (window.posCustomerOnlineOrders || []).find(o => String(o.orderId || o.id) === String(oid));
-      if (ord && Number(ord.advancePaid) > 0) {
-        setTimeout(() => {
-          const paidInp = document.getElementById('paid-amount') || document.getElementById('bill-paid-input');
-          if (paidInp) {
-            paidInp.value = Number(ord.advancePaid);
-            paidInp.dispatchEvent(new Event('input', { bubbles: true }));
-          }
-        }, 250);
-      }
-    };
-  }
-  // মূল কোডের প্রতি ৪ সেকেন্ডের syncOnlineOrdersWithCloud যেন টেবিল মুছে না দেয়
-  if (typeof window.syncOnlineOrdersWithCloud === 'function') {
-    const origBgSync = window.syncOnlineOrdersWithCloud;
-    window.syncOnlineOrdersWithCloud = async function(forcePush) {
-      if (forcePush) return origBgSync.apply(this, arguments);
-      const prevSnap = JSON.stringify(window.posCustomerOnlineOrders || []);
-      await pullOrdersVault();
-      const newSnap = JSON.stringify(window.posCustomerOnlineOrders || []);
-      if (prevSnap !== newSnap && typeof window.renderOwnerOnlineOrdersTable === 'function') {
-        lastRenderedShopSnapshot = '';
-        window.renderOwnerOnlineOrdersTable();
-      }
-      injectOwnerConfirmAndPaymentUI();
-    };
-  }
-
-  const instantDomObserver = new MutationObserver(() => {
-    injectOwnerConfirmAndPaymentUI();
-  });
-  instantDomObserver.observe(document.body, { childList: true, subtree: true });
-
-  const instantDomObserver = new MutationObserver(() => {
-    injectOwnerConfirmAndPaymentUI();
-  });
-  instantDomObserver.observe(document.body, { childList: true, subtree: true });
-
-
-  // ক্লাউড থেকে ডাটা আনার পর সরাসরি UI আপডেট (কোনো অপ্রয়োজনীয় রি-রেন্ডার ছাড়াই)
-  injectOwnerConfirmAndPaymentUI();
+  setInterval(injectOwnerConfirmAndPaymentUI, 600);
   setInterval(async () => {
-    const prevCakeJson = JSON.stringify(window.posOnlineCakeOrders || []);
-    const prevShopJson = JSON.stringify(window.posCustomerOnlineOrders || []);
     await pullOrdersVault();
-    const newCakeJson = JSON.stringify(window.posOnlineCakeOrders || []);
-    const newShopJson = JSON.stringify(window.posCustomerOnlineOrders || []);
-
-    // কেবল ক্লাউডে নতুন কোনো পরিবর্তন এলেই তালিকা আপডেট হবে, নাহলে একদম স্থির থাকবে
-    if (prevCakeJson !== newCakeJson && typeof window.onBakingSubSectionOpened === 'function') {
-      window.onBakingSubSectionOpened();
-    }
-    if (prevShopJson !== newShopJson && typeof window.renderOwnerOnlineOrdersTable === 'function') {
-      window.renderOwnerOnlineOrdersTable();
-    }
-    injectOwnerConfirmAndPaymentUI();
+    if (typeof window.onBakingSubSectionOpened === 'function') window.onBakingSubSectionOpened();
   }, 6000);
-
 })();
 </script>
 
