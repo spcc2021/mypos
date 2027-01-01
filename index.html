@@ -46824,8 +46824,10 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
     });
 
     if (typeof window.onBakingSubSectionOpened === 'function') {
-      window.onBakingSubSectionOpened(groupKey);
+      window.onBakingSubSectionOpened();
+      injectOwnerConfirmAndPaymentUI();
     }
+
   };
 
   // টপ-বার তৈরি ও বসানো
