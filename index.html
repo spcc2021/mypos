@@ -37555,9 +37555,9 @@ setInterval(function() {
         renderOwnerOnlineOrdersTable();
       }
 
-      if (forcePush) {
+         if (forcePush) {
         await fetch(ONLINE_ORDERS_URL, {
-          method: 'PUT',
+          method: 'PATCH',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             orders: mergedOrders,
@@ -37566,6 +37566,7 @@ setInterval(function() {
           })
         });
       }
+
     } catch (err) {}
   };
 
@@ -42738,11 +42739,12 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
         cloudData.deletedOrderIds = mergedDeletedIds;
         cloudData.updatedAt = Date.now();
 
-        await fetch(URL_ORDERS_VAULT, {
-          method: 'PUT',
+                await fetch(URL_ORDERS_VAULT, {
+          method: 'PATCH',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(cloudData)
         });
+
       }
 
       if (!isOrderMode && typeof window.renderOwnerOnlineOrdersTable === 'function') {
