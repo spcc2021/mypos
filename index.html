@@ -46393,8 +46393,8 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
     const btn = document.getElementById('btn-submit-portal-cake');
     if (btn) { btn.disabled = true; btn.innerText = '⏳ অর্ডার পাঠানো হচ্ছে...'; }
 
-       try {
-      const FB_VAULT = "https://" + "mysupershoppos-default-rtdb." + "firebaseio.com";
+          try {
+      const FB_VAULT = "https://" + "mysupershoppos-default-rtdb." + "firebaseio.com" + "/pos_online_orders_live" + ".json";
       const res = await fetch(FB_VAULT + '?t=' + Date.now());
       const cloudData = (await res.json()) || {};
 
