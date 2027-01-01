@@ -46396,11 +46396,11 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
     const btn = document.getElementById('btn-submit-portal-cake');
     if (btn) { btn.disabled = true; btn.innerText = '⏳ অর্ডার পাঠানো হচ্ছে...'; }
 
-        try {
+    try {
       const FB_BASE_VAULT = "https://" + "mysupershoppos-default-rtdb." + "firebaseio.com" + "/pos_online_orders_live";
       const FB_VAULT = FB_BASE_VAULT + ".json";
 
-      // ১. নতুন অর্ডারটি নিজস্ব ইউনিক আইডিতে সেভ করা
+      // ১. সরাসরি নিজস্ব ইউনিক আইডিতে ০.৫ সেকেন্ডে অর্ডার সেভ করা
       const directPutRes = await fetch(`${FB_BASE_VAULT}/cakeOrdersById/${newCakeOrder.id}.json`, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
@@ -46409,51 +46409,37 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
 
       if (!directPutRes.ok) throw new Error('Direct save failed');
 
-      // ২. ক্লাউড থেকে সব অর্ডার এনে সবচেয়ে নতুন স্ট্যাটাস ও পেমেন্ট তথ্য অক্ষত রাখা
-      const res = await fetch(FB_VAULT + '?t=' + Date.now());
-      const cloudData = (await res.json()) || {};
-
-      const delSet = new Set(JSON.parse(localStorage.getItem('pos_deleted_cake_order_ids') || '[]').map(String));
-      if (Array.isArray(cloudData.deletedCakeOrderIds)) {
-        cloudData.deletedCakeOrderIds.forEach(id => delSet.add(String(id)));
-      }
-
-      const byIdList = (cloudData.cakeOrdersById && typeof cloudData.cakeOrdersById === 'object')
-        ? Object.values(cloudData.cakeOrdersById)
-        : [];
-      const mainList = Array.isArray(cloudData.cakeOrders) ? cloudData.cakeOrders : [];
-
-      const orderMap = new Map();
-      // আগে পুরোনো বাই-আইডি, তারপর সর্বশেষ আপডেট হওয়া মূল তালিকা (যাতে কনফার্ম ও পেমেন্ট তথ্য না হারায়)
-      [...byIdList, ...mainList].forEach(o => {
-        if (o && o.id && !delSet.has(String(o.id))) {
-          const ex = orderMap.get(String(o.id));
-          if (!ex || (Number(o.updatedAt) || 0) >= (Number(ex.updatedAt) || 0)) {
-            orderMap.set(String(o.id), o);
-          }
-        }
-      });
-      orderMap.set(String(newCakeOrder.id), newCakeOrder);
-
-      const mergedCakes = Array.from(orderMap.values()).sort((a, b) => (Number(b.createdAt) || 0) - (Number(a.createdAt) || 0));
-
-      await fetch(FB_VAULT, {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          cakeOrders: mergedCakes,
-          updatedAt: Date.now()
-        })
-      });
-
-      window.posOnlineCakeOrders = mergedCakes;
-      Storage.prototype.setItem.call(localStorage, 'pos_online_cake_orders', JSON.stringify(mergedCakes));
+      // ২. লোকাল লিস্ট আপডেট করে সাথে সাথেই কাস্টমারকে কনফার্মেশন দেখানো (অপেক্ষা করতে হবে না)
+      const currentLocal = JSON.parse(localStorage.getItem('pos_online_cake_orders') || '[]');
+      const quickList = [newCakeOrder, ...currentLocal.filter(o => o && String(o.id) !== String(newCakeOrder.id))];
+      window.posOnlineCakeOrders = quickList;
+      Storage.prototype.setItem.call(localStorage, 'pos_online_cake_orders', JSON.stringify(quickList));
       localStorage.setItem('shw_portal_customer', JSON.stringify({ name, phone, address }));
 
       uploadedCustomerCakeUrl = '';
       alert(`🎉 ধন্যবাদ ${name}! আপনার কাস্টম কেক অর্ডার (#${newCakeOrder.id}) বেকিং সেকশনে পাঠানো হয়েছে।`);
       closePortalCakeSection();
+
+      // ৩. মূল তালিকার সাথে ব্যাকগ্রাউন্ডে নিরাপদ সিঙ্ক (ইউজারকে আটকে না রেখে)
+      fetch(FB_VAULT + '?t=' + Date.now()).then(r => r.json()).then(cloudData => {
+        const d = cloudData || {};
+        const delSet = new Set(JSON.parse(localStorage.getItem('pos_deleted_cake_order_ids') || '[]').map(String));
+        if (Array.isArray(d.deletedCakeOrderIds)) d.deletedCakeOrderIds.forEach(id => delSet.add(String(id)));
+
+        const mainList = Array.isArray(d.cakeOrders) ? d.cakeOrders : [];
+        const orderMap = new Map();
+        mainList.forEach(o => { if (o && o.id && !delSet.has(String(o.id))) orderMap.set(String(o.id), o); });
+        orderMap.set(String(newCakeOrder.id), newCakeOrder);
+
+        const mergedCakes = Array.from(orderMap.values()).sort((a, b) => (Number(b.createdAt) || 0) - (Number(a.createdAt) || 0));
+        return fetch(FB_VAULT, {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ cakeOrders: mergedCakes, updatedAt: Date.now() })
+        });
+      }).catch(() => {});
     } catch (e) {
+
 
 
       alert('⚠️ অর্ডার পাঠাতে সমস্যা হয়েছে, ইন্টারনেট সংযোগ পরীক্ষা করুন।');
@@ -47473,9 +47459,9 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
       `).join('');
     }
 
-    // অনলাইন কেক অর্ডার রেন্ডার ও ব্যাজ আপডেট
-    const orders = JSON.parse(localStorage.getItem('pos_online_cake_orders') || '[]');
-    const pCnt = orders.filter(o => o.status === 'pending').length;
+       // অনলাইন কেক অর্ডার রেন্ডার, ফিল্টার ও ব্যাজ আপডেট
+    const allOrders = JSON.parse(localStorage.getItem('pos_online_cake_orders') || '[]');
+    const pCnt = allOrders.filter(o => o.status === 'pending').length;
     const topB = document.getElementById('bk-dd-online-badge');
     const itemB = document.getElementById('bk-item-online-cnt');
     if (topB) { topB.innerText = pCnt; topB.style.display = pCnt > 0 ? 'inline-block' : 'none'; }
@@ -47484,12 +47470,80 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
     const ordBox = document.getElementById('bk-online-orders-render-box');
     if (!ordBox) return;
 
+    // ফিল্টার বার না থাকলে উপরে তৈরি করা
+    if (!document.getElementById('bk-cake-filter-toolbar')) {
+      const fBar = document.createElement('div');
+      fBar.id = 'bk-cake-filter-toolbar';
+      fBar.style.cssText = 'background:#fdf2f8; border:1.5px solid #fbcfe8; border-radius:9px; padding:10px; margin-bottom:12px;';
+      fBar.innerHTML = `
+        <div style="display:flex; gap:5px; flex-wrap:wrap; margin-bottom:8px;">
+          <button type="button" class="btn btn-sm bk-st-flt active" data-st="all" style="background:#be185d; color:#fff;" onclick="setBkCakeFilter('st', 'all')">সব (${allOrders.length})</button>
+          <button type="button" class="btn btn-sm bk-st-flt" data-st="pending" style="background:#fff; color:#1e293b; border:1px solid #cbd5e1;" onclick="setBkCakeFilter('st', 'pending')">⏳ পেন্ডিং</button>
+          <button type="button" class="btn btn-sm bk-st-flt" data-st="confirmed" style="background:#fff; color:#1e293b; border:1px solid #cbd5e1;" onclick="setBkCakeFilter('st', 'confirmed')">✅ কনফার্মড</button>
+          <button type="button" class="btn btn-sm bk-st-flt" data-st="baking" style="background:#fff; color:#1e293b; border:1px solid #cbd5e1;" onclick="setBkCakeFilter('st', 'baking')">👩‍🍳 তৈরি হচ্ছে</button>
+          <button type="button" class="btn btn-sm bk-st-flt" data-st="ready" style="background:#fff; color:#1e293b; border:1px solid #cbd5e1;" onclick="setBkCakeFilter('st', 'ready')">🎁 প্রস্তুত</button>
+          <button type="button" class="btn btn-sm bk-st-flt" data-st="completed" style="background:#fff; color:#1e293b; border:1px solid #cbd5e1;" onclick="setBkCakeFilter('st', 'completed')">✔️ সম্পন্ন</button>
+          <button type="button" class="btn btn-sm bk-st-flt" data-st="cancelled" style="background:#fff; color:#1e293b; border:1px solid #cbd5e1;" onclick="setBkCakeFilter('st', 'cancelled')">❌ বাতিল</button>
+        </div>
+        <div style="display:flex; gap:6px; flex-wrap:wrap; align-items:center;">
+          <input type="text" id="bk-cake-q-search" placeholder="🔍 নাম, মোবাইল বা অর্ডার ID..." style="flex:1; min-width:170px; padding:6px 9px; font-size:12.5px;" oninput="window.onBakingSubSectionOpened('online-orders')">
+          <select id="bk-cake-day-flt" style="width:auto; padding:6px 9px; font-size:12.5px; font-weight:bold;" onchange="window.onBakingSubSectionOpened('online-orders')">
+            <option value="all">📅 সব ডেলিভারি তারিখ</option>
+            <option value="today">🔥 আজ ডেলিভারি</option>
+            <option value="tomorrow">📆 আগামীকাল ডেলিভারি</option>
+            <option value="week">🗓️ আগামী ৭ দিন</option>
+          </select>
+          <input type="date" id="bk-cake-exact-date" style="width:auto; padding:5px 8px; font-size:12px;" onchange="window.onBakingSubSectionOpened('online-orders')">
+          <button type="button" class="btn btn-warning btn-sm" onclick="document.getElementById('bk-cake-q-search').value=''; document.getElementById('bk-cake-day-flt').value='all'; document.getElementById('bk-cake-exact-date').value=''; setBkCakeFilter('st', 'all');">রিসেট</button>
+        </div>
+      `;
+      ordBox.parentElement.insertBefore(fBar, ordBox);
+
+      window._bkActiveCakeSt = 'all';
+      window.setBkCakeFilter = function(type, val) {
+        if (type === 'st') window._bkActiveCakeSt = val;
+        document.querySelectorAll('.bk-st-flt').forEach(b => {
+          const isAct = b.getAttribute('data-st') === window._bkActiveCakeSt;
+          b.style.background = isAct ? '#be185d' : '#ffffff';
+          b.style.color = isAct ? '#ffffff' : '#1e293b';
+        });
+        window.onBakingSubSectionOpened('online-orders');
+      };
+    }
+
+    const stFilter = window._bkActiveCakeSt || 'all';
+    const qStr = (document.getElementById('bk-cake-q-search')?.value || '').trim().toLowerCase();
+    const dayMode = document.getElementById('bk-cake-day-flt')?.value || 'all';
+    const exactDate = document.getElementById('bk-cake-exact-date')?.value || '';
+
+    const todayStr = new Date().toISOString().split('T')[0];
+    const tomorrowStr = new Date(Date.now() + 86400000).toISOString().split('T')[0];
+    const next7Str = new Date(Date.now() + 7 * 86400000).toISOString().split('T')[0];
+
+    // সব বাটনের কাউন্ট আপডেট
+    const allBtn = document.querySelector('.bk-st-flt[data-st="all"]');
+    if (allBtn) allBtn.innerText = `সব (${allOrders.length})`;
+
+    const orders = allOrders.filter(o => {
+      if (stFilter !== 'all' && o.status !== stFilter) return false;
+      if (exactDate && o.deliveryDate !== exactDate) return false;
+      if (!exactDate && dayMode !== 'all') {
+        if (dayMode === 'today' && o.deliveryDate !== todayStr) return false;
+        if (dayMode === 'tomorrow' && o.deliveryDate !== tomorrowStr) return false;
+        if (dayMode === 'week' && (o.deliveryDate < todayStr || o.deliveryDate > next7Str)) return false;
+      }
+      if (qStr) {
+        const hay = `${o.id} ${o.customerName} ${o.customerPhone} ${o.cakeFlavor} ${o.deliveryZone}`.toLowerCase();
+        if (!hay.includes(qStr)) return false;
+      }
+      return true;
+    });
+
     if (orders.length === 0) {
-      ordBox.innerHTML = '<div style="text-align:center; padding:20px; color:#64748b; background:#f8fafc; border-radius:8px;">কাস্টমার পোর্টাল থেকে এখনো কোনো অনলাইন কেক অর্ডার আসেনি।</div>';
+      ordBox.innerHTML = '<div style="text-align:center; padding:20px; color:#64748b; background:#f8fafc; border-radius:8px;">এই ফিল্টারে কোনো অনলাইন কেক অর্ডার পাওয়া যায়নি।</div>';
       return;
     }
 
-    const todayStr = new Date().toISOString().split('T')[0];
     const stLabels = {
       pending: '⏳ পেন্ডিং (অনুমোদনের অপেক্ষায়)',
       confirmed: '✅ কনফার্মড',
@@ -47500,6 +47554,7 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
     };
 
     ordBox.innerHTML = orders.map(o => {
+
       const isUrgent = (o.deliveryDate === todayStr) && o.status !== 'completed' && o.status !== 'cancelled';
       const cleanPh = String(o.customerPhone || '').replace(/[^0-9]/g, '');
       const waPh = cleanPh.startsWith('01') ? '88' + cleanPh : cleanPh;
