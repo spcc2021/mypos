@@ -39966,9 +39966,8 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
         `).join('')}
       `;
     }
-
     if (vGrid) {
-      vGrid.innerHTML = nativeCats.slice(0, 8).map(c => `
+      vGrid.innerHTML = nativeCats.map(c => `
         <div class="shw-vcat-card ${activeCategory === c ? 'active' : ''}" onclick="shwSelectCat('${c.replace(/'/g, "\\'")}')">
           <div class="shw-vcat-icon">${getCategoryEmoji(c)}</div>
           <div class="shw-vcat-label">${c}</div>
