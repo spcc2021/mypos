@@ -47417,11 +47417,12 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
     // অনলাইন কেক অর্ডার রেন্ডার ও ব্যাজ আপডেট
     const orders = JSON.parse(localStorage.getItem('pos_online_cake_orders') || '[]');
     const pCnt = orders.filter(o => o.status === 'pending').length;
-    const topB = document.getElementById('bk-dd-online-badge');
+     const topB = document.getElementById('bk-dd-online-badge');
     const itemB = document.getElementById('bk-item-online-cnt');
+    const navB = document.getElementById('nav-cake-online-badge');
     if (topB) { topB.innerText = pCnt; topB.style.display = pCnt > 0 ? 'inline-block' : 'none'; }
+    if (navB) { navB.innerText = pCnt; navB.style.display = pCnt > 0 ? 'inline-block' : 'none'; }
     if (itemB) itemB.innerText = pCnt;
-
     const ordBox = document.getElementById('bk-online-orders-render-box');
     if (!ordBox) return;
 
@@ -47788,10 +47789,16 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
     r.readAsText(f);
   };
 
-  setTimeout(() => {
+   setTimeout(() => {
     ensureAllBakingSubPanelsMounted();
     window.bkPullAndRenderOnlineOrders();
   }, 700);
+  setInterval(() => {
+    if (typeof window.bkPullAndRenderOnlineOrders === 'function') {
+      window.bkPullAndRenderOnlineOrders();
+    }
+  }, 8000);
+
 })();
 </script>
 <!-- ==================== বেকিং ও কেক কাস্টমার অফার ও মূল্যছাড় (WhatsApp মার্কেটিং প্যানেল) ==================== -->
@@ -49049,18 +49056,26 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
     const m = (options && options.method) ? options.method.toUpperCase() : 'GET';
 
     // pos_backup_live.json এ PUT রিকোয়েস্ট গেলে সেটিকে নিরাপদ PATCH এ রূপান্তর করা, যাতে অন্য ডাটা না মুছে যায়
-    if (m === 'PUT' && u.includes('pos_backup_live.json') && options && options.body) {
+     if (m === 'PUT' && (u.includes('pos_backup_live.json') || u.includes('pos_online_orders_live.json')) && options && options.body) {
       try {
         const bodyObj = JSON.parse(options.body);
-        // যদি প্রোডাক্ট লিস্ট খালি থাকে, তবে কখনোই ক্লাউডের প্রোডাক্ট লিস্ট মুছবে না
-        const incomingProds = safeParseArr(bodyObj.pos_products);
-        if (incomingProds.length === 0) {
-          delete bodyObj.pos_products;
+        if (u.includes('pos_backup_live.json')) {
+          const incomingProds = safeParseArr(bodyObj.pos_products);
+          if (incomingProds.length === 0) delete bodyObj.pos_products;
+        }
+        if (u.includes('pos_online_orders_live.json')) {
+          if (Array.isArray(bodyObj.cakeOrders) && bodyObj.cakeOrders.length === 0 && !(Array.isArray(bodyObj.deletedCakeOrderIds) && bodyObj.deletedCakeOrderIds.length > 0)) {
+            delete bodyObj.cakeOrders;
+          }
+          if (Array.isArray(bodyObj.cakeCatalog) && bodyObj.cakeCatalog.length === 0 && !(Array.isArray(bodyObj.deletedCakeCatalogIds) && bodyObj.deletedCakeCatalogIds.length > 0)) {
+            delete bodyObj.cakeCatalog;
+          }
         }
         options.method = 'PATCH';
         options.body = JSON.stringify(bodyObj);
       } catch (e) {}
     }
+
     return rawFetch.apply(this, arguments);
   };
 
