@@ -49795,5 +49795,457 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
 
 })();
 </script>
+<!-- ==================== কাস্টমার অর্ডার কনফার্মেশন, বিকাশ/নগদ (আংশিক/পুরো) পেমেন্ট ও মালিক ভেরিফিকেশন ==================== -->
+<script>
+(function initOrderConfirmAndBkashNagadVerifySystem() {
+  const FB_HOST = "mysupershoppos-default-rtdb." + "firebaseio.com";
+  const URL_ORDERS_VAULT = "https://" + FB_HOST + "/pos_online_orders_live.json";
+  const isOrderMode = window.location.search.toLowerCase().includes('order') ||
+                      window.location.hash.toLowerCase().includes('order');
+
+  function cleanDigits(str) {
+    const bn = { '০':'0','১':'1','২':'2','৩':'3','৪':'4','৫':'5','৬':'6','৭':'7','৮':'8','৯':'9' };
+    return String(str || '').replace(/[০-৯]/g, d => bn[d]).replace(/[^0-9]/g, '');
+  }
+
+  // ১. ক্লাউড সুরক্ষা: কোনো ব্যাকগ্রাউন্ড সিঙ্ক যেন অর্ডার বা কেক অর্ডার মুছে না দেয়
+  const rawFetch = window.fetch;
+  window.fetch = function(url, options) {
+    const u = String(url || '');
+    const m = (options && options.method) ? options.method.toUpperCase() : 'GET';
+    if ((m === 'PUT' || m === 'PATCH') && u.includes('pos_online_orders_live.json') && options && options.body) {
+      try {
+        const bodyObj = JSON.parse(options.body);
+        const delCakeIds = Array.isArray(bodyObj.deletedCakeOrderIds) ? bodyObj.deletedCakeOrderIds : [];
+        const delOrdIds = Array.isArray(bodyObj.deletedOrderIds) ? bodyObj.deletedOrderIds : [];
+        if (Array.isArray(bodyObj.cakeOrders) && bodyObj.cakeOrders.length === 0 && delCakeIds.length === 0) {
+          delete bodyObj.cakeOrders;
+        }
+        if (Array.isArray(bodyObj.orders) && bodyObj.orders.length === 0 && delOrdIds.length === 0) {
+          delete bodyObj.orders;
+        }
+        options.method = 'PATCH';
+        options.body = JSON.stringify(bodyObj);
+      } catch (e) {}
+    }
+    return rawFetch.apply(this, arguments);
+  };
+
+  async function pullOrdersVault() {
+    try {
+      const res = await rawFetch(URL_ORDERS_VAULT + '?t=' + Date.now());
+      const data = await res.json();
+      if (data && typeof data === 'object') {
+        if (Array.isArray(data.cakeOrders)) {
+          const delSet = new Set(JSON.parse(localStorage.getItem('pos_deleted_cake_order_ids') || '[]').map(String));
+          if (Array.isArray(data.deletedCakeOrderIds)) data.deletedCakeOrderIds.forEach(id => delSet.add(String(id)));
+          const validCakes = data.cakeOrders.filter(o => o && o.id && !delSet.has(String(o.id)));
+          window.posOnlineCakeOrders = validCakes;
+          Storage.prototype.setItem.call(localStorage, 'pos_online_cake_orders', JSON.stringify(validCakes));
+        }
+        if (Array.isArray(data.orders)) {
+          const delOrdSet = new Set(JSON.parse(localStorage.getItem('pos_deleted_online_order_ids') || '[]').map(String));
+          if (Array.isArray(data.deletedOrderIds)) data.deletedOrderIds.forEach(id => delOrdSet.add(String(id)));
+          const validOrders = data.orders.filter(o => o && (o.orderId || o.id) && !delOrdSet.has(String(o.orderId || o.id)));
+          window.posCustomerOnlineOrders = validOrders;
+          Storage.prototype.setItem.call(localStorage, 'pos_customer_online_orders', JSON.stringify(validOrders));
+        }
+        return data;
+      }
+    } catch (e) {}
+    return null;
+  }
+
+  async function patchOrdersVault(patchObj) {
+    patchObj.updatedAt = Date.now();
+    await rawFetch(URL_ORDERS_VAULT, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(patchObj)
+    });
+  }
+
+  // =========================================================================
+  // ২. কাস্টমার পোর্টাল (?order): পপ-আপে কনফার্ম হওয়ার পর বিকাশ/নগদ পেমেন্ট ও স্ট্যাটাস
+  // =========================================================================
+  if (isOrderMode) {
+    function getWalletNumbers() {
+      const shopCfg = JSON.parse(localStorage.getItem('pos_shop_settings') || '{}');
+      const delivCfg = JSON.parse(localStorage.getItem('pos_delivery_settings') || '{}');
+      return {
+        bkash: delivCfg.bkashNum || shopCfg.bkash || '01557081881',
+        nagad: delivCfg.nagadNum || shopCfg.nagad || '01557081881'
+      };
+    }
+
+    // পপ-আপ (আমার অর্ডারসমূহ) ওপেন করলে সর্বশেষ ডাটা এনে কার্ড সাজানো
+    const origOpenModal = window.shwOpenMyOrdersModal;
+    window.shwOpenMyOrdersModal = async function(manualPh) {
+      await pullOrdersVault();
+      if (typeof origOpenModal === 'function') {
+        await origOpenModal.apply(this, arguments);
+      }
+      renderInteractiveOrderCardsInPopup(manualPh);
+    };
+
+    function renderInteractiveOrderCardsInPopup(manualPh) {
+      const box = document.getElementById('shw-my-orders-list');
+      if (!box) return;
+
+      const profile = JSON.parse(localStorage.getItem('shw_portal_customer') || 'null');
+      const ph = cleanDigits(manualPh !== undefined ? manualPh : (profile?.phone || ''));
+      if (ph.length < 10) return;
+      const last10 = ph.slice(-10);
+
+      const wallets = getWalletNumbers();
+      const cakes = (window.posOnlineCakeOrders || []).filter(o => o && cleanDigits(o.customerPhone || '').endsWith(last10));
+      const shopOrders = (window.posCustomerOnlineOrders || []).filter(o => o && cleanDigits(o.customerPhone || o.custPhone || '').endsWith(last10));
+
+      if (cakes.length === 0 && shopOrders.length === 0) return;
+
+      const stLabels = {
+        pending: '⏳ অনুমোদনের অপেক্ষায়',
+        confirmed: '✅ কনফার্মড (পেমেন্ট করুন)',
+        baking: '👩‍🍳 তৈরি হচ্ছে',
+        packing: '📦 প্যাকিং হচ্ছে',
+        out_for_delivery: '🛵 ডেলিভারিতে',
+        ready: '🎁 প্রস্তুত (Ready)',
+        completed: '✔️ সম্পন্ন',
+        cancelled: '❌ বাতিল'
+      };
+
+      let html = '';
+
+      // ক. কাস্টম কেক অর্ডার কার্ডসমূহ
+      if (cakes.length > 0) {
+        html += `<div style="font-weight:800; color:#be185d; margin-bottom:6px; font-size:13.5px;">🎂 কাস্টম কেক অর্ডারসমূহ (${cakes.length}টি):</div>`;
+        html += cakes.map(c => {
+          const st = String(c.status || 'pending').toLowerCase();
+          const due = Math.max(0, Number(c.dueAmount) || 0);
+          const isConfirmed = (st === 'confirmed' || st === 'baking' || st === 'ready');
+          const isSubmitted = c.paymentVerifyStatus === 'submitted';
+          const isCompleted = c.paymentVerifyStatus === 'verified' || (isConfirmed && due === 0);
+
+          return `
+            <div style="border:1.5px solid #f472b6; border-radius:9px; padding:10px; margin-bottom:9px; background:#fdf2f8;">
+              <div style="display:flex; justify-content:space-between; align-items:center; gap:6px;">
+                <strong>#${c.id} — ${c.cakeFlavor} (${c.weightLabel || c.pounds || ''})</strong>
+                <span style="background:#fff; color:#be185d; padding:2px 8px; border-radius:10px; font-size:11px; font-weight:800;">${stLabels[st] || c.status}</span>
+              </div>
+              <div style="font-size:12px; color:#334155; margin-top:4px; line-height:1.5;">
+                ✍️ লেখা: <b>"${c.cakeMessage || '-'}"</b> | 📅 ডেলিভারি: <b>${c.deliveryDate} (${c.deliveryTime || ''})</b><br>
+                💰 মোট: <b>৳${c.totalPrice}</b> | অগ্রিম/জমা: <b>৳${c.advancePaid || 0}</b> | বাকি: <b style="color:#dc2626;">৳${due}</b>
+              </div>
+
+              <div style="display:flex; gap:6px; flex-wrap:wrap; align-items:center; margin-top:7px;">
+                ${st === 'pending' ? `
+                  <button type="button" onclick="customerCancelPendingCakeOrder('${c.id}')" style="background:#dc2626; color:#fff; border:none; padding:5px 10px; border-radius:5px; font-size:11.5px; font-weight:bold; cursor:pointer;">❌ বাতিল করুন</button>
+                ` : ''}
+
+                ${isCompleted ? `
+                  <span style="background:#16a34a; color:#fff; padding:4px 10px; border-radius:5px; font-size:11.5px; font-weight:bold;">✅ পেমেন্ট কমপ্লিট</span>
+                ` : isSubmitted ? `
+                  <span style="background:#f59e0b; color:#fff; padding:4px 10px; border-radius:5px; font-size:11.5px; font-weight:bold;">⏳ পেমেন্ট যাচাই চলছে (${c.pendingPayInfo?.method || ''} ৳${c.pendingPayInfo?.amount || ''} | TrxID: ${c.pendingPayInfo?.trxId || ''})</span>
+                ` : (isConfirmed && due > 0) ? `
+                  <button type="button" onclick="const b=document.getElementById('paybox-cake-${c.id}'); b.style.display=b.style.display==='none'?'block':'none';" style="background:#db2777; color:#fff; border:none; padding:5px 11px; border-radius:5px; font-size:11.5px; font-weight:bold; cursor:pointer;">💳 বিকাশ / নগদ নম্বরে টাকা পাঠান</button>
+                ` : ''}
+              </div>
+
+              ${(isConfirmed && due > 0 && !isSubmitted) ? `
+                <div id="paybox-cake-${c.id}" style="display:none; margin-top:8px; background:#fff; border:1.5px solid #db2777; border-radius:7px; padding:9px;">
+                  <div style="font-size:12px; font-weight:bold; color:#831843; margin-bottom:6px; display:flex; flex-wrap:wrap; gap:6px;">
+                    <span>🟣 বিকাশ: <b>${wallets.bkash}</b> <button type="button" onclick="navigator.clipboard.writeText('${wallets.bkash}'); alert('✅ বিকাশ নম্বর কপি হয়েছে!');" style="background:#db2777; color:#fff; border:none; padding:1px 6px; border-radius:4px; font-size:10.5px; cursor:pointer;">কপি</button></span>
+                    <span>🟠 নগদ: <b>${wallets.nagad}</b> <button type="button" onclick="navigator.clipboard.writeText('${wallets.nagad}'); alert('✅ নগদ নম্বর কপি হয়েছে!');" style="background:#ea580c; color:#fff; border:none; padding:1px 6px; border-radius:4px; font-size:10.5px; cursor:pointer;">কপি</button></span>
+                  </div>
+                  <div style="display:grid; grid-template-columns:1fr 1fr; gap:5px; margin-bottom:5px;">
+                    <select id="pm-cake-${c.id}" style="padding:6px; font-size:12px; border:1px solid #cbd5e1; border-radius:5px;">
+                      <option value="bKash">🟣 বিকাশ (bKash)</option>
+                      <option value="Nagad">🟠 নগদ (Nagad)</option>
+                    </select>
+                    <input type="number" id="pa-cake-${c.id}" value="${due}" max="${due}" min="1" placeholder="টাকা (আংশিক/পুরো)" style="padding:6px; font-size:12px; border:1px solid #cbd5e1; border-radius:5px; font-weight:bold;">
+                  </div>
+                  <div style="display:grid; grid-template-columns:1fr 1fr; gap:5px; margin-bottom:6px;">
+                    <input type="tel" id="ps-cake-${c.id}" placeholder="প্রেরক নম্বর *" style="padding:6px; font-size:12px; border:1px solid #cbd5e1; border-radius:5px;">
+                    <input type="text" id="pt-cake-${c.id}" placeholder="TrxID লিখুন *" style="padding:6px; font-size:12px; border:1px solid #cbd5e1; border-radius:5px; text-transform:uppercase;">
+                  </div>
+                  <button type="button" onclick="submitPortalOrderPayment('cake', '${c.id}')" style="width:100%; background:#16a34a; color:#fff; border:none; padding:7px; border-radius:5px; font-size:12.5px; font-weight:bold; cursor:pointer;">🚀 পেমেন্ট তথ্য জমা দিন</button>
+                </div>
+              ` : ''}
+            </div>
+          `;
+        }).join('');
+      }
+
+      // খ. সাধারণ সুপারশপ অনলাইন অর্ডারসমূহ
+      if (shopOrders.length > 0) {
+        html += `<div style="font-weight:800; color:#1e40af; margin:8px 0 6px; font-size:13.5px;">🛍️ সুপারশপ অনলাইন অর্ডারসমূহ (${shopOrders.length}টি):</div>`;
+        html += shopOrders.map(o => {
+          const oid = String(o.orderId || o.id);
+          const st = String(o.status || 'pending').toLowerCase();
+          const total = Number(o.grandTotal ?? o.total ?? 0);
+          const paid = Number(o.advancePaid || 0);
+          const due = Math.max(0, total - paid);
+          const isConfirmed = (st === 'confirmed' || st === 'packing' || st === 'out_for_delivery');
+          const isSubmitted = o.paymentVerifyStatus === 'submitted';
+          const isCompleted = o.paymentVerifyStatus === 'verified' || (isConfirmed && due === 0);
+
+          return `
+            <div style="border:1.5px solid #93c5fd; border-radius:9px; padding:10px; margin-bottom:9px; background:#eff6ff;">
+              <div style="display:flex; justify-content:space-between; align-items:center; gap:6px;">
+                <strong>#${oid} (${o.date || ''})</strong>
+                <span style="background:#fff; color:#1e40af; padding:2px 8px; border-radius:10px; font-size:11px; font-weight:800;">${stLabels[st] || o.status}</span>
+              </div>
+              <div style="font-size:12px; color:#334155; margin-top:4px;">
+                💰 মোট বিল: <b>৳${total}</b> | জমা: <b>৳${paid}</b> | বাকি: <b style="color:#dc2626;">৳${due}</b>
+              </div>
+
+              <div style="display:flex; gap:6px; flex-wrap:wrap; align-items:center; margin-top:7px;">
+                ${st === 'pending' ? `
+                  <button type="button" onclick="cancelPortalShopOrder('${oid}')" style="background:#dc2626; color:#fff; border:none; padding:5px 10px; border-radius:5px; font-size:11.5px; font-weight:bold; cursor:pointer;">❌ বাতিল করুন</button>
+                ` : ''}
+
+                ${isCompleted ? `
+                  <span style="background:#16a34a; color:#fff; padding:4px 10px; border-radius:5px; font-size:11.5px; font-weight:bold;">✅ পেমেন্ট কমপ্লিট</span>
+                ` : isSubmitted ? `
+                  <span style="background:#f59e0b; color:#fff; padding:4px 10px; border-radius:5px; font-size:11.5px; font-weight:bold;">⏳ পেমেন্ট যাচাই চলছে (${o.pendingPayInfo?.method || ''} ৳${o.pendingPayInfo?.amount || ''} | TrxID: ${o.pendingPayInfo?.trxId || ''})</span>
+                ` : (isConfirmed && due > 0) ? `
+                  <button type="button" onclick="const b=document.getElementById('paybox-shop-${oid}'); b.style.display=b.style.display==='none'?'block':'none';" style="background:#1e40af; color:#fff; border:none; padding:5px 11px; border-radius:5px; font-size:11.5px; font-weight:bold; cursor:pointer;">💳 বিকাশ / নগদ নম্বরে টাকা পাঠান</button>
+                ` : ''}
+              </div>
+
+              ${(isConfirmed && due > 0 && !isSubmitted) ? `
+                <div id="paybox-shop-${oid}" style="display:none; margin-top:8px; background:#fff; border:1.5px solid #2563eb; border-radius:7px; padding:9px;">
+                  <div style="font-size:12px; font-weight:bold; color:#1e3a8a; margin-bottom:6px; display:flex; flex-wrap:wrap; gap:6px;">
+                    <span>🟣 বিকাশ: <b>${wallets.bkash}</b> <button type="button" onclick="navigator.clipboard.writeText('${wallets.bkash}'); alert('✅ বিকাশ নম্বর কপি হয়েছে!');" style="background:#db2777; color:#fff; border:none; padding:1px 6px; border-radius:4px; font-size:10.5px; cursor:pointer;">কপি</button></span>
+                    <span>🟠 নগদ: <b>${wallets.nagad}</b> <button type="button" onclick="navigator.clipboard.writeText('${wallets.nagad}'); alert('✅ নগদ নম্বর কপি হয়েছে!');" style="background:#ea580c; color:#fff; border:none; padding:1px 6px; border-radius:4px; font-size:10.5px; cursor:pointer;">কপি</button></span>
+                  </div>
+                  <div style="display:grid; grid-template-columns:1fr 1fr; gap:5px; margin-bottom:5px;">
+                    <select id="pm-shop-${oid}" style="padding:6px; font-size:12px; border:1px solid #cbd5e1; border-radius:5px;">
+                      <option value="bKash">🟣 বিকাশ (bKash)</option>
+                      <option value="Nagad">🟠 নগদ (Nagad)</option>
+                    </select>
+                    <input type="number" id="pa-shop-${oid}" value="${due}" max="${due}" min="1" placeholder="টাকা (আংশিক/পুরো)" style="padding:6px; font-size:12px; border:1px solid #cbd5e1; border-radius:5px; font-weight:bold;">
+                  </div>
+                  <div style="display:grid; grid-template-columns:1fr 1fr; gap:5px; margin-bottom:6px;">
+                    <input type="tel" id="ps-shop-${oid}" placeholder="প্রেরক নম্বর *" style="padding:6px; font-size:12px; border:1px solid #cbd5e1; border-radius:5px;">
+                    <input type="text" id="pt-shop-${oid}" placeholder="TrxID লিখুন *" style="padding:6px; font-size:12px; border:1px solid #cbd5e1; border-radius:5px; text-transform:uppercase;">
+                  </div>
+                  <button type="button" onclick="submitPortalOrderPayment('shop', '${oid}')" style="width:100%; background:#16a34a; color:#fff; border:none; padding:7px; border-radius:5px; font-size:12.5px; font-weight:bold; cursor:pointer;">🚀 পেমেন্ট তথ্য জমা দিন</button>
+                </div>
+              ` : ''}
+            </div>
+          `;
+        }).join('');
+      }
+
+      box.innerHTML = html;
+    }
+
+    window.cancelPortalShopOrder = async function(oid) {
+      if (!confirm('আপনি কি নিশ্চিত এই অর্ডারটি বাতিল করতে চান?')) return;
+      await pullOrdersVault();
+      const list = window.posCustomerOnlineOrders || [];
+      const ord = list.find(o => String(o.orderId || o.id) === String(oid));
+      if (!ord || String(ord.status).toLowerCase() !== 'pending') return alert('⚠️ এই অর্ডারটি ইতিমধ্যে কনফার্ম হয়েছে!');
+      ord.status = 'cancelled';
+      ord.updatedAt = Date.now();
+      Storage.prototype.setItem.call(localStorage, 'pos_customer_online_orders', JSON.stringify(list));
+      await patchOrdersVault({ orders: list });
+      renderInteractiveOrderCardsInPopup();
+    };
+
+    window.submitPortalOrderPayment = async function(kind, id) {
+      const m = document.getElementById(`pm-${kind}-${id}`)?.value || 'bKash';
+      const a = parseFloat(document.getElementById(`pa-${kind}-${id}`)?.value) || 0;
+      const s = cleanDigits(document.getElementById(`ps-${kind}-${id}`)?.value || '');
+      const t = (document.getElementById(`pt-${kind}-${id}`)?.value || '').trim().toUpperCase();
+
+      if (a <= 0) return alert('⚠️ সঠিক টাকার পরিমাণ লিখুন!');
+      if (s.length < 10) return alert('⚠️ যে মোবাইল নম্বর থেকে টাকা পাঠিয়েছেন সেটি লিখুন!');
+      if (t.length < 4) return alert('⚠️ সঠিক TrxID লিখুন!');
+
+      await pullOrdersVault();
+
+      if (kind === 'cake') {
+        const list = window.posOnlineCakeOrders || [];
+        const ord = list.find(o => String(o.id) === String(id));
+        if (!ord) return;
+        ord.paymentVerifyStatus = 'submitted';
+        ord.pendingPayInfo = { method: m, amount: Math.round(a), sender: s, trxId: t, submittedAt: Date.now() };
+        ord.updatedAt = Date.now();
+        Storage.prototype.setItem.call(localStorage, 'pos_online_cake_orders', JSON.stringify(list));
+        await patchOrdersVault({ cakeOrders: list });
+      } else {
+        const list = window.posCustomerOnlineOrders || [];
+        const ord = list.find(o => String(o.orderId || o.id) === String(id));
+        if (!ord) return;
+        ord.paymentVerifyStatus = 'submitted';
+        ord.pendingPayInfo = { method: m, amount: Math.round(a), sender: s, trxId: t, submittedAt: Date.now() };
+        ord.updatedAt = Date.now();
+        Storage.prototype.setItem.call(localStorage, 'pos_customer_online_orders', JSON.stringify(list));
+        await patchOrdersVault({ orders: list });
+      }
+
+      alert('✅ আপনার পেমেন্ট তথ্য দোকানে পাঠানো হয়েছে! মালিক কনফার্ম করলে এখানে "পেমেন্ট কমপ্লিট" দেখাবে।');
+      renderInteractiveOrderCardsInPopup();
+    };
+
+    pullOrdersVault();
+    return;
+  }
+
+  // =========================================================================
+  // ৩. মালিক প্যানেল: অর্ডার কনফার্ম ও কাস্টমারের পাঠানো টাকা কনফার্ম করার বাটন
+  // =========================================================================
+  function injectOwnerConfirmAndPaymentUI() {
+    // ক. অনলাইন কাস্টম কেক অর্ডার কার্ডে কাস্টমারের পেমেন্ট ভেরিফিকেশন ব্যাজ
+    const cakeBox = document.getElementById('bk-online-orders-render-box');
+    if (cakeBox) {
+      const cakes = JSON.parse(localStorage.getItem('pos_online_cake_orders') || '[]');
+      Array.from(cakeBox.querySelectorAll('.bk-online-ord-card')).forEach(card => {
+        if (card.querySelector('.owner-pay-verify-strip')) return;
+        const m = (card.innerText || '').match(/#(CAKE-\d+)/);
+        if (!m) return;
+        const ord = cakes.find(o => String(o.id) === m[1]);
+        if (!ord) return;
+
+        const actionRow = card.querySelector('div[style*="border-top"]');
+        if (!actionRow) return;
+
+        if (ord.paymentVerifyStatus === 'submitted' && ord.pendingPayInfo) {
+          const p = ord.pendingPayInfo;
+          const div = document.createElement('div');
+          div.className = 'owner-pay-verify-strip';
+          div.style.cssText = 'margin-top:6px; background:#fef3c7; border:1.5px solid #f59e0b; border-radius:6px; padding:7px 9px; font-size:12.5px; color:#92400e;';
+          div.innerHTML = `
+            🔔 <b>কাস্টমার টাকা পাঠিয়েছেন:</b> ${p.method} <b>৳${p.amount}</b> | প্রেরক: <b>${p.sender}</b> | TrxID: <b style="color:#b91c1c;">${p.trxId}</b>
+            <button type="button" class="btn btn-success btn-sm" style="margin-left:8px; padding:3px 10px;" onclick="ownerVerifyOrderPayment('cake', '${ord.id}')">✅ পেমেন্ট কনফার্ম করুন</button>
+          `;
+          actionRow.parentElement.insertBefore(div, actionRow);
+        } else if (ord.paymentVerifyStatus === 'verified') {
+          const div = document.createElement('div');
+          div.className = 'owner-pay-verify-strip';
+          div.style.marginTop = '4px';
+          div.innerHTML = `<span style="background:#dcfce7; color:#15803d; border:1px solid #86efac; padding:2px 8px; border-radius:5px; font-size:11.5px; font-weight:bold;">✅ পেমেন্ট কমপ্লিট (ভেরিফাইড)</span>`;
+          actionRow.parentElement.insertBefore(div, actionRow);
+        }
+      });
+    }
+
+    // খ. সুপারশপ অনলাইন অর্ডার টেবিলে '✅ অর্ডার কনফার্ম' ও '✅ পেমেন্ট কনফার্ম করুন' বাটন
+    const shopTbody = document.getElementById('owner-online-orders-tbody');
+    if (shopTbody) {
+      const shopOrders = window.posCustomerOnlineOrders || [];
+      Array.from(shopTbody.rows).forEach(tr => {
+        if (tr.querySelector('.owner-shop-pay-strip')) return;
+        const m = (tr.cells[0]?.innerText || '').match(/#(ORD-\d+)/);
+        if (!m) return;
+        const ord = shopOrders.find(o => String(o.orderId || o.id) === m[1]);
+        if (!ord) return;
+
+        const actionCell = tr.cells[tr.cells.length - 1];
+        const statusCell = tr.cells[5];
+        if (!actionCell || !statusCell) return;
+
+        const strip = document.createElement('div');
+        strip.className = 'owner-shop-pay-strip';
+        strip.style.marginTop = '5px';
+
+        // পেন্ডিং থাকলে দ্রুত অর্ডার কনফার্ম বাটন
+        if (String(ord.status).toLowerCase() === 'pending') {
+          strip.innerHTML += `<button type="button" class="btn btn-primary btn-sm" style="margin-bottom:4px;" onclick="ownerConfirmShopOrder('${ord.orderId || ord.id}')">✅ অর্ডার কনফার্ম</button><br>`;
+        }
+
+        // কাস্টমার টাকা পাঠালে পেমেন্ট কনফার্ম বাটন
+        if (ord.paymentVerifyStatus === 'submitted' && ord.pendingPayInfo) {
+          const p = ord.pendingPayInfo;
+          strip.innerHTML += `
+            <div style="background:#fef3c7; border:1px solid #f59e0b; padding:5px; border-radius:5px; font-size:11.5px; color:#92400e; margin-top:4px;">
+              🔔 ${p.method} <b>৳${p.amount}</b> (${p.sender})<br>TrxID: <b>${p.trxId}</b><br>
+              <button type="button" class="btn btn-success btn-sm" style="margin-top:3px;" onclick="ownerVerifyOrderPayment('shop', '${ord.orderId || ord.id}')">✅ পেমেন্ট কনফার্ম করুন</button>
+            </div>
+          `;
+        } else if (ord.paymentVerifyStatus === 'verified') {
+          strip.innerHTML += `<span style="background:#dcfce7; color:#15803d; padding:2px 6px; border-radius:4px; font-size:11px; font-weight:bold;">✅ পেমেন্ট কমপ্লিট (জমা: ৳${ord.advancePaid || 0})</span>`;
+        }
+
+        actionCell.appendChild(strip);
+      });
+    }
+  }
+
+  window.ownerConfirmShopOrder = async function(oid) {
+    await pullOrdersVault();
+    const list = window.posCustomerOnlineOrders || [];
+    const ord = list.find(o => String(o.orderId || o.id) === String(oid));
+    if (!ord) return;
+    ord.status = 'confirmed';
+    ord.updatedAt = Date.now();
+    Storage.prototype.setItem.call(localStorage, 'pos_customer_online_orders', JSON.stringify(list));
+    await patchOrdersVault({ orders: list });
+    if (typeof window.renderOwnerOnlineOrdersTable === 'function') window.renderOwnerOnlineOrdersTable();
+    alert(`✅ অর্ডার #${oid} কনফার্ম হয়েছে! এখন কাস্টমারের পপ-আপে বিকাশ/নগদে টাকা পাঠানোর বাটন দেখাবে।`);
+  };
+
+  window.ownerVerifyOrderPayment = async function(kind, id) {
+    await pullOrdersVault();
+    if (kind === 'cake') {
+      const list = window.posOnlineCakeOrders || [];
+      const ord = list.find(o => String(o.id) === String(id));
+      if (!ord || !ord.pendingPayInfo) return;
+      const p = ord.pendingPayInfo;
+      if (!confirm(`আপনি কি নিশ্চিত ${ord.customerName}-এর পাঠানো ${p.method} ৳${p.amount} (TrxID: ${p.trxId}) কনফার্ম করতে চান?`)) return;
+
+      ord.advancePaid = (Number(ord.advancePaid) || 0) + (Number(p.amount) || 0);
+      ord.dueAmount = Math.max(0, (Number(ord.totalPrice) || 0) - ord.advancePaid);
+      ord.paymentMethod = p.method;
+      ord.trxId = p.trxId;
+      ord.paymentVerifyStatus = 'verified';
+      delete ord.pendingPayInfo;
+      ord.updatedAt = Date.now();
+
+      Storage.prototype.setItem.call(localStorage, 'pos_online_cake_orders', JSON.stringify(list));
+      if (Array.isArray(window.bakingRecords)) {
+        const rec = window.bakingRecords.find(r => String(r.invNo) === String(ord.id));
+        if (rec) {
+          rec.paid = ord.advancePaid;
+          rec.due = ord.dueAmount;
+          localStorage.setItem('pos_baking_records', JSON.stringify(window.bakingRecords));
+          if (typeof renderBakingDashboard === 'function') renderBakingDashboard();
+        }
+      }
+      await patchOrdersVault({ cakeOrders: list });
+      if (typeof window.onBakingSubSectionOpened === 'function') window.onBakingSubSectionOpened();
+      alert(`✅ পেমেন্ট কনফার্ম হয়েছে! মোট জমা: ৳${ord.advancePaid}, বাকি: ৳${ord.dueAmount}`);
+    } else {
+      const list = window.posCustomerOnlineOrders || [];
+      const ord = list.find(o => String(o.orderId || o.id) === String(id));
+      if (!ord || !ord.pendingPayInfo) return;
+      const p = ord.pendingPayInfo;
+      if (!confirm(`আপনি কি নিশ্চিত ${ord.customerName}-এর পাঠানো ${p.method} ৳${p.amount} (TrxID: ${p.trxId}) কনফার্ম করতে চান?`)) return;
+
+      ord.advancePaid = (Number(ord.advancePaid) || 0) + (Number(p.amount) || 0);
+      ord.paymentMethod = p.method;
+      ord.paymentSender = p.sender;
+      ord.paymentTrxId = p.trxId;
+      ord.paymentVerifyStatus = 'verified';
+      delete ord.pendingPayInfo;
+      ord.updatedAt = Date.now();
+
+      Storage.prototype.setItem.call(localStorage, 'pos_customer_online_orders', JSON.stringify(list));
+      await patchOrdersVault({ orders: list });
+      if (typeof window.renderOwnerOnlineOrdersTable === 'function') window.renderOwnerOnlineOrdersTable();
+      alert(`✅ পেমেন্ট কনফার্ম হয়েছে! মোট অগ্রিম জমা: ৳${ord.advancePaid}`);
+    }
+  };
+
+  setInterval(injectOwnerConfirmAndPaymentUI, 600);
+  setInterval(async () => {
+    await pullOrdersVault();
+    if (typeof window.onBakingSubSectionOpened === 'function') window.onBakingSubSectionOpened();
+  }, 6000);
+})();
+</script>
+
 </body>
 </html>
