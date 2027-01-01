@@ -38320,7 +38320,7 @@ setInterval(function() {
         '<td><b>' + o.customerName + '</b><br><small>📞 ' + o.customerPhone + '</small><br><small>' + o.address + '</small></td>' +
         '<td>' + modeTxt + '</td>' +
         '<td style="font-size:12px;">' + itemsTxt + '</td>' +
-        '<td>পণ্য: ৳' + o.itemsTotal + '<br>ডেলিভারি: <b>৳' + o.deliveryCharge + '</b> <button type="button" class="btn btn-warning btn-sm" style="padding:1px 5px; font-size:10px;" onclick="editOnlineOrderDeliveryFee(' + realIdx + ')" title="ডেলিভারি চার্জ পরিবর্তন করুন">✏️</button><br><strong style="color:#1e40af;">মোট: ৳' + o.grandTotal + '</strong>' + payStatusHtml + '</td>' +
+        '<td>পণ্য: ৳' + o.itemsTotal + '<br>ডেলিভারি: <b>৳' + o.deliveryCharge + '</b> <button type="button" class="btn btn-warning btn-sm" style="padding:1px 5px; font-size:10px;" onclick="editOnlineOrderDeliveryFee(' + realIdx + ')" title="ডেলিভারি চার্জ পরিবর্তন করুন">✏️</button><br><strong style="color:#1e40af;">মোট: ৳' + o.grandTotal + '</strong></td>' +
         '<td>' +
           '<select style="padding:4px; font-size:12px; font-weight:bold;" onchange="updateOnlineOrderStatus(' + realIdx + ', this.value)">' +
             '<option value="pending" ' + (o.status === 'pending' ? 'selected' : '') + '>⏳ অপেক্ষমাণ</option>' +
@@ -50300,13 +50300,24 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
     }
   };
 
-  setInterval(injectOwnerConfirmAndPaymentUI, 600);
+   // টেবিল রি-রেন্ডার হলেই সাথে সাথে বাটন বসানো (কোনো দেরি বা ফ্লিকার ছাড়া)
+  if (typeof window.renderOwnerOnlineOrdersTable === 'function' && !window.renderOwnerOnlineOrdersTable._wrappedForPay) {
+    const origRender = window.renderOwnerOnlineOrdersTable;
+    window.renderOwnerOnlineOrdersTable = function() {
+      const res = origRender.apply(this, arguments);
+      injectOwnerConfirmAndPaymentUI();
+      return res;
+    };
+    window.renderOwnerOnlineOrdersTable._wrappedForPay = true;
+  }
+
+  setInterval(injectOwnerConfirmAndPaymentUI, 500);
   setInterval(async () => {
     await pullOrdersVault();
+    if (typeof window.renderOwnerOnlineOrdersTable === 'function') window.renderOwnerOnlineOrdersTable();
     if (typeof window.onBakingSubSectionOpened === 'function') window.onBakingSubSectionOpened();
-  }, 6000);
+  }, 4000);
 })();
 </script>
-
 </body>
 </html>
