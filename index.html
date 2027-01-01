@@ -50240,21 +50240,26 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
       alert(`✅ পেমেন্ট কনফার্ম হয়েছে! মোট অগ্রিম জমা: ৳${ord.advancePaid}`);
     }
   };
-  const origRenderShopOrders = window.renderOwnerOnlineOrdersTable;
-  if (typeof origRenderShopOrders === 'function') {
-    window.renderOwnerOnlineOrdersTable = function() {
-      origRenderShopOrders.apply(this, arguments);
-      injectOwnerConfirmAndPaymentUI();
-    };
-  }
+    // তাৎক্ষণিক DOM পর্যবেক্ষক: টেবিল বা কার্ড আপডেট হওয়ার ০.০০০ সেকেন্ডেই বাটন বসিয়ে স্থির রাখা
+  const instantDomObserver = new MutationObserver(() => {
+    injectOwnerConfirmAndPaymentUI();
+  });
+  instantDomObserver.observe(document.body, { childList: true, subtree: true });
 
-  setInterval(injectOwnerConfirmAndPaymentUI, 600);
+  // ক্লাউড থেকে ডাটা আনার পর সরাসরি UI আপডেট (কোনো অপ্রয়োজনীয় রি-রেন্ডার ছাড়াই)
+  injectOwnerConfirmAndPaymentUI();
   setInterval(async () => {
+    const prevCakeJson = JSON.stringify(window.posOnlineCakeOrders || []);
+    const prevShopJson = JSON.stringify(window.posCustomerOnlineOrders || []);
     await pullOrdersVault();
-    if (typeof window.onBakingSubSectionOpened === 'function') {
+    const newCakeJson = JSON.stringify(window.posOnlineCakeOrders || []);
+    const newShopJson = JSON.stringify(window.posCustomerOnlineOrders || []);
+
+    // কেবল ক্লাউডে নতুন কোনো পরিবর্তন এলেই তালিকা আপডেট হবে, নাহলে একদম স্থির থাকবে
+    if (prevCakeJson !== newCakeJson && typeof window.onBakingSubSectionOpened === 'function') {
       window.onBakingSubSectionOpened();
     }
-    if (typeof window.renderOwnerOnlineOrdersTable === 'function') {
+    if (prevShopJson !== newShopJson && typeof window.renderOwnerOnlineOrdersTable === 'function') {
       window.renderOwnerOnlineOrdersTable();
     }
     injectOwnerConfirmAndPaymentUI();
