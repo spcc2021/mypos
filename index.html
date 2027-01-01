@@ -38284,36 +38284,9 @@ setInterval(function() {
       var modeTxt = o.deliveryMode === 'home'
         ? '<span style="background:#e0f2fe; color:#0369a1; padding:2px 6px; border-radius:4px; font-weight:bold; font-size:11.5px;">🛵 হোম (' + o.distanceKm + ' কি.মি.)</span>'
         : '<span style="background:#dcfce7; color:#15803d; padding:2px 6px; border-radius:4px; font-weight:bold; font-size:11.5px;">🏪 দোকান পিকআপ (০৳)</span>';
-           var itemsTxt = (o.items || []).map(function(i) {
+      var itemsTxt = (o.items || []).map(function(i) {
         return '• ' + i.name + ' (' + i.displayQty + ') = ৳' + i.lineTotal;
       }).join('<br>');
-      var pendingPay = o.pendingPayInfo || null;
-      var pMethod = (pendingPay && pendingPay.method) ? pendingPay.method : (o.paymentMethod || 'COD');
-      var senderTxt = (pendingPay && pendingPay.sender) ? pendingPay.sender : (o.paymentSender || o.senderNumber || '');
-      var trxTxt = (pendingPay && pendingPay.trxId) ? pendingPay.trxId : (o.paymentTrxId || o.trxId || '');
-      var payAmt = (pendingPay && pendingPay.amount) ? Number(pendingPay.amount) : Number(o.grandTotal || 0);
-      var payStatusHtml = '';
-
-      if (pMethod === 'bKash' || pMethod === 'Nagad') {
-        var isBkash = (pMethod === 'bKash');
-        var pLabel = isBkash ? '🟣 বিকাশ' : '🟠 নগদ';
-        var pBg = isBkash ? '#fce7f3' : '#ffedd5';
-        var pClr = isBkash ? '#be185d' : '#c2410c';
-        var pBrd = isBkash ? '#f472b6' : '#fb923c';
-
-        if (o.paymentVerified && !pendingPay) {
-          payStatusHtml = '<div style="margin-top:4px; background:#dcfce7; color:#166534; border:1px solid #4ade80; padding:3px 6px; border-radius:4px; font-size:11px; font-weight:bold;">✅ ' + pLabel + ' পেমেন্ট গৃহীত (৳' + (o.paidAmount || payAmt) + ')<br>TrxID: ' + (trxTxt || '-') + '</div>';
-        } else {
-          payStatusHtml = '<div style="margin-top:4px; background:' + pBg + '; color:' + pClr + '; border:1px solid ' + pBrd + '; padding:4px 6px; border-radius:4px; font-size:11px;">' +
-            '<b>' + pLabel + ' ৳' + payAmt + '</b>' + (senderTxt ? ' (' + senderTxt + ')' : '') + '<br>' +
-            'TrxID: <b>' + (trxTxt || 'নেই') + '</b><br>' +
-            '<button type="button" onclick="verifyCustomerOnlinePayment(\'' + o.orderId + '\')" style="margin-top:4px; background:#16a34a; color:#fff; border:none; padding:3px 8px; border-radius:4px; cursor:pointer; font-size:11px; font-weight:bold;">✔ পেমেন্ট যাচাই ও অনুমোদন</button>' +
-          '</div>';
-        }
-
-      } else {
-        payStatusHtml = '<div style="margin-top:3px; font-size:11px; color:#334155;">💵 ক্যাশ অন ডেলিভারি</div>';
-      }
 
       return '<tr style="' + (o.status === 'pending' ? 'background:#fffbeb;' : '') + '">' +
         '<td><b>#' + o.orderId + '</b><br><small>' + o.date + '<br>' + o.time + '</small></td>' +
@@ -38322,63 +38295,21 @@ setInterval(function() {
         '<td style="font-size:12px;">' + itemsTxt + '</td>' +
         '<td>পণ্য: ৳' + o.itemsTotal + '<br>ডেলিভারি: <b>৳' + o.deliveryCharge + '</b> <button type="button" class="btn btn-warning btn-sm" style="padding:1px 5px; font-size:10px;" onclick="editOnlineOrderDeliveryFee(' + realIdx + ')" title="ডেলিভারি চার্জ পরিবর্তন করুন">✏️</button><br><strong style="color:#1e40af;">মোট: ৳' + o.grandTotal + '</strong></td>' +
         '<td>' +
-          '<select style="padding:4px; font-size:12px; font-weight:bold;" onchange="updateOnlineOrderStatus(' + realIdx + ', this.value)">' +
+          '<select style="padding:4px; font-size:12px;" onchange="updateOnlineOrderStatus(' + realIdx + ', this.value)">' +
             '<option value="pending" ' + (o.status === 'pending' ? 'selected' : '') + '>⏳ অপেক্ষমাণ</option>' +
-            '<option value="confirmed" ' + (o.status === 'confirmed' ? 'selected' : '') + '>✅ কনফার্মড</option>' +
             '<option value="packing" ' + (o.status === 'packing' ? 'selected' : '') + '>📦 প্যাকিং</option>' +
             '<option value="out_for_delivery" ' + (o.status === 'out_for_delivery' ? 'selected' : '') + '>🛵 ডেলিভারিতে</option>' +
-            '<option value="completed" ' + (o.status === 'completed' ? 'selected' : '') + '>🎉 সম্পন্ন</option>' +
+            '<option value="completed" ' + (o.status === 'completed' ? 'selected' : '') + '>✅ সম্পন্ন</option>' +
             '<option value="cancelled" ' + (o.status === 'cancelled' ? 'selected' : '') + '>❌ বাতিল</option>' +
           '</select>' +
         '</td>' +
-                '<td style="white-space:nowrap;">' +
+        '<td style="white-space:nowrap;">' +
           '<button type="button" class="btn btn-success btn-sm" onclick="loadCustomerOrderToPOSBilling(' + realIdx + ')">🧾 বিলে লোড</button> ' +
           '<button type="button" class="btn btn-danger btn-sm" onclick="deleteCustomerOnlineOrderById(\'' + o.orderId + '\')">🗑️</button>' +
-          (String(o.status).toLowerCase() === 'pending' ? '<br><button type="button" class="btn btn-primary btn-sm" style="margin-top:4px;" onclick="ownerConfirmShopOrder(\'' + (o.orderId || o.id) + '\')">✅ অর্ডার কনফার্ম</button>' : '') +
-          ((o.paymentVerifyStatus === 'submitted' && o.pendingPayInfo) ? (
-            '<div style="background:#fef3c7; border:1px solid #f59e0b; padding:5px; border-radius:5px; font-size:11.5px; color:#92400e; margin-top:4px; white-space:normal;">' +
-              '🔔 ' + o.pendingPayInfo.method + ' <b>৳' + o.pendingPayInfo.amount + '</b> (' + o.pendingPayInfo.sender + ')<br>' +
-              'TrxID: <b>' + o.pendingPayInfo.trxId + '</b><br>' +
-              '<button type="button" class="btn btn-success btn-sm" style="margin-top:3px;" onclick="ownerVerifyOrderPayment(\'shop\', \'' + (o.orderId || o.id) + '\')">✅ পেমেন্ট কনফার্ম করুন</button>' +
-            '</div>'
-          ) : (o.paymentVerifyStatus === 'verified' ? (
-            '<div style="margin-top:4px;"><span style="background:#dcfce7; color:#15803d; padding:2px 6px; border-radius:4px; font-size:11px; font-weight:bold;">✅ পেমেন্ট কমপ্লিট (জমা: ৳' + (o.advancePaid || 0) + ')</span></div>'
-          ) : '')) +
         '</td>' +
-
       '</tr>';
     }).join('');
   };
-
-   window.verifyCustomerOnlinePayment = async function(orderId) {
-    var list = window.posCustomerOnlineOrders || [];
-    var idx = list.findIndex(function(x) { return String(x.orderId || x.id) === String(orderId); });
-    if (idx === -1) return alert('অর্ডারটি খুঁজে পাওয়া যায়নি!');
-
-    var ord = list[idx];
-    var pInfo = ord.pendingPayInfo || {};
-    var method = pInfo.method || ord.paymentMethod || 'Mobile Banking';
-    var trx = pInfo.trxId || ord.paymentTrxId || ord.trxId || '-';
-    var addPaid = Number(pInfo.amount || ord.grandTotal || 0);
-
-    if (!confirm('আপনি কি নিশ্চিত যে ' + method + ' (TrxID: ' + trx + ') এর ৳' + addPaid + ' পেমেন্ট পেয়েছেন এবং অনুমোদন করতে চান?')) return;
-
-    ord.paymentMethod = method;
-    ord.paymentTrxId = trx;
-    ord.paymentSender = pInfo.sender || ord.paymentSender || '';
-    ord.paidAmount = (Number(ord.paidAmount) || 0) + addPaid;
-    ord.paymentVerified = true;
-    ord.pendingPayInfo = null;
-    if (!ord.status || ord.status === 'pending') ord.status = 'confirmed';
-    ord.updatedAt = Date.now();
-
-    Storage.prototype.setItem.call(localStorage, 'pos_customer_online_orders', JSON.stringify(list));
-    if (typeof window.renderOwnerOnlineOrdersTable === 'function') window.renderOwnerOnlineOrdersTable();
-    if (typeof window.syncOnlineOrdersWithCloud === 'function') await window.syncOnlineOrdersWithCloud(true);
-    alert('✅ পেমেন্ট যাচাই ও অনুমোদন সফল হয়েছে!');
-  };
-
-
 
   setTimeout(function() {
     injectOnlineOrderFilterBar();
@@ -38554,7 +38485,6 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
 
   // ৪. মালিকের টেবিলে পেমেন্ট তথ্য (ক্যাশ নাকি বিকাশ/নগদ + TrxID) দেখানো
   function appendPaymentBadgesInOwnerTable() {
-    return;
     var tbody = document.getElementById('owner-online-orders-tbody');
     if (!tbody || !Array.isArray(window.posCustomerOnlineOrders)) return;
 
@@ -42779,12 +42709,9 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
 
       const orderMap = new Map();
 
-           cloudRaw.forEach(item => {
+      cloudRaw.forEach(item => {
         const norm = normalizeOnlineOrder(item);
         if (norm && !delSet.has(norm.orderId)) {
-          if (item.paymentVerifyStatus) norm.paymentVerifyStatus = item.paymentVerifyStatus;
-          if (item.pendingPayInfo) norm.pendingPayInfo = item.pendingPayInfo;
-          if (item.advancePaid !== undefined) norm.advancePaid = item.advancePaid;
           orderMap.set(norm.orderId, norm);
         }
       });
@@ -42792,16 +42719,12 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
       localRaw.forEach(item => {
         const norm = normalizeOnlineOrder(item);
         if (norm && !delSet.has(norm.orderId)) {
-          if (item.paymentVerifyStatus) norm.paymentVerifyStatus = item.paymentVerifyStatus;
-          if (item.pendingPayInfo) norm.pendingPayInfo = item.pendingPayInfo;
-          if (item.advancePaid !== undefined) norm.advancePaid = item.advancePaid;
           const existing = orderMap.get(norm.orderId);
           if (!existing || norm.updatedAt >= existing.updatedAt) {
             orderMap.set(norm.orderId, norm);
           }
         }
       });
-
 
       const allValidOrders = Array.from(orderMap.values()).sort((a, b) => b.createdAt - a.createdAt);
 
@@ -50212,7 +50135,6 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
     }
 
     // খ. সুপারশপ অনলাইন অর্ডার টেবিলে '✅ অর্ডার কনফার্ম' ও '✅ পেমেন্ট কনফার্ম করুন' বাটন
-    return;
     const shopTbody = document.getElementById('owner-online-orders-tbody');
     if (shopTbody) {
       const shopOrders = window.posCustomerOnlineOrders || [];
@@ -50319,24 +50241,13 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
     }
   };
 
-   // টেবিল রি-রেন্ডার হলেই সাথে সাথে বাটন বসানো (কোনো দেরি বা ফ্লিকার ছাড়া)
-  if (typeof window.renderOwnerOnlineOrdersTable === 'function' && !window.renderOwnerOnlineOrdersTable._wrappedForPay) {
-    const origRender = window.renderOwnerOnlineOrdersTable;
-    window.renderOwnerOnlineOrdersTable = function() {
-      const res = origRender.apply(this, arguments);
-      injectOwnerConfirmAndPaymentUI();
-      return res;
-    };
-    window.renderOwnerOnlineOrdersTable._wrappedForPay = true;
-  }
-
-  setInterval(injectOwnerConfirmAndPaymentUI, 500);
+  setInterval(injectOwnerConfirmAndPaymentUI, 600);
   setInterval(async () => {
     await pullOrdersVault();
-    if (typeof window.renderOwnerOnlineOrdersTable === 'function') window.renderOwnerOnlineOrdersTable();
     if (typeof window.onBakingSubSectionOpened === 'function') window.onBakingSubSectionOpened();
-  }, 4000);
+  }, 6000);
 })();
 </script>
+
 </body>
 </html>
