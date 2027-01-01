@@ -46365,7 +46365,7 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
     const dueAmount = Math.max(0, totalPrice - advAmount);
 
     const newCakeOrder = {
-      id: 'CAKE-' + Date.now().toString().slice(-6),
+      id: 'CAKE-' + phone.slice(-4) + '-' + Date.now().toString().slice(-5),
       createdAt: Date.now(),
       updatedAt: Date.now(),
       customerName: name,
@@ -46393,14 +46393,38 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
     const btn = document.getElementById('btn-submit-portal-cake');
     if (btn) { btn.disabled = true; btn.innerText = '⏳ অর্ডার পাঠানো হচ্ছে...'; }
 
-    try {
-      window.posOnlineCakeOrders.unshift(newCakeOrder);
-      Storage.prototype.setItem.call(localStorage, 'pos_online_cake_orders', JSON.stringify(window.posOnlineCakeOrders));
-      localStorage.setItem('shw_portal_customer', JSON.stringify({ name, phone, address }));
+       try {
+      const FB_VAULT = "https://" + "mysupershoppos-default-rtdb." + "firebaseio.com";
+      const res = await fetch(FB_VAULT + '?t=' + Date.now());
+      const cloudData = (await res.json()) || {};
 
-      if (typeof window.syncCakeSystemWithCloud === 'function') {
-        await window.syncCakeSystemWithCloud(true);
+      const delSet = new Set(JSON.parse(localStorage.getItem('pos_deleted_cake_order_ids') || '[]').map(String));
+      if (Array.isArray(cloudData.deletedCakeOrderIds)) {
+        cloudData.deletedCakeOrderIds.forEach(id => delSet.add(String(id)));
       }
+
+      const orderMap = new Map();
+      (Array.isArray(cloudData.cakeOrders) ? cloudData.cakeOrders : []).forEach(o => {
+        if (o && o.id && !delSet.has(String(o.id))) orderMap.set(String(o.id), o);
+      });
+      orderMap.set(String(newCakeOrder.id), newCakeOrder);
+
+      const mergedCakes = Array.from(orderMap.values()).sort((a, b) => (Number(b.createdAt) || 0) - (Number(a.createdAt) || 0));
+
+      const patchRes = await fetch(FB_VAULT, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          cakeOrders: mergedCakes,
+          updatedAt: Date.now()
+        })
+      });
+
+      if (!patchRes.ok) throw new Error('Cloud save failed');
+
+      window.posOnlineCakeOrders = mergedCakes;
+      Storage.prototype.setItem.call(localStorage, 'pos_online_cake_orders', JSON.stringify(mergedCakes));
+      localStorage.setItem('shw_portal_customer', JSON.stringify({ name, phone, address }));
 
       uploadedCustomerCakeUrl = '';
       alert(`🎉 ধন্যবাদ ${name}! আপনার কাস্টম কেক অর্ডার (#${newCakeOrder.id}) বেকিং সেকশনে পাঠানো হয়েছে।`);
@@ -46411,6 +46435,7 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
       if (btn) { btn.disabled = false; btn.innerText = '🎂 কেক অর্ডার কনফার্ম করুন'; }
     }
   };
+
 
   // ৪. "📦 আমার অর্ডারসমূহ" পপ-আপে কেক অর্ডারের স্ট্যাটাস ও পেন্ডিং অবস্থায় বাতিল
   window.customerCancelPendingCakeOrder = async function(orderId) {
@@ -47276,7 +47301,7 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
     } catch (e) {}
   }
 
-  window.bkPullAndRenderOnlineOrders = async function() {
+   window.bkPullAndRenderOnlineOrders = async function() {
     if (navigator.onLine) {
       try {
         const res = await fetch(URL_ORDERS_VAULT + '?t=' + Date.now());
@@ -47284,10 +47309,22 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
         const delSet = new Set(JSON.parse(localStorage.getItem('pos_deleted_cake_order_ids') || '[]').map(String));
         if (Array.isArray(d.deletedCakeOrderIds)) d.deletedCakeOrderIds.forEach(id => delSet.add(String(id)));
 
-        if (Array.isArray(d.cakeOrders)) {
-          const valid = d.cakeOrders.filter(o => o && !delSet.has(String(o.id)));
-          Storage.prototype.setItem.call(localStorage, 'pos_online_cake_orders', JSON.stringify(valid));
-        }
+        const localArr = JSON.parse(localStorage.getItem('pos_online_cake_orders') || '[]');
+        const cloudArr = Array.isArray(d.cakeOrders) ? d.cakeOrders : [];
+        const map = new Map();
+
+        cloudArr.forEach(o => { if (o && o.id && !delSet.has(String(o.id))) map.set(String(o.id), o); });
+        localArr.forEach(o => {
+          if (o && o.id && !delSet.has(String(o.id))) {
+            const ex = map.get(String(o.id));
+            if (!ex || (Number(o.updatedAt) || 0) >= (Number(ex.updatedAt) || 0)) map.set(String(o.id), o);
+          }
+        });
+
+        const valid = Array.from(map.values()).sort((a, b) => (Number(b.createdAt) || 0) - (Number(a.createdAt) || 0));
+        window.posOnlineCakeOrders = valid;
+        Storage.prototype.setItem.call(localStorage, 'pos_online_cake_orders', JSON.stringify(valid));
+
         if (Array.isArray(d.cakeCatalog) && d.cakeCatalog.length > 0) {
           Storage.prototype.setItem.call(localStorage, 'pos_cake_catalog', JSON.stringify(d.cakeCatalog));
         }
@@ -47298,7 +47335,6 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
     }
     window.onBakingSubSectionOpened();
   };
-
   window.onBakingSubSectionOpened = function() {
     ensureAllBakingSubPanelsMounted();
     const { flavors, weights } = syncExactBakingDropdownOptions();
