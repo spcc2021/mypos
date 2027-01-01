@@ -39984,14 +39984,69 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
     }
   }
 
-  function renderProductGrid() {
+    function renderProductGrid() {
     const grid = document.getElementById('shw-product-grid');
     const heading = document.getElementById('shw-grid-heading');
     if (!grid) return;
 
-    if (heading) {
-      heading.innerText = activeCategory === 'ALL' ? 'RECOMMENDED FOR YOU (সকল পণ্য)' : `ক্যাটাগরি: ${activeCategory}`;
+    // লেআউট কলাম সংখ্যা সেট ও সংরক্ষণ (মোবাইলে ডিফল্ট ২ কলাম, ডেস্কটপে অটো)
+    const isMob = window.innerWidth <= 768;
+    const savedCols = localStorage.getItem('shw_portal_grid_cols') || (isMob ? '2' : 'auto');
+
+    window.setShwGridCols = function(cols) {
+      localStorage.setItem('shw_portal_grid_cols', cols);
+      renderProductGrid();
+    };
+
+    if (savedCols === '1') {
+      grid.style.setProperty('grid-template-columns', '1fr', 'important');
+      grid.style.setProperty('gap', '10px', 'important');
+    } else if (savedCols === '2') {
+      grid.style.setProperty('grid-template-columns', 'repeat(2, minmax(0, 1fr))', 'important');
+      grid.style.setProperty('gap', '8px', 'important');
+    } else if (savedCols === '3') {
+      grid.style.setProperty('grid-template-columns', 'repeat(3, minmax(0, 1fr))', 'important');
+      grid.style.setProperty('gap', '6px', 'important');
+    } else {
+      grid.style.removeProperty('grid-template-columns');
+      grid.style.removeProperty('gap');
     }
+
+    // ৩ কলামের জন্য কম্প্যাক্ট স্টাইল একবার ইনজেক্ট করা
+    if (!document.getElementById('shw-dynamic-cols-style')) {
+      const st = document.createElement('style');
+      st.id = 'shw-dynamic-cols-style';
+      st.innerHTML = `
+        #shw-product-grid[data-cols="3"] .shw-pcard { padding: 6px !important; }
+        #shw-product-grid[data-cols="3"] .shw-pcard img { height: 75px !important; }
+        #shw-product-grid[data-cols="3"] .shw-pcard-title { font-size: 11px !important; line-height: 1.25 !important; }
+        #shw-product-grid[data-cols="3"] .shw-pcard-price { font-size: 11.5px !important; }
+        #shw-product-grid[data-cols="3"] button { font-size: 10.5px !important; padding: 4px 5px !important; }
+        #shw-product-grid[data-cols="2"] .shw-pcard { padding: 8px !important; }
+        #shw-product-grid[data-cols="2"] .shw-pcard img { height: 105px !important; }
+      `;
+      document.head.appendChild(st);
+    }
+    grid.setAttribute('data-cols', savedCols);
+
+    if (heading) {
+      const titleTxt = activeCategory === 'ALL' ? 'RECOMMENDED FOR YOU (সকল পণ্য)' : `ক্যাটাগরি: ${activeCategory}`;
+      const btnStyle = (val) => savedCols === val
+        ? 'background:#dc2626; color:#fff; border:1px solid #b91c1c; padding:3px 8px; border-radius:5px; font-size:11.5px; font-weight:800; cursor:pointer;'
+        : 'background:#fff; color:#1e293b; border:1px solid #cbd5e1; padding:3px 8px; border-radius:5px; font-size:11.5px; font-weight:700; cursor:pointer;';
+
+      heading.style.cssText = 'display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:6px;';
+      heading.innerHTML = `
+        <span>${titleTxt}</span>
+        <div style="display:flex; align-items:center; gap:4px;">
+          <span style="font-size:11px; color:#64748b; font-weight:600;">ভিউ:</span>
+          <button type="button" style="${btnStyle('1')}" onclick="setShwGridCols('1')">১ কলাম</button>
+          <button type="button" style="${btnStyle('2')}" onclick="setShwGridCols('2')">২ কলাম</button>
+          <button type="button" style="${btnStyle('3')}" onclick="setShwGridCols('3')">৩ কলাম</button>
+        </div>
+      `;
+    }
+
 
     const filtered = allProducts.filter(p => {
       if (!p) return false;
