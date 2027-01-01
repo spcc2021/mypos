@@ -43080,7 +43080,7 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
     const urlStr = String(url || '');
     const method = (options && options.method) ? options.method.toUpperCase() : 'GET';
 
-    if (method === 'GET' && urlStr.includes('firebaseio.com')) {
+        if (method === 'GET' && urlStr.includes('firebaseio.com') && !urlStr.includes('pos_online_orders_live')) {
       const baseKey = urlStr.split('?')[0];
       const cached = bootGetCache.get(baseKey);
       // ৩ সেকেন্ডের মধ্যে একই ফায়ারবেস ফাইল আবার চাইলে ক্যাশ থেকেই তাৎক্ষণিক উত্তর দেবে
@@ -49999,18 +49999,30 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
     return rawFetch.apply(this, arguments);
   };
 
-  async function pullOrdersVault() {
+    async function pullOrdersVault() {
     try {
       const res = await rawFetch(URL_ORDERS_VAULT + '?t=' + Date.now());
       const data = await res.json();
       if (data && typeof data === 'object') {
-        if (Array.isArray(data.cakeOrders)) {
+        const rawCakes = [
+          ...(Array.isArray(data.cakeOrders) ? data.cakeOrders : []),
+          ...(data.cakeOrdersById && typeof data.cakeOrdersById === 'object' ? Object.values(data.cakeOrdersById) : [])
+        ];
+        if (rawCakes.length > 0) {
           const delSet = new Set(JSON.parse(localStorage.getItem('pos_deleted_cake_order_ids') || '[]').map(String));
           if (Array.isArray(data.deletedCakeOrderIds)) data.deletedCakeOrderIds.forEach(id => delSet.add(String(id)));
-          const validCakes = data.cakeOrders.filter(o => o && o.id && !delSet.has(String(o.id)));
+          const cMap = new Map();
+          rawCakes.forEach(o => {
+            if (o && o.id && !delSet.has(String(o.id))) {
+              const ex = cMap.get(String(o.id));
+              if (!ex || (Number(o.updatedAt) || 0) >= (Number(ex.updatedAt) || 0)) cMap.set(String(o.id), o);
+            }
+          });
+          const validCakes = Array.from(cMap.values()).sort((a, b) => (Number(b.createdAt) || 0) - (Number(a.createdAt) || 0));
           window.posOnlineCakeOrders = validCakes;
           Storage.prototype.setItem.call(localStorage, 'pos_online_cake_orders', JSON.stringify(validCakes));
         }
+
         if (Array.isArray(data.orders)) {
           const delOrdSet = new Set(JSON.parse(localStorage.getItem('pos_deleted_online_order_ids') || '[]').map(String));
           if (Array.isArray(data.deletedOrderIds)) data.deletedOrderIds.forEach(id => delOrdSet.add(String(id)));
