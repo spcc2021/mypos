@@ -45946,23 +45946,90 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
     return m ? (parseFloat(m[1]) || 1) : 1;
   }
 
-  // ১. পোর্টালের সাব-নেভিগেশন বারে "🎂 কাস্টম কেক অর্ডার" বাটন যুক্ত করা
+    // ১. সাব-নেভিগেশনের শুরুতে '🎂 কাস্টম কেক অর্ডার' ও '📦 আমার অর্ডারসমূহ' পিন করা + স্বাগতম ব্যানার ও চলমান অর্ডার বার
   function injectCakeButtonInSubnav() {
     const subnavInner = document.querySelector('#shwapno-style-portal .shw-subnav-inner');
-    if (!subnavInner || document.getElementById('shw-nav-cake-btn')) return;
+    if (!subnavInner) return;
 
-    const btn = document.createElement('div');
-    btn.id = 'shw-nav-cake-btn';
-    btn.className = 'shw-subnav-link shw-cake-nav-pill';
-    btn.innerHTML = '🎂 কাস্টম কেক অর্ডার';
-    btn.onclick = function() {
-      window.openPortalCakeSection();
-    };
+    // ক. পুরোনো 'আমার অর্ডারসমূহ' বাটনটি বামপাশে ২ নম্বরে পিন করা (কোনো ডুপ্লিকেট ছাড়াই)
+    let myOrdBtn = document.getElementById('shw-pinned-my-orders-btn') ||
+      Array.from(subnavInner.children).find(el => (el.innerText || '').includes('আমার অর্ডারসমূহ'));
 
-    const myOrdLink = Array.from(subnavInner.children).find(el => (el.innerText || '').includes('আমার অর্ডারসমূহ'));
-    if (myOrdLink) subnavInner.insertBefore(btn, myOrdLink);
-    else subnavInner.appendChild(btn);
+    if (myOrdBtn) {
+      myOrdBtn.id = 'shw-pinned-my-orders-btn';
+      myOrdBtn.style.cssText = 'background:#facc15 !important; color:#111827 !important; font-weight:900 !important; border:1.5px solid #ca8a04 !important; order:-1;';
+    }
+
+    // খ. '🎂 কাস্টম কেক অর্ডার' বাটনটি সবার আগে বামপাশে ১ নম্বরে পিন করা
+    let cakeBtn = document.getElementById('shw-nav-cake-btn');
+    if (!cakeBtn) {
+      cakeBtn = document.createElement('div');
+      cakeBtn.id = 'shw-nav-cake-btn';
+      cakeBtn.className = 'shw-subnav-link shw-cake-nav-pill';
+      cakeBtn.innerHTML = '🎂 কাস্টম কেক অর্ডার';
+      cakeBtn.onclick = function() {
+        window.openPortalCakeSection();
+      };
+    }
+    cakeBtn.style.cssText = 'background:#db2777 !important; color:#ffffff !important; font-weight:900 !important; border:1.5px solid #9d174d !important; order:-2;';
+
+    if (subnavInner.firstChild !== cakeBtn) {
+      subnavInner.insertBefore(cakeBtn, subnavInner.firstChild);
+    }
+    if (myOrdBtn && cakeBtn.nextSibling !== myOrdBtn) {
+      subnavInner.insertBefore(myOrdBtn, cakeBtn.nextSibling);
+    }
+
+    const mainCol = document.querySelector('#shwapno-style-portal main');
+    if (!mainCol) return;
+
+    const profile = JSON.parse(localStorage.getItem('shw_portal_customer') || 'null');
+    const cleanPh = profile && profile.phone ? String(profile.phone).replace(/[^0-9]/g, '') : '';
+    const last10 = cleanPh.length >= 10 ? cleanPh.slice(-10) : '';
+
+    // গ. স্বাগতম ব্যানারটি ঠিক উপরে রাখা (থাকলে সেটিকে সবার উপরে পিন করা)
+    const welcomeCard = document.getElementById('shw-customer-points-due-card');
+    if (welcomeCard && mainCol.firstChild !== welcomeCard) {
+      mainCol.insertBefore(welcomeCard, mainCol.firstChild);
+    }
+
+    // ঘ. চলমান অর্ডারের সংখ্যা ও ছোট স্ট্যাটাস বার (স্বাগতম ব্যানারের ঠিক নিচে)
+    const activeCakes = last10 ? JSON.parse(localStorage.getItem('pos_online_cake_orders') || '[]')
+      .filter(o => o && String(o.customerPhone || '').replace(/[^0-9]/g, '').endsWith(last10) && o.status !== 'completed' && o.status !== 'cancelled') : [];
+    const activeShops = last10 ? JSON.parse(localStorage.getItem('pos_customer_online_orders') || '[]')
+      .filter(o => o && String(o.customerPhone || o.custPhone || '').replace(/[^0-9]/g, '').endsWith(last10) && o.status !== 'completed' && o.status !== 'cancelled') : [];
+
+    const activeCount = activeCakes.length + activeShops.length;
+    if (myOrdBtn) {
+      myOrdBtn.innerHTML = activeCount > 0
+        ? `📦 আমার অর্ডারসমূহ <span style="background:#dc2626; color:#fff; padding:1px 6px; border-radius:10px; font-size:11px; margin-left:3px;">${activeCount}</span>`
+        : '📦 আমার অর্ডারসমূহ';
+    }
+
+    let miniBar = document.getElementById('shw-active-order-mini-strip');
+    if (activeCount === 0) {
+      if (miniBar) miniBar.remove();
+      return;
+    }
+
+    if (!miniBar) {
+      miniBar = document.createElement('div');
+      miniBar.id = 'shw-active-order-mini-strip';
+      miniBar.style.cssText = 'background:#fffbeb; border:1.5px solid #f59e0b; border-radius:8px; padding:8px 12px; margin-bottom:10px; display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap;';
+      if (welcomeCard && welcomeCard.parentElement === mainCol) {
+        welcomeCard.insertAdjacentElement('afterend', miniBar);
+      } else {
+        mainCol.insertBefore(miniBar, mainCol.firstChild);
+      }
+    }
+
+    const stripHtml = `
+      <span style="font-size:13px; font-weight:800; color:#92400e;">🔔 আপনার ${activeCount}টি চলমান অর্ডার রয়েছে (স্ট্যাটাস বা পেমেন্ট দেখতে ক্লিক করুন)</span>
+      <button type="button" onclick="shwOpenMyOrdersModal()" style="background:#dc2626; color:#fff; border:none; padding:5px 12px; border-radius:6px; font-size:12px; font-weight:800; cursor:pointer;">📦 অর্ডার ও পেমেন্ট দেখুন ➔</button>
+    `;
+    if (miniBar.innerHTML !== stripHtml) miniBar.innerHTML = stripHtml;
   }
+
 
   window.openPortalCakeSection = function() {
     const mainCol = document.querySelector('#shwapno-style-portal main');
