@@ -47328,16 +47328,14 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
         const byIdObj = (d.cakeOrdersById && typeof d.cakeOrdersById === 'object') ? Object.values(d.cakeOrdersById) : [];
         const map = new Map();
 
-        [...cloudArr, ...byIdObj].forEach(o => {
+        [...byIdObj, ...cloudArr, ...localArr].forEach(o => {
           if (o && o.id && !delSet.has(String(o.id))) {
             const ex = map.get(String(o.id));
-            if (!ex || (Number(o.updatedAt) || 0) >= (Number(ex.updatedAt) || 0)) map.set(String(o.id), o);
-          }
-        });
-        localArr.forEach(o => {
-          if (o && o.id && !delSet.has(String(o.id))) {
-            const ex = map.get(String(o.id));
-            if (!ex || (Number(o.updatedAt) || 0) >= (Number(ex.updatedAt) || 0)) map.set(String(o.id), o);
+            const isNewer = !ex || (Number(o.updatedAt) || 0) > (Number(ex.updatedAt) || 0);
+            const hasNewPay = o.paymentVerifyStatus === 'submitted' && (!ex || !ex.paymentVerifyStatus);
+            if (isNewer || hasNewPay) {
+              map.set(String(o.id), o);
+            }
           }
         });
 
@@ -47354,7 +47352,43 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
       } catch (e) {}
     }
     window.onBakingSubSectionOpened();
+
+    const cakeBox = document.getElementById('bk-online-orders-render-box');
+    if (cakeBox) {
+      const cakes = JSON.parse(localStorage.getItem('pos_online_cake_orders') || '[]');
+      Array.from(cakeBox.querySelectorAll('.bk-online-ord-card')).forEach(card => {
+        const oldStrip = card.querySelector('.owner-pay-verify-strip');
+        if (oldStrip) oldStrip.remove();
+
+        const m = (card.innerText || '').match(/#(CAKE-[A-Za-z0-9-]+)/);
+        if (!m) return;
+        const ord = cakes.find(o => String(o.id) === m[1]);
+        if (!ord) return;
+
+        const actionRow = card.querySelector('select')?.parentElement || card.querySelector('div:last-child');
+        if (!actionRow) return;
+
+        if (ord.paymentVerifyStatus === 'submitted' && ord.pendingPayInfo) {
+          const p = ord.pendingPayInfo;
+          const div = document.createElement('div');
+          div.className = 'owner-pay-verify-strip';
+          div.style.cssText = 'margin-top:8px; background:#fef3c7; border:2px solid #f59e0b; border-radius:7px; padding:8px 10px; font-size:13px; color:#92400e;';
+          div.innerHTML = `
+            🔔 <b>কাস্টমার টাকা পাঠিয়েছেন:</b> ${p.method} <b style="color:#b91c1c;">৳${p.amount}</b> | প্রেরক: <b>${p.sender}</b> | TrxID: <b style="background:#fff; padding:1px 6px; border-radius:4px; color:#b91c1c;">${p.trxId}</b>
+            <button type="button" class="btn btn-success btn-sm" style="margin-left:8px; padding:4px 12px; font-weight:bold;" onclick="ownerVerifyOrderPayment('cake', '${ord.id}')">✅ পেমেন্ট কনফার্ম করুন</button>
+          `;
+          actionRow.parentElement.insertBefore(div, actionRow);
+        } else if (ord.paymentVerifyStatus === 'verified') {
+          const div = document.createElement('div');
+          div.className = 'owner-pay-verify-strip';
+          div.style.marginTop = '6px';
+          div.innerHTML = `<span style="background:#dcfce7; color:#15803d; border:1px solid #86efac; padding:3px 9px; border-radius:5px; font-size:12px; font-weight:bold;">✅ পেমেন্ট কমপ্লিট (ভেরিফাইড)</span>`;
+          actionRow.parentElement.insertBefore(div, actionRow);
+        }
+      });
+    }
   };
+
 
   window.onBakingSubSectionOpened = function() {
     ensureAllBakingSubPanelsMounted();
