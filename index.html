@@ -42667,6 +42667,9 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
       paymentMethod: payMode,
       paymentSender: raw.paymentSender || raw.senderNumber || '',
       paymentTrxId: raw.paymentTrxId || raw.trxId || '',
+      paymentVerifyStatus: raw.paymentVerifyStatus || '',
+      pendingPayInfo: raw.pendingPayInfo || null,
+      advancePaid: Number(raw.advancePaid) || 0,
       status: normStatus
     };
   }
