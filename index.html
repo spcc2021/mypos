@@ -50109,7 +50109,7 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
         const ord = cakes.find(o => String(o.id) === m[1]);
         if (!ord) return;
 
-        const actionRow = card.querySelector('div[style*="border-top"]');
+        const actionRow = card.querySelector('select')?.parentElement || card.querySelector('div:last-child');
         if (!actionRow) return;
 
         if (ord.paymentVerifyStatus === 'submitted' && ord.pendingPayInfo) {
