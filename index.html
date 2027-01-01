@@ -50348,11 +50348,16 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
   };
 
   window.ownerVerifyOrderPayment = async function(kind, id) {
-    await pullOrdersVault();
     if (kind === 'cake') {
-      const list = window.posOnlineCakeOrders || [];
-      const ord = list.find(o => String(o.id) === String(id));
-      if (!ord || !ord.pendingPayInfo) return;
+      let list = JSON.parse(localStorage.getItem('pos_online_cake_orders') || '[]');
+      let ord = list.find(o => String(o.id) === String(id));
+      if (!ord || !ord.pendingPayInfo) {
+        await pullOrdersVault();
+        list = JSON.parse(localStorage.getItem('pos_online_cake_orders') || '[]');
+        ord = list.find(o => String(o.id) === String(id));
+      }
+      if (!ord || !ord.pendingPayInfo) return alert('⚠️ পেমেন্ট তথ্য পাওয়া যায়নি!');
+
       const p = ord.pendingPayInfo;
       if (!confirm(`আপনি কি নিশ্চিত ${ord.customerName}-এর পাঠানো ${p.method} ৳${p.amount} (TrxID: ${p.trxId}) কনফার্ম করতে চান?`)) return;
 
@@ -50364,7 +50369,9 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
       delete ord.pendingPayInfo;
       ord.updatedAt = Date.now();
 
+      window.posOnlineCakeOrders = list;
       Storage.prototype.setItem.call(localStorage, 'pos_online_cake_orders', JSON.stringify(list));
+
       if (Array.isArray(window.bakingRecords)) {
         const rec = window.bakingRecords.find(r => String(r.invNo) === String(ord.id));
         if (rec) {
@@ -50374,7 +50381,15 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
           if (typeof renderBakingDashboard === 'function') renderBakingDashboard();
         }
       }
+
+      const FB_BASE_VAULT = "https://" + "mysupershoppos-default-rtdb." + "firebaseio.com" + "/pos_online_orders_live";
+      await rawFetch(`${FB_BASE_VAULT}/cakeOrdersById/${ord.id}.json`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(ord)
+      }).catch(() => {});
       await patchOrdersVault({ cakeOrders: list });
+
       if (typeof window.onBakingSubSectionOpened === 'function') window.onBakingSubSectionOpened();
       alert(`✅ পেমেন্ট কনফার্ম হয়েছে! মোট জমা: ৳${ord.advancePaid}, বাকি: ৳${ord.dueAmount}`);
     } else {
