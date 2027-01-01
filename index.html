@@ -50312,6 +50312,26 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
       }
     };
   }
+  // মূল কোডের প্রতি ৪ সেকেন্ডের syncOnlineOrdersWithCloud যেন টেবিল মুছে না দেয়
+  if (typeof window.syncOnlineOrdersWithCloud === 'function') {
+    const origBgSync = window.syncOnlineOrdersWithCloud;
+    window.syncOnlineOrdersWithCloud = async function(forcePush) {
+      if (forcePush) return origBgSync.apply(this, arguments);
+      const prevSnap = JSON.stringify(window.posCustomerOnlineOrders || []);
+      await pullOrdersVault();
+      const newSnap = JSON.stringify(window.posCustomerOnlineOrders || []);
+      if (prevSnap !== newSnap && typeof window.renderOwnerOnlineOrdersTable === 'function') {
+        lastRenderedShopSnapshot = '';
+        window.renderOwnerOnlineOrdersTable();
+      }
+      injectOwnerConfirmAndPaymentUI();
+    };
+  }
+
+  const instantDomObserver = new MutationObserver(() => {
+    injectOwnerConfirmAndPaymentUI();
+  });
+  instantDomObserver.observe(document.body, { childList: true, subtree: true });
 
   const instantDomObserver = new MutationObserver(() => {
     injectOwnerConfirmAndPaymentUI();
