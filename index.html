@@ -50149,9 +50149,21 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
         const statusCell = tr.cells[5];
         if (!actionCell || !statusCell) return;
 
+        const sel = statusCell.querySelector('select');
+        if (sel) {
+          if (!sel.querySelector('option[value="confirmed"]')) {
+            const opt = document.createElement('option');
+            opt.value = 'confirmed';
+            opt.text = '✅ কনফার্মড';
+            sel.insertBefore(opt, sel.options[1] || null);
+          }
+          if (sel.value !== String(ord.status)) sel.value = String(ord.status);
+        }
+
         const strip = document.createElement('div');
         strip.className = 'owner-shop-pay-strip';
         strip.style.marginTop = '5px';
+
 
         // পেন্ডিং থাকলে দ্রুত অর্ডার কনফার্ম বাটন
         if (String(ord.status).toLowerCase() === 'pending') {
@@ -50176,16 +50188,35 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
     }
   }
 
+   // মূল কোডের পুরোনো স্ট্যাটাস পরিবর্তন ফাংশনকেও ক্লাউডের সাথে সিঙ্ক রাখা (যাতে সিলেক্ট করলে হারিয়ে না যায়)
+  const origUpdateOrderStatus = window.updateCustomerOnlineOrderStatus;
+  window.updateCustomerOnlineOrderStatus = async function(oid, newStatus) {
+    if (typeof origUpdateOrderStatus === 'function') {
+      origUpdateOrderStatus.apply(this, arguments);
+    }
+    const list = JSON.parse(localStorage.getItem('pos_customer_online_orders') || '[]');
+    const ord = list.find(o => String(o.orderId || o.id) === String(oid));
+    if (ord) {
+      ord.status = newStatus;
+      ord.updatedAt = Date.now();
+      window.posCustomerOnlineOrders = list;
+      Storage.prototype.setItem.call(localStorage, 'pos_customer_online_orders', JSON.stringify(list));
+      lastRenderedShopSnapshot = '';
+      await patchOrdersVault({ orders: list });
+    }
+  };
+
   window.ownerConfirmShopOrder = async function(oid) {
-    await pullOrdersVault();
-    const list = window.posCustomerOnlineOrders || [];
+    const list = JSON.parse(localStorage.getItem('pos_customer_online_orders') || '[]');
     const ord = list.find(o => String(o.orderId || o.id) === String(oid));
     if (!ord) return;
     ord.status = 'confirmed';
     ord.updatedAt = Date.now();
+    window.posCustomerOnlineOrders = list;
     Storage.prototype.setItem.call(localStorage, 'pos_customer_online_orders', JSON.stringify(list));
-    await patchOrdersVault({ orders: list });
+    lastRenderedShopSnapshot = '';
     if (typeof window.renderOwnerOnlineOrdersTable === 'function') window.renderOwnerOnlineOrdersTable();
+    await patchOrdersVault({ orders: list });
     alert(`✅ অর্ডার #${oid} কনফার্ম হয়েছে! এখন কাস্টমারের পপ-আপে বিকাশ/নগদে টাকা পাঠানোর বাটন দেখাবে।`);
   };
 
