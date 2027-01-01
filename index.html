@@ -45051,10 +45051,21 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
         cancelled: '❌ বাতিল'
       };
 
+           const shopCfg = JSON.parse(localStorage.getItem('pos_shop_settings') || '{}');
+      const delivCfg = JSON.parse(localStorage.getItem('pos_delivery_settings') || '{}');
+      const bkNum = delivCfg.bkashNum || shopCfg.bkash || '01557081881';
+      const ngNum = delivCfg.nagadNum || shopCfg.nagad || '01557081881';
+
       const cakeHtml = `
         <div style="margin-bottom:12px; padding-bottom:10px; border-bottom:2px dashed #f472b6;">
           <div style="font-weight:800; color:#be185d; margin-bottom:6px; font-size:13.5px;">🎂 আপনার কাস্টম কেক অর্ডারসমূহ (${myCakes.length}টি):</div>
-          ${myCakes.map(c => `
+          ${myCakes.map(c => {
+            const due = Number(c.dueAmount) || 0;
+            const isConfirmedWithDue = (c.status === 'confirmed' || c.status === 'baking' || c.status === 'ready') && due > 0;
+            const isPaySubmitted = c.paymentVerifyStatus === 'submitted';
+            const isPayCompleted = c.paymentVerifyStatus === 'verified' || (c.status !== 'pending' && c.status !== 'cancelled' && due === 0);
+
+            return `
             <div style="border:1.5px solid #f472b6; border-radius:8px; padding:9px; margin-bottom:8px; background:#fdf2f8;">
               <div style="display:flex; justify-content:space-between; align-items:center;">
                 <strong>#${c.id} — ${c.cakeFlavor} (${c.weightLabel || c.pounds})</strong>
@@ -45062,15 +45073,48 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
               </div>
               <div style="font-size:12px; color:#334155; margin-top:4px;">
                 ✍️ লেখা: <b>"${c.cakeMessage || '-'}"</b> | 📅 ডেলিভারি: <b>${c.deliveryDate} (${c.deliveryTime})</b><br>
-                💰 মোট: <b>৳${c.totalPrice}</b> | অগ্রিম: <b>৳${c.advancePaid}</b> | বাকি: <b>৳${c.dueAmount}</b>
+                💰 মোট: <b>৳${c.totalPrice}</b> | অগ্রিম/জমা: <b>৳${c.advancePaid}</b> | বাকি: <b style="color:#dc2626;">৳${due}</b>
               </div>
-              ${c.status === 'pending' ? `
-                <button type="button" onclick="customerCancelPendingCakeOrder('${c.id}')" style="margin-top:6px; background:#dc2626; color:#fff; border:none; padding:4px 10px; border-radius:5px; font-size:11.5px; font-weight:bold; cursor:pointer;">❌ অর্ডার বাতিল করুন</button>
+
+              <div style="display:flex; gap:6px; flex-wrap:wrap; align-items:center; margin-top:6px;">
+                ${c.status === 'pending' ? `
+                  <button type="button" onclick="customerCancelPendingCakeOrder('${c.id}')" style="background:#dc2626; color:#fff; border:none; padding:4px 10px; border-radius:5px; font-size:11.5px; font-weight:bold; cursor:pointer;">❌ অর্ডার বাতিল করুন</button>
+                ` : ''}
+
+                ${isPayCompleted ? `
+                  <span style="background:#16a34a; color:#fff; padding:4px 10px; border-radius:5px; font-size:11.5px; font-weight:bold;">✅ পেমেন্ট কমপ্লিট</span>
+                ` : isPaySubmitted ? `
+                  <span style="background:#f59e0b; color:#fff; padding:4px 10px; border-radius:5px; font-size:11.5px; font-weight:bold;">⏳ পেমেন্ট যাচাই চলছে (৳${c.pendingPayInfo?.amount || ''} - TrxID: ${c.pendingPayInfo?.trxId || ''})</span>
+                ` : isConfirmedWithDue ? `
+                  <button type="button" onclick="const b=document.getElementById('pop-pay-${c.id}'); b.style.display=b.style.display==='none'?'block':'none';" style="background:#db2777; color:#fff; border:none; padding:5px 11px; border-radius:5px; font-size:11.5px; font-weight:bold; cursor:pointer;">💳 বিকাশ / নগদে টাকা পাঠান</button>
+                ` : ''}
+              </div>
+
+              ${isConfirmedWithDue && !isPaySubmitted ? `
+                <div id="pop-pay-${c.id}" style="display:none; margin-top:8px; background:#ffffff; border:1.5px solid #db2777; border-radius:7px; padding:9px;">
+                  <div style="font-size:12px; font-weight:bold; color:#831843; margin-bottom:6px; display:flex; flex-wrap:wrap; gap:6px;">
+                    <span>🟣 বিকাশ: <b>${bkNum}</b> <button type="button" onclick="navigator.clipboard.writeText('${bkNum}'); alert('✅ বিকাশ নম্বর কপি হয়েছে!');" style="background:#db2777; color:#fff; border:none; padding:1px 6px; border-radius:4px; font-size:10.5px; cursor:pointer;">কপি</button></span>
+                    <span>🟠 নগদ: <b>${ngNum}</b> <button type="button" onclick="navigator.clipboard.writeText('${ngNum}'); alert('✅ নগদ নম্বর কপি হয়েছে!');" style="background:#ea580c; color:#fff; border:none; padding:1px 6px; border-radius:4px; font-size:10.5px; cursor:pointer;">কপি</button></span>
+                  </div>
+                  <div style="display:grid; grid-template-columns:1fr 1fr; gap:5px; margin-bottom:5px;">
+                    <select id="pop-m-${c.id}" style="padding:6px; font-size:12px; border:1px solid #cbd5e1; border-radius:5px;">
+                      <option value="bKash">🟣 বিকাশ (bKash)</option>
+                      <option value="Nagad">🟠 নগদ (Nagad)</option>
+                    </select>
+                    <input type="number" id="pop-a-${c.id}" value="${due}" max="${due}" min="1" placeholder="টাকা (আংশিক/পুরো)" style="padding:6px; font-size:12px; border:1px solid #cbd5e1; border-radius:5px; font-weight:bold;">
+                  </div>
+                  <div style="display:grid; grid-template-columns:1fr 1fr; gap:5px; margin-bottom:6px;">
+                    <input type="tel" id="pop-s-${c.id}" placeholder="প্রেরক নম্বর *" style="padding:6px; font-size:12px; border:1px solid #cbd5e1; border-radius:5px;">
+                    <input type="text" id="pop-t-${c.id}" placeholder="TrxID লিখুন *" style="padding:6px; font-size:12px; border:1px solid #cbd5e1; border-radius:5px; text-transform:uppercase;">
+                  </div>
+                  <button type="button" onclick="(async function(){ const m=document.getElementById('pop-m-${c.id}').value, a=parseFloat(document.getElementById('pop-a-${c.id}').value)||0, s=document.getElementById('pop-s-${c.id}').value.trim(), t=document.getElementById('pop-t-${c.id}').value.trim().toUpperCase(); if(a<=0||s.length<10||t.length<4) return alert('⚠️ সঠিক টাকা, নম্বর ও TrxID দিন!'); const l=JSON.parse(localStorage.getItem('pos_online_cake_orders')||'[]'), o=l.find(x=>String(x.id)==='${c.id}'); if(o){ o.paymentVerifyStatus='submitted'; o.pendingPayInfo={method:m,amount:Math.round(a),sender:s,trxId:t}; o.updatedAt=Date.now(); window.posOnlineCakeOrders=l; Storage.prototype.setItem.call(localStorage,'pos_online_cake_orders',JSON.stringify(l)); if(typeof window.syncCakeSystemWithCloud==='function') await window.syncCakeSystemWithCloud(true); alert('✅ পেমেন্ট তথ্য পাঠানো হয়েছে!'); window.shwOpenMyOrdersModal(); } })()" style="width:100%; background:#16a34a; color:#fff; border:none; padding:7px; border-radius:5px; font-size:12.5px; font-weight:bold; cursor:pointer;">🚀 পেমেন্ট তথ্য জমা দিন</button>
+                </div>
               ` : ''}
             </div>
-          `).join('')}
+          `;}).join('')}
         </div>
       `;
+
 
     };
   }
@@ -47394,12 +47438,20 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
       cancelled: '❌ বাতিল'
     };
 
-    ordBox.innerHTML = orders.map(o => {
+      ordBox.innerHTML = orders.map(o => {
       const isUrgent = (o.deliveryDate === todayStr) && o.status !== 'completed' && o.status !== 'cancelled';
       const cleanPh = String(o.customerPhone || '').replace(/[^0-9]/g, '');
       const waPh = cleanPh.startsWith('01') ? '88' + cleanPh : cleanPh;
       const waTxt = `আসসালামু আলাইকুম ${o.customerName}, বেকিং কর্ণার থেকে বলছি। আপনার কেক অর্ডার (#${o.id} - ${o.cakeFlavor}, ${o.weightLabel || o.pounds}) কনফার্ম করা হয়েছে। মোট বিল: ৳${o.totalPrice}, অগ্রিম: ৳${o.advancePaid}, বাকি: ৳${o.dueAmount}।`;
       const waUrl = 'https://' + ['api.', 'whatsapp.', 'com/send?phone='].join('') + waPh + '&text=' + encodeURIComponent(waTxt);
+
+      const p = o.pendingPayInfo;
+      const payBadgeHtml = (o.paymentVerifyStatus === 'submitted' && p)
+        ? `<div style="margin-top:6px; background:#fef3c7; border:1.5px solid #f59e0b; border-radius:6px; padding:7px 9px; font-size:12.5px; color:#92400e;">
+            🔔 <b>কাস্টমার টাকা পাঠিয়েছেন:</b> ${p.method} <b>৳${p.amount}</b> | প্রেরক: <b>${p.sender}</b> | TrxID: <b style="color:#b91c1c;">${p.trxId}</b>
+            <button type="button" class="btn btn-success btn-sm" style="margin-left:8px; padding:3px 10px;" onclick="(async function(){ if(!confirm('পেমেন্ট কনফার্ম করবেন?')) return; const l=JSON.parse(localStorage.getItem('pos_online_cake_orders')||'[]'), x=l.find(i=>String(i.id)==='${o.id}'); if(x && x.pendingPayInfo){ x.advancePaid=(Number(x.advancePaid)||0)+Number(x.pendingPayInfo.amount); x.dueAmount=Math.max(0,(Number(x.totalPrice)||0)-x.advancePaid); x.paymentMethod=x.pendingPayInfo.method; x.trxId=x.pendingPayInfo.trxId; x.paymentVerifyStatus='verified'; delete x.pendingPayInfo; x.updatedAt=Date.now(); Storage.prototype.setItem.call(localStorage,'pos_online_cake_orders',JSON.stringify(l)); if(Array.isArray(window.bakingRecords)){ const r=window.bakingRecords.find(b=>String(b.invNo)==='${o.id}'); if(r){ r.paid=x.advancePaid; r.due=x.dueAmount; localStorage.setItem('pos_baking_records',JSON.stringify(window.bakingRecords)); if(typeof renderBakingDashboard==='function') renderBakingDashboard(); } } window.onBakingSubSectionOpened(); await pushBakingConfigToCloud(); alert('✅ পেমেন্ট কনফার্ম হয়েছে!'); } })()">✅ পেমেন্ট কনফার্ম করুন</button>
+          </div>`
+        : (o.paymentVerifyStatus === 'verified' ? `<div style="margin-top:4px;"><span style="background:#dcfce7; color:#15803d; border:1px solid #86efac; padding:2px 8px; border-radius:5px; font-size:11.5px; font-weight:bold;">✅ পেমেন্ট কমপ্লিট (ভেরিফাইড)</span></div>` : '');
 
       return `
         <div class="bk-online-ord-card st-${o.status} ${isUrgent ? 'urgent' : ''}">
@@ -47414,8 +47466,9 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
                 🎂 <b>ফ্লেভার:</b> ${o.cakeFlavor} | <b>ওজন:</b> ${o.weightLabel || o.pounds} | <b>ঐচ্ছিক:</b> ${(o.addons || []).join(', ') || 'নেই'}<br>
                 ✍️ <b>কেকের ওপর লেখা:</b> <span style="background:#fef08a; padding:1px 6px; border-radius:4px; font-weight:bold;">"${o.cakeMessage || 'লেখা নেই'}"</span><br>
                 📅 <b>ডেলিভারি:</b> <b style="color:#dc2626;">${o.deliveryDate} (${o.deliveryTime})</b> | 📍 ${o.deliveryZone} (${o.address || ''})<br>
-                💰 <b>মোট:</b> ৳${o.totalPrice} | <b>অগ্রিম (${o.paymentMethod}):</b> ৳${o.advancePaid} ${o.trxId ? `(TrxID: <b>${o.trxId}</b>)` : ''} | <b style="color:#dc2626;">বাকি: ৳${o.dueAmount}</b>
+                💰 <b>মোট:</b> ৳${o.totalPrice} | <b>অগ্রিম/জমা (${o.paymentMethod}):</b> ৳${o.advancePaid} ${o.trxId ? `(TrxID: <b>${o.trxId}</b>)` : ''} | <b style="color:#dc2626;">বাকি: ৳${o.dueAmount}</b>
               </div>
+              ${payBadgeHtml}
               <div style="display:flex; gap:6px; flex-wrap:wrap; align-items:center; margin-top:8px; padding-top:8px; border-top:1px dashed #cbd5e1;">
                 ${o.status === 'pending' ? `
                   <button type="button" class="btn btn-success btn-sm" onclick="bkConfirmOnlineOrder('${o.id}')">✅ কনফার্ম করুন</button>
