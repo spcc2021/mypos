@@ -38287,10 +38287,11 @@ setInterval(function() {
            var itemsTxt = (o.items || []).map(function(i) {
         return '• ' + i.name + ' (' + i.displayQty + ') = ৳' + i.lineTotal;
       }).join('<br>');
-
-      var pMethod = o.paymentMethod || 'COD';
-      var senderTxt = o.paymentSender || o.senderNumber || '';
-      var trxTxt = o.paymentTrxId || o.trxId || '';
+      var pendingPay = o.pendingPayInfo || null;
+      var pMethod = (pendingPay && pendingPay.method) ? pendingPay.method : (o.paymentMethod || 'COD');
+      var senderTxt = (pendingPay && pendingPay.sender) ? pendingPay.sender : (o.paymentSender || o.senderNumber || '');
+      var trxTxt = (pendingPay && pendingPay.trxId) ? pendingPay.trxId : (o.paymentTrxId || o.trxId || '');
+      var payAmt = (pendingPay && pendingPay.amount) ? Number(pendingPay.amount) : Number(o.grandTotal || 0);
       var payStatusHtml = '';
 
       if (pMethod === 'bKash' || pMethod === 'Nagad') {
@@ -38300,15 +38301,16 @@ setInterval(function() {
         var pClr = isBkash ? '#be185d' : '#c2410c';
         var pBrd = isBkash ? '#f472b6' : '#fb923c';
 
-        if (o.paymentVerified) {
-          payStatusHtml = '<div style="margin-top:4px; background:#dcfce7; color:#166534; border:1px solid #4ade80; padding:3px 6px; border-radius:4px; font-size:11px; font-weight:bold;">✅ ' + pLabel + ' পেমেন্ট গৃহীত<br>TrxID: ' + (trxTxt || '-') + '</div>';
+        if (o.paymentVerified && !pendingPay) {
+          payStatusHtml = '<div style="margin-top:4px; background:#dcfce7; color:#166534; border:1px solid #4ade80; padding:3px 6px; border-radius:4px; font-size:11px; font-weight:bold;">✅ ' + pLabel + ' পেমেন্ট গৃহীত (৳' + (o.paidAmount || payAmt) + ')<br>TrxID: ' + (trxTxt || '-') + '</div>';
         } else {
           payStatusHtml = '<div style="margin-top:4px; background:' + pBg + '; color:' + pClr + '; border:1px solid ' + pBrd + '; padding:4px 6px; border-radius:4px; font-size:11px;">' +
-            '<b>' + pLabel + '</b>' + (senderTxt ? ' (' + senderTxt + ')' : '') + '<br>' +
+            '<b>' + pLabel + ' ৳' + payAmt + '</b>' + (senderTxt ? ' (' + senderTxt + ')' : '') + '<br>' +
             'TrxID: <b>' + (trxTxt || 'নেই') + '</b><br>' +
-            '<button type="button" onclick="verifyCustomerOnlinePayment(\'' + o.orderId + '\')" style="margin-top:4px; background:#16a34a; color:#fff; border:none; padding:3px 8px; border-radius:4px; cursor:pointer; font-size:11px; font-weight:bold;">✔ যাচাই ও কনফার্ম</button>' +
+            '<button type="button" onclick="verifyCustomerOnlinePayment(\'' + o.orderId + '\')" style="margin-top:4px; background:#16a34a; color:#fff; border:none; padding:3px 8px; border-radius:4px; cursor:pointer; font-size:11px; font-weight:bold;">✔ পেমেন্ট যাচাই ও অনুমোদন</button>' +
           '</div>';
         }
+
       } else {
         payStatusHtml = '<div style="margin-top:3px; font-size:11px; color:#334155;">💵 ক্যাশ অন ডেলিভারি</div>';
       }
@@ -38337,25 +38339,34 @@ setInterval(function() {
     }).join('');
   };
 
-  window.verifyCustomerOnlinePayment = async function(orderId) {
+   window.verifyCustomerOnlinePayment = async function(orderId) {
     var list = window.posCustomerOnlineOrders || [];
     var idx = list.findIndex(function(x) { return String(x.orderId || x.id) === String(orderId); });
     if (idx === -1) return alert('অর্ডারটি খুঁজে পাওয়া যায়নি!');
 
     var ord = list[idx];
-    var trx = ord.paymentTrxId || ord.trxId || '-';
-    if (!confirm('আপনি কি নিশ্চিত যে ' + ord.paymentMethod + ' (TrxID: ' + trx + ') এর ৳' + ord.grandTotal + ' পেমেন্ট পেয়েছেন এবং অর্ডারটি কনফার্ম করতে চান?')) return;
+    var pInfo = ord.pendingPayInfo || {};
+    var method = pInfo.method || ord.paymentMethod || 'Mobile Banking';
+    var trx = pInfo.trxId || ord.paymentTrxId || ord.trxId || '-';
+    var addPaid = Number(pInfo.amount || ord.grandTotal || 0);
 
+    if (!confirm('আপনি কি নিশ্চিত যে ' + method + ' (TrxID: ' + trx + ') এর ৳' + addPaid + ' পেমেন্ট পেয়েছেন এবং অনুমোদন করতে চান?')) return;
+
+    ord.paymentMethod = method;
+    ord.paymentTrxId = trx;
+    ord.paymentSender = pInfo.sender || ord.paymentSender || '';
+    ord.paidAmount = (Number(ord.paidAmount) || 0) + addPaid;
     ord.paymentVerified = true;
-    ord.paidAmount = Number(ord.grandTotal) || 0;
-    ord.status = 'confirmed';
+    ord.pendingPayInfo = null;
+    if (!ord.status || ord.status === 'pending') ord.status = 'confirmed';
     ord.updatedAt = Date.now();
 
     Storage.prototype.setItem.call(localStorage, 'pos_customer_online_orders', JSON.stringify(list));
     if (typeof window.renderOwnerOnlineOrdersTable === 'function') window.renderOwnerOnlineOrdersTable();
     if (typeof window.syncOnlineOrdersWithCloud === 'function') await window.syncOnlineOrdersWithCloud(true);
-    alert('✅ পেমেন্ট যাচাই সফল হয়েছে এবং অর্ডারটি কনফার্ম করা হয়েছে!');
+    alert('✅ পেমেন্ট যাচাই ও অনুমোদন সফল হয়েছে!');
   };
+
 
 
   setTimeout(function() {
