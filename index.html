@@ -50240,11 +50240,53 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
       alert(`✅ পেমেন্ট কনফার্ম হয়েছে! মোট অগ্রিম জমা: ৳${ord.advancePaid}`);
     }
   };
-    // তাৎক্ষণিক DOM পর্যবেক্ষক: টেবিল বা কার্ড আপডেট হওয়ার ০.০০০ সেকেন্ডেই বাটন বসিয়ে স্থির রাখা
+     // মূল কোডের অপ্রয়োজনীয় রি-রেন্ডার থামিয়ে টেবিল ও বাটন একদম স্থির রাখা
+  let lastRenderedShopSnapshot = '';
+  const origShopTableRender = window.renderOwnerOnlineOrdersTable;
+  if (typeof origShopTableRender === 'function') {
+    window.renderOwnerOnlineOrdersTable = function() {
+      const box = document.getElementById('owner-online-orders-tbody');
+      const curSnap = JSON.stringify((window.posCustomerOnlineOrders || []).map(o => ({
+        id: o.orderId || o.id,
+        st: o.status,
+        pv: o.paymentVerifyStatus,
+        pa: o.pendingPayInfo?.amount,
+        ap: o.advancePaid
+      })));
+      // ডাটায় আসল পরিবর্তন না হলে টেবিল মুছে নতুন করে আঁকবে না (ফলে বাটন কখনোই নড়বে না)
+      if (box && box.rows.length > 0 && curSnap === lastRenderedShopSnapshot) {
+        injectOwnerConfirmAndPaymentUI();
+        return;
+      }
+      lastRenderedShopSnapshot = curSnap;
+      origShopTableRender.apply(this, arguments);
+      injectOwnerConfirmAndPaymentUI();
+    };
+  }
+
+  // '📥 বিলে লোড' চাপলে কাস্টমারের পাঠানো অগ্রিম টাকা স্বয়ংক্রিয়ভাবে বিলে বসানো
+  const origLoadOrderToBill = window.loadOnlineOrderToBilling;
+  if (typeof origLoadOrderToBill === 'function') {
+    window.loadOnlineOrderToBilling = function(oid) {
+      origLoadOrderToBill.apply(this, arguments);
+      const ord = (window.posCustomerOnlineOrders || []).find(o => String(o.orderId || o.id) === String(oid));
+      if (ord && Number(ord.advancePaid) > 0) {
+        setTimeout(() => {
+          const paidInp = document.getElementById('paid-amount') || document.getElementById('bill-paid-input');
+          if (paidInp) {
+            paidInp.value = Number(ord.advancePaid);
+            paidInp.dispatchEvent(new Event('input', { bubbles: true }));
+          }
+        }, 250);
+      }
+    };
+  }
+
   const instantDomObserver = new MutationObserver(() => {
     injectOwnerConfirmAndPaymentUI();
   });
   instantDomObserver.observe(document.body, { childList: true, subtree: true });
+
 
   // ক্লাউড থেকে ডাটা আনার পর সরাসরি UI আপডেট (কোনো অপ্রয়োজনীয় রি-রেন্ডার ছাড়াই)
   injectOwnerConfirmAndPaymentUI();
