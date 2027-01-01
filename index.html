@@ -45946,166 +45946,23 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
     return m ? (parseFloat(m[1]) || 1) : 1;
   }
 
-    // ১. পোর্টালের লাল হেডার ও হোম স্ক্রিনের একদম সামনে '🎂 কাস্টম কেক অর্ডার' এবং '📦 আমার অর্ডারসমূহ' রাখা
+  // ১. পোর্টালের সাব-নেভিগেশন বারে "🎂 কাস্টম কেক অর্ডার" বাটন যুক্ত করা
   function injectCakeButtonInSubnav() {
     const subnavInner = document.querySelector('#shwapno-style-portal .shw-subnav-inner');
-    if (subnavInner && !document.getElementById('shw-nav-cake-btn')) {
-      const btn = document.createElement('div');
-      btn.id = 'shw-nav-cake-btn';
-      btn.className = 'shw-subnav-link shw-cake-nav-pill';
-      btn.innerHTML = '🎂 কাস্টম কেক অর্ডার';
-      btn.onclick = function() {
-        window.openPortalCakeSection();
-      };
+    if (!subnavInner || document.getElementById('shw-nav-cake-btn')) return;
 
-      const myOrdLink = Array.from(subnavInner.children).find(el => (el.innerText || '').includes('আমার অর্ডারসমূহ'));
-      if (myOrdLink) subnavInner.insertBefore(btn, myOrdLink);
-      else subnavInner.appendChild(btn);
-    }
-
-    // ক. ওপরের লাল হেডারের একদম সামনে পাশাপাশি '🎂 কাস্টম কেক অর্ডার' ও '📦 আমার অর্ডারসমূহ' বাটন বসানো
-    const headerActions = document.querySelector('#shwapno-style-portal .shw-header-actions');
-    if (headerActions && !document.getElementById('shw-top-visible-quick-wrap')) {
-      const quickWrap = document.createElement('div');
-      quickWrap.id = 'shw-top-visible-quick-wrap';
-      quickWrap.style.cssText = 'display:flex; align-items:center; gap:7px; flex-wrap:wrap;';
-
-      const topCakeBtn = document.createElement('button');
-      topCakeBtn.id = 'shw-top-visible-cake-btn';
-      topCakeBtn.type = 'button';
-      topCakeBtn.style.cssText = 'background:linear-gradient(135deg,#ec4899,#be185d); color:#ffffff; border:2px solid #ffffff; padding:8px 13px; border-radius:8px; font-size:13px; font-weight:900; cursor:pointer; white-space:nowrap; box-shadow:0 2px 8px rgba(0,0,0,0.25);';
-      topCakeBtn.innerHTML = '🎂 কাস্টম কেক অর্ডার';
-      topCakeBtn.onclick = function() {
-        if (typeof window.openPortalCakeSection === 'function') window.openPortalCakeSection();
-      };
-
-      const topOrdBtn = document.createElement('button');
-      topOrdBtn.id = 'shw-top-visible-orders-btn';
-      topOrdBtn.type = 'button';
-      topOrdBtn.style.cssText = 'background:#facc15; color:#111827; border:2px solid #ffffff; padding:8px 13px; border-radius:8px; font-size:13px; font-weight:900; cursor:pointer; white-space:nowrap; box-shadow:0 2px 8px rgba(0,0,0,0.25);';
-      topOrdBtn.innerHTML = '📦 আমার অর্ডারসমূহ <span id="shw-top-ord-badge" style="display:none; background:#dc2626; color:#fff; padding:1px 6px; border-radius:10px; font-size:11px; margin-left:3px;">0</span>';
-      topOrdBtn.onclick = function() {
-        if (typeof window.shwOpenMyOrdersModal === 'function') window.shwOpenMyOrdersModal();
-      };
-
-      quickWrap.appendChild(topCakeBtn);
-      quickWrap.appendChild(topOrdBtn);
-      headerActions.insertBefore(quickWrap, headerActions.firstChild);
-    }
-
-    // খ. হোম স্ক্রিনের চোখের সামনে কাস্টম কেক ব্যানার ও লাইভ অর্ডার স্ট্যাটাস বক্স দেখানো
-    const mainCol = document.querySelector('#shwapno-style-portal main');
-    if (!mainCol) return;
-
-    if (!document.getElementById('shw-front-cake-hero-bar')) {
-      const cakeHero = document.createElement('div');
-      cakeHero.id = 'shw-front-cake-hero-bar';
-      cakeHero.style.cssText = 'background:linear-gradient(135deg,#fdf2f8,#fce7f3); border:2px solid #f472b6; border-radius:10px; padding:11px 14px; margin-bottom:12px; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; box-shadow:0 2px 8px rgba(219,39,119,0.12);';
-      cakeHero.innerHTML = `
-        <div>
-          <div style="font-size:15px; font-weight:900; color:#9d174d;">🎂 জন্মদিন বা যেকোনো অনুষ্ঠানের কাস্টম কেক অর্ডার করুন!</div>
-          <div style="font-size:12px; color:#831843;">পছন্দের ফ্লেভার, ওজন, ডিজাইন ছবি ও কেকের ওপর লেখা দিয়ে সহজেই অর্ডার দিন</div>
-        </div>
-        <button type="button" onclick="openPortalCakeSection()" style="background:#db2777; color:#fff; border:none; padding:9px 16px; border-radius:8px; font-size:13.5px; font-weight:900; cursor:pointer; box-shadow:0 2px 6px rgba(219,39,119,0.3);">
-          🎂 এখনই কেক অর্ডার করুন ➔
-        </button>
-      `;
-      mainCol.insertBefore(cakeHero, mainCol.firstChild);
-    }
-
-    const profile = JSON.parse(localStorage.getItem('shw_portal_customer') || 'null');
-    const cleanPh = profile && profile.phone ? String(profile.phone).replace(/[^0-9]/g, '') : '';
-    const last10 = cleanPh.length >= 10 ? cleanPh.slice(-10) : '';
-
-    const cakes = JSON.parse(localStorage.getItem('pos_online_cake_orders') || '[]')
-      .filter(o => o && last10 && String(o.customerPhone || '').replace(/[^0-9]/g, '').endsWith(last10));
-    const shops = JSON.parse(localStorage.getItem('pos_customer_online_orders') || '[]')
-      .filter(o => o && last10 && String(o.customerPhone || o.custPhone || '').replace(/[^0-9]/g, '').endsWith(last10));
-
-    const totalMyOrders = cakes.length + shops.length;
-    const badgeEl = document.getElementById('shw-top-ord-badge');
-    if (badgeEl) {
-      badgeEl.innerText = totalMyOrders;
-      badgeEl.style.display = totalMyOrders > 0 ? 'inline-block' : 'none';
-    }
-
-    let frontBox = document.getElementById('shw-front-visible-orders-box');
-    if (totalMyOrders === 0) {
-      if (frontBox) frontBox.remove();
-      return;
-    }
-
-    if (!frontBox) {
-      frontBox = document.createElement('div');
-      frontBox.id = 'shw-front-visible-orders-box';
-      frontBox.style.cssText = 'background:#ffffff; border:2px solid #f59e0b; border-left:6px solid #dc2626; border-radius:10px; padding:12px 14px; margin-bottom:14px; box-shadow:0 3px 10px rgba(220,38,38,0.1);';
-      const cakeHeroEl = document.getElementById('shw-front-cake-hero-bar');
-      if (cakeHeroEl) cakeHeroEl.insertAdjacentElement('afterend', frontBox);
-      else mainCol.insertBefore(frontBox, mainCol.firstChild);
-    }
-
-    const stMap = {
-      pending: '⏳ অপেক্ষমাণ',
-      confirmed: '✅ কনফার্মড (পেমেন্ট করুন)',
-      baking: '👩‍🍳 তৈরি হচ্ছে',
-      packing: '📦 প্যাকিং হচ্ছে',
-      out_for_delivery: '🛵 ডেলিভারিতে',
-      ready: '🎁 প্রস্তুত (Ready)',
-      completed: '✔️ সম্পন্ন',
-      cancelled: '❌ বাতিল'
+    const btn = document.createElement('div');
+    btn.id = 'shw-nav-cake-btn';
+    btn.className = 'shw-subnav-link shw-cake-nav-pill';
+    btn.innerHTML = '🎂 কাস্টম কেক অর্ডার';
+    btn.onclick = function() {
+      window.openPortalCakeSection();
     };
 
-    const recentItems = [
-      ...cakes.map(c => ({
-        id: c.id,
-        title: `🎂 ${c.cakeFlavor} (${c.weightLabel || ''})`,
-        total: c.totalPrice,
-        due: Number(c.dueAmount) || 0,
-        status: String(c.status || 'pending').toLowerCase(),
-        paySt: c.paymentVerifyStatus || ''
-      })),
-      ...shops.map(o => ({
-        id: o.orderId || o.id,
-        title: `🛍️ সুপারশপ অর্ডার (${(o.items || []).length}টি পণ্য)`,
-        total: o.grandTotal ?? o.total ?? 0,
-        due: Math.max(0, (Number(o.grandTotal ?? o.total ?? 0)) - (Number(o.advancePaid) || 0)),
-        status: String(o.status || 'pending').toLowerCase(),
-        paySt: o.paymentVerifyStatus || ''
-      }))
-    ].slice(0, 3);
-
-    const newHtml = `
-      <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:8px;">
-        <strong style="font-size:14.5px; color:#b91c1c;">📦 আপনার সাম্প্রতিক অর্ডারসমূহ (${totalMyOrders}টি)</strong>
-        <button type="button" onclick="shwOpenMyOrdersModal()" style="background:#dc2626; color:#fff; border:none; padding:6px 12px; border-radius:6px; font-size:12px; font-weight:800; cursor:pointer;">
-          💳 সব অর্ডার ও পেমেন্ট দেখুন ➔
-        </button>
-      </div>
-      <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap:8px;">
-        ${recentItems.map(it => {
-          const needPay = (it.status === 'confirmed' || it.status === 'baking' || it.status === 'ready' || it.status === 'packing') && it.due > 0 && it.paySt !== 'submitted' && it.paySt !== 'verified';
-          return `
-            <div onclick="shwOpenMyOrdersModal()" style="background:#fffbeb; border:1px solid #fcd34d; border-radius:8px; padding:8px 10px; cursor:pointer;">
-              <div style="display:flex; justify-content:space-between; font-size:12px; margin-bottom:3px;">
-                <b>#${it.id}</b>
-                <span style="color:#b45309; font-weight:800;">${stMap[it.status] || it.status}</span>
-              </div>
-              <div style="font-size:12.5px; font-weight:700; color:#1e293b;">${it.title}</div>
-              <div style="font-size:12px; color:#475569; margin-top:3px;">
-                মোট: <b>৳${it.total}</b> ${it.due > 0 ? `| বাকি: <b style="color:#dc2626;">৳${it.due}</b>` : '| <b style="color:#16a34a;">পরিশোধিত</b>'}
-              </div>
-              ${needPay ? `<div style="margin-top:5px; background:#db2777; color:#fff; text-align:center; padding:3px 6px; border-radius:5px; font-size:11px; font-weight:bold;">💳 বিকাশ / নগদ পেমেন্ট করতে ক্লিক করুন</div>` : ''}
-            </div>
-          `;
-        }).join('')}
-      </div>
-    `;
-
-    if (frontBox.innerHTML !== newHtml) {
-      frontBox.innerHTML = newHtml;
-    }
+    const myOrdLink = Array.from(subnavInner.children).find(el => (el.innerText || '').includes('আমার অর্ডারসমূহ'));
+    if (myOrdLink) subnavInner.insertBefore(btn, myOrdLink);
+    else subnavInner.appendChild(btn);
   }
-
 
   window.openPortalCakeSection = function() {
     const mainCol = document.querySelector('#shwapno-style-portal main');
