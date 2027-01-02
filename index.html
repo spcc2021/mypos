@@ -54031,13 +54031,12 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
 (function initShopkeeperVisualGridAndOwnerImageTool() {
   const qStr = window.location.search.toLowerCase();
   const isShopMode = qStr.includes('shop') || Boolean(sessionStorage.getItem('ice_shop_portal_cust_id'));
-    // =========================================================================
+     // =========================================================================
   // ১. মালিক প্যানেল: আইসক্রিম পণ্য তালিকায় সরাসরি গ্যালারি থেকে ১-ক্লিক ছবি আপলোড
   // =========================================================================
   const FB_ORDERS_ROOT = "https://" + ["mysupershoppos", "-default-rtdb.", "firebaseio.com"].join("") + "/pos_online_orders_live.json";
 
   if (!isShopMode) {
-    // মালিক প্যানেলে আগে থেকে সেভ করা ছবি থাকলে ক্লাউডে সিঙ্ক রাখা
     function syncExistingIceImagesToCloud() {
       if (typeof window.iceDB === 'undefined' || !Array.isArray(iceDB.products)) return;
       const imgMap = JSON.parse(localStorage.getItem('ice_saved_prod_images') || '{}');
@@ -54185,7 +54184,7 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
   }
 
   // =========================================================================
-  // ২. দোকানদার পোর্টাল (?shop): ড্রপডাউনের বদলে ছবিসহ ২-কলাম কার্ড গ্রিড
+  // ২. দোকানদার পোর্টাল (?shop): ছবিসহ ২-কলাম কার্ড গ্রিড + ১ ও ২ কার্টনের বোনাস লাভ বক্স
   // =========================================================================
   let shopSearchText = '';
   let shopSelectedCat = 'ALL';
@@ -54206,6 +54205,18 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
     return Array.from(cats);
   }
 
+  window.previewIceCardBonus = function(prodId) {
+    const sel = document.getElementById('sp-order-prod');
+    const ctnInp = document.getElementById('sp-order-carton');
+    const pcsInp = document.getElementById('sp-order-piece');
+    if (sel) sel.value = String(prodId);
+    if (ctnInp) ctnInp.value = document.getElementById('sp-card-ctn-' + prodId)?.value || '1';
+    if (pcsInp) pcsInp.value = document.getElementById('sp-card-pcs-' + prodId)?.value || '0';
+    if (typeof window.iceShopUpdatePreview === 'function') {
+      window.iceShopUpdatePreview();
+    }
+  };
+
   function mountVisualCatalogInShopPortal() {
     const orderSec = document.getElementById('sp-sec-order');
     const oldSelect = document.getElementById('sp-order-prod');
@@ -54215,10 +54226,12 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
     if (oldSelectWrap) oldSelectWrap.style.display = 'none';
     const oldQtyGrid = document.getElementById('sp-order-carton')?.closest('div[style*="grid"]');
     if (oldQtyGrid) oldQtyGrid.style.display = 'none';
-    const oldPreview = document.getElementById('sp-order-preview');
-    if (oldPreview) oldPreview.style.display = 'none';
     const oldAddBtn = orderSec.querySelector('button[onclick="iceShopAddToCart()"]');
     if (oldAddBtn) oldAddBtn.style.display = 'none';
+
+    // বোনাস ও প্রতি পিস লাভের হিসাব বক্সটি (sp-order-preview) দৃশ্যমান রাখা
+    const oldPreview = document.getElementById('sp-order-preview');
+    if (oldPreview) oldPreview.style.display = 'block';
 
     let wrap = document.getElementById('sp-visual-catalog-wrap');
     if (!wrap) {
@@ -54234,9 +54247,16 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
       const heading = orderSec.querySelector('h3');
       if (heading) heading.insertAdjacentElement('afterend', wrap);
       else orderSec.insertBefore(wrap, orderSec.firstChild);
+
+      if (oldPreview) {
+        wrap.insertAdjacentElement('afterend', oldPreview);
+      }
     }
 
     renderShopVisualCards();
+    if (typeof window.iceShopUpdatePreview === 'function') {
+      window.iceShopUpdatePreview();
+    }
   }
 
   window.onShopVisualSearch = function(val) {
@@ -54285,14 +54305,18 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
     }
 
     gridBox.innerHTML = filtered.map(p => {
-      const offers = (iceDB.offers || []).filter(o => Number(o.productId) === Number(p.id));
+      const offers = (iceDB.offers || [])
+        .filter(o => Number(o.productId) === Number(p.id))
+        .sort((a, b) => Number(a.minCarton) - Number(b.minCarton));
+
       const offerText = offers.length > 0
-        ? `🎁 ${offers[0].minCarton} কার্টনে ${offers[0].freePieces} পিস ফ্রি`
+        ? offers.map(o => `🎁 ${o.minCarton} কার্টনে ${o.freePieces} পিস ফ্রি`).join(' | ')
         : '';
+
       const prodImg = p.image || imgMap[String(p.name).trim()] || imgMap[String(p.id)] || '';
 
       return `
-        <div class="sp-ice-card">
+        <div class="sp-ice-card" onclick="previewIceCardBonus(${p.id})" style="cursor:pointer;">
           <div>
             <div class="sp-ice-img-box">
               ${prodImg ? `<img src="${prodImg}" alt="${p.name}" loading="lazy">` : '🍦'}
@@ -54310,18 +54334,18 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
             ${offerText ? `<div class="sp-ice-offer-tag">${offerText}</div>` : ''}
           </div>
 
-          <div>
+          <div onclick="event.stopPropagation()">
             <div class="sp-qty-mini-grid">
               <div class="sp-qty-mini-box">
                 <label>কার্টন</label>
-                <input type="number" id="sp-card-ctn-${p.id}" value="1" min="0">
+                <input type="number" id="sp-card-ctn-${p.id}" value="1" min="0" oninput="previewIceCardBonus(${p.id})" onfocus="previewIceCardBonus(${p.id})">
               </div>
               <div class="sp-qty-mini-box">
                 <label>খুচরা পিস</label>
-                <input type="number" id="sp-card-pcs-${p.id}" value="0" min="0">
+                <input type="number" id="sp-card-pcs-${p.id}" value="0" min="0" oninput="previewIceCardBonus(${p.id})" onfocus="previewIceCardBonus(${p.id})">
               </div>
             </div>
-            <button type="button" class="btn btn-primary btn-sm" style="width:100%; justify-content:center; padding:7px; font-size:12px; font-weight:800;" onclick="addVisualIceCardToShopCart(${p.id})">
+            <button type="button" class="btn btn-primary btn-sm" style="width:100%; justify-content:center; padding:7px; font-size:12px; font-weight:800;" onclick="previewIceCardBonus(${p.id}); addVisualIceCardToShopCart(${p.id});">
               🛒 অর্ডারে যোগ করুন
             </button>
           </div>
@@ -54391,6 +54415,10 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
     const orderSec = document.getElementById('sp-sec-order');
     if (orderSec && orderSec.style.display !== 'none' && !document.getElementById('sp-visual-catalog-wrap')) {
       mountVisualCatalogInShopPortal();
+    }
+    const oldPreview = document.getElementById('sp-order-preview');
+    if (oldPreview && oldPreview.style.display === 'none') {
+      oldPreview.style.display = 'block';
     }
   }, 1000);
 })();
