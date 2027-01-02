@@ -53793,6 +53793,21 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
   setInterval(() => window.runGoogleDriveRotationalBackup(false), 60000);
 })();
 </script>
+<script>
+window.saveGDriveWebAppUrl = function() {
+  const val = (document.getElementById('inp-gdrive-webapp-url')?.value || '').trim();
+  if (!val || !val.startsWith('https://')) {
+    return alert('⚠️ অনুগ্রহ করে সঠিক লিংক দিন!');
+  }
+  localStorage.setItem('pos_gdrive_webapp_url', val);
+  const pill = document.getElementById('gdrive-sync-status-pill');
+  if (pill) pill.innerText = '✅ সংযুক্ত আছে';
+  alert('✅ Google Drive লিংক সেভ হয়েছে! এখন প্রথম ব্যাকআপ পাঠানো হচ্ছে...');
+  if (typeof window.runGoogleDriveRotationalBackup === 'function') {
+    window.runGoogleDriveRotationalBackup(true);
+  }
+};
+</script>
 
 </body>
 </html>
