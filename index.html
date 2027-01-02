@@ -54031,7 +54031,7 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
 (function initShopkeeperVisualGridAndOwnerImageTool() {
   const qStr = window.location.search.toLowerCase();
   const isShopMode = qStr.includes('shop') || Boolean(sessionStorage.getItem('ice_shop_portal_cust_id'));
-  // =========================================================================
+   // =========================================================================
   // ১. মালিক প্যানেল: আইসক্রিম পণ্য তালিকায় সরাসরি গ্যালারি থেকে ১-ক্লিক ছবি আপলোড
   // =========================================================================
   if (!isShopMode) {
@@ -54066,9 +54066,21 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
           const res = await fetch(upUrl, { method: 'POST', body: fd });
           const json = await res.json();
 
-          if (json?.success && json?.data?.url) {
-            prod.image = json.data.url;
+          // ImgBB-এর আসল ডিরেক্ট ছবি লিংক (display_url)
+          const realImgUrl = json?.data?.display_url || json?.data?.url || '';
+
+          if (json?.success && realImgUrl) {
+            prod.image = realImgUrl;
             if (typeof window.iceSaveDB === 'function') window.iceSaveDB();
+
+            // ক্লাউড ভল্টেও তাৎক্ষণিক আপলোড যাতে ?shop পোর্টাল সাথে সাথে পায়
+            const FB_ICE = "https://firebaseio.com";
+            await fetch(FB_ICE, {
+              method: 'PUT',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ data: JSON.stringify(iceDB), _updatedAt: Date.now() })
+            }).catch(() => {});
+
             injectImageButtonInIceProductTable(true);
             alert(`✅ "${prod.name}"-এর ছবি সফলভাবে আপলোড ও সেভ হয়েছে!`);
           } else {
@@ -54082,6 +54094,7 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
       };
       picker.click();
     };
+
 
     // মালিকের আইসক্রিম প্রোডাক্ট টেবিলে প্রতিটি সারিতে ছোট থাম্বনেইল ও "📸 ছবি দিন" বাটন বসানো
     function injectImageButtonInIceProductTable(forceRefresh) {
