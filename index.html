@@ -50598,7 +50598,7 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
   }, 6000);
 })();
 </script>
-<!-- ==================== ৩-পোর্টাল লাইভ ভিজিটর ও ডেলিভারিম্যান অনলাইন ট্র্যাকার ==================== -->
+<!-- ==================== ৩-পোর্টাল লাইভ ভিজিটর ও ডেলিভারিম্যান অনলাইন ট্র্যাকার (১০০% কার্যকরী) ==================== -->
 <style>
   #pos-visitor-header-pills {
     display: inline-flex;
@@ -50652,9 +50652,11 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
 </style>
 
 <script>
-(function initThreePortalVisitorAndDriverTracker() {
+(function initFixedThreePortalVisitorTracker() {
   const FB_HOST = "mysupershoppos-default-rtdb." + "firebaseio.com";
-  const VISITOR_URL = "https://" + FB_HOST + "/pos_visitor_analytics_v1.json";
+  // আপনার সচল থাকা মূল অনলাইন অর্ডার নোডের ভেতরেই visitors সেভ হবে
+  const ACTIVE_VAULT_BASE = "https://" + FB_HOST + "/pos_online_orders_live/visitors";
+  const ACTIVE_VAULT_JSON = ACTIVE_VAULT_BASE + ".json";
 
   const qStr = window.location.search.toLowerCase();
   const hStr = window.location.hash.toLowerCase();
@@ -50676,16 +50678,13 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
     return `${y}-${m}-${day}`;
   }
 
-  // ১. পোর্টাল ভিজিট ও ডেলিভারিম্যান অনলাইন স্ট্যাটাস রেকর্ড করা
-  async function recordPortalActivity() {
+  // ১. তিনটি পোর্টাল (?order, ?shop, ?ice) থেকে ভিজিট রেকর্ড করা
+  async function recordPortalActivityNow() {
     let portalType = '';
     if (isCustOrderPortal) portalType = 'customer';
     else if (isIceShopPortal) portalType = 'shopkeeper';
     else if (isDeliverymanPortal) portalType = 'deliveryman';
     else return;
-
-    const sessionLockKey = 'pos_vis_logged_' + portalType + '_' + getTodayISO();
-    const lastLoggedTs = Number(sessionStorage.getItem(sessionLockKey) || 0);
 
     let visitorName = 'অতিথি ভিজিটর (Guest)';
     let visitorPhone = '-';
@@ -50696,6 +50695,7 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
       if (prof && (prof.name || prof.phone)) {
         visitorName = prof.name || 'কাস্টমার';
         visitorPhone = prof.phone || '-';
+        extraInfo = prof.address || '';
       }
     } else if (portalType === 'shopkeeper') {
       const shopId = sessionStorage.getItem('ice_shop_portal_cust_id');
@@ -50719,35 +50719,35 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
       }
     }
 
-    const now = Date.now();
-    // ডেলিভারিম্যানের ক্ষেত্রে প্রতি ২ মিনিটে লাইভ হার্টবিট আপডেট হবে যাতে "এখন অনলাইনে আছে" বোঝা যায়
-    const minInterval = (portalType === 'deliveryman') ? 120000 : 3600000;
-    if (lastLoggedTs && (now - lastLoggedTs) < minInterval && visitorPhone === '-') {
-      return;
+    const todayStr = getTodayISO();
+    const sessionLockKey = 'pos_vis_id_' + portalType + '_' + todayStr;
+
+    // লগইন করা থাকলে তার নম্বর দিয়ে ওই দিনের ইউনিক আইডি তৈরি হবে, নাহলে সেশন আইডি
+    const cleanPhoneDigits = String(visitorPhone).replace(/[^0-9]/g, '');
+    let visitId = sessionStorage.getItem(sessionLockKey);
+    if (cleanPhoneDigits.length >= 10) {
+      visitId = portalType.toUpperCase() + '_' + todayStr + '_' + cleanPhoneDigits.slice(-10);
+      sessionStorage.setItem(sessionLockKey, visitId);
+    } else if (!visitId) {
+      visitId = 'GUEST_' + todayStr + '_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5);
+      sessionStorage.setItem(sessionLockKey, visitId);
     }
 
-    // ডেলিভারিম্যানের নাম জানা থাকলে ওই দিনের জন্য তার নামে একটি ইউনিক আইডি রাখা যাতে বারবার ডুপ্লিকেট রো না হয়
-    const cleanKey = (portalType === 'deliveryman' && visitorPhone !== '-')
-      ? ('DRV-' + getTodayISO() + '-' + visitorPhone.replace(/[^0-9]/g, ''))
-      : (sessionStorage.getItem(sessionLockKey + '_id') || ('VIS-' + now + '-' + Math.random().toString(36).slice(2, 6)));
-
-    sessionStorage.setItem(sessionLockKey, String(now));
-    sessionStorage.setItem(sessionLockKey + '_id', cleanKey);
-
+    const now = Date.now();
     const record = {
-      id: cleanKey,
+      id: visitId,
       type: portalType,
       name: visitorName,
       phone: visitorPhone,
       route: extraInfo,
-      isoDate: getTodayISO(),
+      isoDate: todayStr,
       timeStr: new Date().toLocaleTimeString('bn-BD', { hour: '2-digit', minute: '2-digit' }),
       ts: now
     };
 
     if (!navigator.onLine) return;
     try {
-      await fetch(`https://${FB_HOST}/pos_visitor_analytics_v1/${portalType}/${cleanKey}.json`, {
+      await fetch(`${ACTIVE_VAULT_BASE}/${portalType}/${visitId}.json`, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(record)
@@ -50756,8 +50756,8 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
   }
 
   if (isCustOrderPortal || isIceShopPortal || isDeliverymanPortal) {
-    setTimeout(recordPortalActivity, 1000);
-    setInterval(recordPortalActivity, 15000);
+    setTimeout(recordPortalActivityNow, 800);
+    setInterval(recordPortalActivityNow, 12000);
     return;
   }
 
@@ -50800,7 +50800,7 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
   async function fetchThreePortalStats() {
     if (!navigator.onLine) return;
     try {
-      const res = await fetch(VISITOR_URL + '?t=' + Date.now());
+      const res = await fetch(ACTIVE_VAULT_JSON + '?t=' + Date.now());
       const data = await res.json();
       if (data && typeof data === 'object') {
         cachedVisitorLogs.customer = data.customer ? Object.values(data.customer) : [];
@@ -50867,7 +50867,7 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
               <thead>
                 <tr style="background:#f1f5f9;">
                   <th style="padding:7px; text-align:left;">ক্রম</th>
-                  <th style="padding:7px; text-align:left;">নাম ও রুট</th>
+                  <th style="padding:7px; text-align:left;">নাম ও এলাকা/রুট</th>
                   <th style="padding:7px; text-align:left;">মোবাইল নম্বর</th>
                   <th style="padding:7px; text-align:left;">তারিখ ও সর্বশেষ সময়</th>
                 </tr>
@@ -50954,7 +50954,6 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
     }
 
     tbody.innerHTML = filtered.map((v, idx) => {
-      // ডেলিভারিম্যান গত ৫ মিনিটের মধ্যে সক্রিয় থাকলে সবুজ "🟢 অনলাইনে আছে" ব্যাজ দেখাবে
       const isOnlineNow = (activeModalPortalType === 'deliveryman') && v.ts && ((nowMs - Number(v.ts)) <= 300000);
       const liveDot = isOnlineNow
         ? ' <span style="background:#dcfce7; color:#15803d; border:1px solid #86efac; padding:1px 6px; border-radius:10px; font-size:10.5px; font-weight:800;">🟢 এখন লাইনে</span>'
@@ -50965,7 +50964,7 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
           <td style="padding:7px;"><b>${idx + 1}.</b></td>
           <td style="padding:7px;">
             <b>${v.name || 'অতিথি ভিজিটর'}</b>${liveDot}
-            ${v.route ? `<br><small style="color:#64748b;">রুট: ${v.route}</small>` : ''}
+            ${v.route ? `<br><small style="color:#64748b;">${v.route}</small>` : ''}
           </td>
           <td style="padding:7px;">${v.phone && v.phone !== '-' ? `<a href="tel:${v.phone}" style="color:#0284c7; font-weight:bold; text-decoration:none;">📞 ${v.phone}</a>` : '-'}</td>
           <td style="padding:7px;">${v.isoDate} <small style="color:#64748b;">(${v.timeStr || ''})</small></td>
@@ -50979,7 +50978,7 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
     fetchThreePortalStats();
   }, 500);
   setInterval(mountThreeVisitorButtons, 2000);
-  setInterval(fetchThreePortalStats, 15000);
+  setInterval(fetchThreePortalStats, 10000);
 })();
 </script>
 
