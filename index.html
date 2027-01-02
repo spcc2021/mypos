@@ -54031,10 +54031,10 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
 (function initShopkeeperVisualGridAndOwnerImageTool() {
   const qStr = window.location.search.toLowerCase();
   const isShopMode = qStr.includes('shop') || Boolean(sessionStorage.getItem('ice_shop_portal_cust_id'));
-   // =========================================================================
+    // =========================================================================
   // ১. মালিক প্যানেল: আইসক্রিম পণ্য তালিকায় সরাসরি গ্যালারি থেকে ১-ক্লিক ছবি আপলোড
   // =========================================================================
-  const FB_IMG_URL = "https://" + ["mysupershoppos", "-default-rtdb.", "firebaseio.com"].join("") + "/icecream_prod_images.json";
+  const FB_ORDERS_ROOT = "https://" + ["mysupershoppos", "-default-rtdb.", "firebaseio.com"].join("") + "/pos_online_orders_live.json";
 
   if (!isShopMode) {
     // মালিক প্যানেলে আগে থেকে সেভ করা ছবি থাকলে ক্লাউডে সিঙ্ক রাখা
@@ -54045,18 +54045,19 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
       iceDB.products.forEach(p => {
         if (p.image && p.image.startsWith('http')) {
           imgMap[String(p.id)] = p.image;
+          imgMap[String(p.name).trim()] = p.image;
           hasAny = true;
-        } else if (imgMap[String(p.id)]) {
-          p.image = imgMap[String(p.id)];
+        } else if (imgMap[String(p.name).trim()] || imgMap[String(p.id)]) {
+          p.image = imgMap[String(p.name).trim()] || imgMap[String(p.id)];
           hasAny = true;
         }
       });
       if (hasAny && navigator.onLine) {
         localStorage.setItem('ice_saved_prod_images', JSON.stringify(imgMap));
-        fetch(FB_IMG_URL, {
-          method: 'PUT',
+        fetch(FB_ORDERS_ROOT, {
+          method: 'PATCH',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(imgMap)
+          body: JSON.stringify({ iceProdImages: imgMap })
         }).catch(() => {});
       }
     }
@@ -54100,12 +54101,13 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
 
             const imgMap = JSON.parse(localStorage.getItem('ice_saved_prod_images') || '{}');
             imgMap[String(prod.id)] = realImgUrl;
+            imgMap[String(prod.name).trim()] = realImgUrl;
             localStorage.setItem('ice_saved_prod_images', JSON.stringify(imgMap));
 
-            await fetch(FB_IMG_URL, {
-              method: 'PUT',
+            await fetch(FB_ORDERS_ROOT, {
+              method: 'PATCH',
               headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify(imgMap)
+              body: JSON.stringify({ iceProdImages: imgMap })
             });
 
             injectImageButtonInIceProductTable(true);
@@ -54139,7 +54141,7 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
         });
         if (!matchedProd) return;
 
-        const savedImg = matchedProd.image || imgMap[String(matchedProd.id)] || '';
+        const savedImg = matchedProd.image || imgMap[String(matchedProd.name).trim()] || imgMap[String(matchedProd.id)] || '';
         if (savedImg) matchedProd.image = savedImg;
 
         const nameCell = (tr.cells[0]?.textContent || '').includes(matchedProd.name) ? tr.cells[0] : tr.cells[1];
@@ -54287,7 +54289,7 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
       const offerText = offers.length > 0
         ? `🎁 ${offers[0].minCarton} কার্টনে ${offers[0].freePieces} পিস ফ্রি`
         : '';
-      const prodImg = p.image || imgMap[String(p.id)] || '';
+      const prodImg = p.image || imgMap[String(p.name).trim()] || imgMap[String(p.id)] || '';
 
       return `
         <div class="sp-ice-card">
@@ -54364,13 +54366,15 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
   async function pullIceImagesForShopPortal() {
     if (!navigator.onLine) return;
     try {
-      const res = await fetch(FB_IMG_URL + '?t=' + Date.now());
-      const imgMap = await res.json();
+      const res = await fetch(FB_ORDERS_ROOT + '?t=' + Date.now());
+      const rootData = await res.json();
+      const imgMap = rootData && rootData.iceProdImages;
       if (imgMap && typeof imgMap === 'object') {
         localStorage.setItem('ice_saved_prod_images', JSON.stringify(imgMap));
         if (typeof window.iceDB !== 'undefined' && Array.isArray(iceDB.products)) {
           iceDB.products.forEach(p => {
-            if (imgMap[String(p.id)]) p.image = imgMap[String(p.id)];
+            const foundImg = imgMap[String(p.name).trim()] || imgMap[String(p.id)];
+            if (foundImg) p.image = foundImg;
           });
         }
         renderShopVisualCards();
