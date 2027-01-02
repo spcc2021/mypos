@@ -51488,7 +51488,7 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
   setInterval(fetchThreePortalStatsAndOrders, 12000);
 })();
 </script>
-<!-- ==================== কাস্টমার ও দোকানদার স্টার রেটিং এবং রিভিউ সিস্টেম ==================== -->
+<!-- ==================== কাস্টমার ও দোকানদার স্টার রেটিং এবং রিভিউ সিস্টেম (ডুপ্লিকেট ও ক্লিক ফিক্সড) ==================== -->
 <style>
   #shw-public-reviews-showcase {
     background: #ffffff;
@@ -51517,7 +51517,7 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
     justify-content: center;
     gap: 8px;
     margin: 10px 0;
-    font-size: 30px;
+    font-size: 32px;
     cursor: pointer;
     user-select: none;
   }
@@ -51527,12 +51527,12 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
   }
   .shw-star-picker-row span.active {
     color: #f59e0b;
-    transform: scale(1.12);
+    transform: scale(1.15);
   }
 </style>
 
 <script>
-(function initCustomerReviewAndStarRatingSystem() {
+(function initFixedCustomerReviewAndRatingSystem() {
   const FB_HOST = "mysupershoppos-default-rtdb." + "firebaseio.com";
   const REVIEWS_BASE_URL = "https://" + FB_HOST + "/pos_online_orders_live/reviews";
   const REVIEWS_JSON_URL = REVIEWS_BASE_URL + ".json";
@@ -51544,7 +51544,6 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
 
   window.posAllCustomerReviews = JSON.parse(localStorage.getItem('pos_all_customer_reviews') || '[]');
 
-  // ১. ক্লাউড থেকে সব রিভিউ লোড করা
   async function fetchAllReviewsFromCloud() {
     if (!navigator.onLine) return window.posAllCustomerReviews;
     try {
@@ -51563,13 +51562,18 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
     }
   }
 
-  // ২. কাস্টমার পোর্টাল (?order) এবং দোকানদার পোর্টাল (?shop) অংশ
+  // =========================================================================
+  // কাস্টমার পোর্টাল (?order) এবং দোকানদার পোর্টাল (?shop)
+  // =========================================================================
   if (isCustOrderPortal || isIceShopPortal) {
     let selectedStarRating = 5;
     let activeReviewTarget = { orderId: '', itemName: '', custName: '', custPhone: '', portal: 'order' };
 
-    // রিভিউ লেখার পপ-আপ মডাল তৈরি
     window.openGiveReviewModal = function(orderId, itemName, custName, custPhone, portalType) {
+      // আগের "আমার অর্ডারসমূহ" পপ-আপ খোলা থাকলে সেটি সাময়িক হাইড করা যাতে রিভিউ বক্সটি একদম উপরে স্পষ্ট দেখা যায়
+      const ordersModal = document.getElementById('shw-orders-modal');
+      if (ordersModal) ordersModal.style.display = 'none';
+
       activeReviewTarget = {
         orderId: String(orderId),
         itemName: itemName || 'অনলাইন অর্ডার',
@@ -51583,37 +51587,49 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
       if (!modal) {
         modal = document.createElement('div');
         modal.id = 'shw-give-review-modal';
-        modal.style.cssText = 'display:none; position:fixed; inset:0; background:rgba(15,23,42,0.8); z-index:2147483647; align-items:center; justify-content:center; padding:14px;';
+        modal.style.cssText = 'display:none; position:fixed; inset:0; background:rgba(15,23,42,0.85); z-index:2147483647; align-items:center; justify-content:center; padding:14px;';
         modal.innerHTML = `
-          <div style="background:#ffffff; border-radius:12px; width:100%; max-width:410px; padding:20px; position:relative; box-shadow:0 15px 35px rgba(0,0,0,0.4); text-align:center; border-top:5px solid #f59e0b;">
-            <button type="button" onclick="document.getElementById('shw-give-review-modal').style.display='none'" style="position:absolute; right:12px; top:10px; border:none; background:none; font-size:20px; cursor:pointer;">✕</button>
+          <div style="background:#ffffff; border-radius:12px; width:100%; max-width:410px; padding:22px 20px; position:relative; box-shadow:0 20px 50px rgba(0,0,0,0.5); text-align:center; border-top:5px solid #f59e0b;">
+            <button type="button" id="btn-close-give-review" style="position:absolute; right:12px; top:10px; border:none; background:#fee2e2; color:#dc2626; width:28px; height:28px; border-radius:50%; font-size:16px; font-weight:bold; cursor:pointer;">✕</button>
             <h3 style="margin:0 0 4px; color:#b45309; font-size:18px;">⭐ আপনার মূল্যবান মতামত দিন</h3>
             <div id="rev-modal-sub" style="font-size:12.5px; color:#475569; margin-bottom:8px;"></div>
 
             <div class="shw-star-picker-row" id="shw-star-picker-btns">
-              <span data-star="1" class="active" onclick="selectReviewStars(1)">★</span>
-              <span data-star="2" class="active" onclick="selectReviewStars(2)">★</span>
-              <span data-star="3" class="active" onclick="selectReviewStars(3)">★</span>
-              <span data-star="4" class="active" onclick="selectReviewStars(4)">★</span>
-              <span data-star="5" class="active" onclick="selectReviewStars(5)">★</span>
+              <span data-star="1" class="active">★</span>
+              <span data-star="2" class="active">★</span>
+              <span data-star="3" class="active">★</span>
+              <span data-star="4" class="active">★</span>
+              <span data-star="5" class="active">★</span>
             </div>
-            <div id="rev-star-label" style="font-size:13px; font-weight:800; color:#d97706; margin-bottom:10px;">৫ স্টার — অসাধারণ! 😍</div>
+            <div id="rev-star-label" style="font-size:13.5px; font-weight:800; color:#d97706; margin-bottom:10px;">৫ স্টার — অসাধারণ! 😍</div>
 
             <textarea id="rev-comment-input" rows="3" placeholder="আমাদের পণ্য, কেক বা ডেলিভারি সার্ভিস কেমন লেগেছে লিখুন..." style="width:100%; padding:9px; border:1.5px solid #cbd5e1; border-radius:8px; font-size:13.5px; box-sizing:border-box; margin-bottom:12px;"></textarea>
 
-            <button type="button" id="btn-submit-customer-review" onclick="submitCustomerStarReview()" style="width:100%; background:#16a34a; color:#fff; border:none; padding:11px; border-radius:8px; font-size:15px; font-weight:800; cursor:pointer;">
+            <button type="button" id="btn-submit-customer-review" style="width:100%; background:#16a34a; color:#fff; border:none; padding:11px; border-radius:8px; font-size:15px; font-weight:800; cursor:pointer;">
               ✅ রিভিউ জমা দিন
             </button>
           </div>
         `;
-        modal.onclick = function(e) { if (e.target === modal) modal.style.display = 'none'; };
         document.body.appendChild(modal);
+
+        document.getElementById('btn-close-give-review').onclick = function() {
+          modal.style.display = 'none';
+        };
+        modal.onclick = function(e) {
+          if (e.target === modal) modal.style.display = 'none';
+        };
+        modal.querySelectorAll('#shw-star-picker-btns span').forEach(sp => {
+          sp.onclick = function() {
+            selectReviewStars(Number(this.getAttribute('data-star')));
+          };
+        });
+        document.getElementById('btn-submit-customer-review').onclick = submitCustomerStarReview;
       }
 
       document.getElementById('rev-modal-sub').innerText = `অর্ডার #${activeReviewTarget.orderId} (${activeReviewTarget.itemName})`;
       document.getElementById('rev-comment-input').value = '';
       selectReviewStars(5);
-      modal.style.display = 'flex';
+      modal.style.setProperty('display', 'flex', 'important');
     };
 
     window.selectReviewStars = function(starCount) {
@@ -51634,7 +51650,7 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
       });
     };
 
-    window.submitCustomerStarReview = async function() {
+    async function submitCustomerStarReview() {
       const comment = (document.getElementById('rev-comment-input')?.value || '').trim();
       const revId = 'REV_' + activeReviewTarget.orderId.replace(/[^A-Za-z0-9_-]/g, '_');
 
@@ -51663,16 +51679,16 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
         });
 
         await fetchAllReviewsFromCloud();
-        document.getElementById('shw-give-review-modal').style.display = 'none';
+        const modal = document.getElementById('shw-give-review-modal');
+        if (modal) modal.style.display = 'none';
         alert('🎉 ধন্যবাদ! আপনার মূল্যবান স্টার রেটিং ও রিভিউ সফলভাবে যুক্ত হয়েছে।');
       } catch (e) {
         alert('⚠️ ইন্টারনেট সংযোগ পরীক্ষা করে আবার চেষ্টা করুন।');
       } finally {
         if (btn) { btn.disabled = false; btn.innerText = '✅ রিভিউ জমা দিন'; }
       }
-    };
+    }
 
-    // কাস্টমার পোর্টালের হোমপেজে সেরা রিভিউগুলো দেখানো
     function renderPublicReviewsOnHome() {
       if (!isCustOrderPortal) return;
       const mainCol = document.querySelector('#shwapno-style-portal main');
@@ -51719,33 +51735,42 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
       `;
     }
 
-    // "আমার অর্ডারসমূহ" পপ-আপে সম্পন্ন (Completed) অর্ডারের নিচে রিভিউ বাটন যুক্ত করা
-    function injectReviewButtonsInOrderHistory() {
+    // প্রতিটি সম্পন্ন অর্ডার কার্ডে কেবল ১টি মাত্র রিভিউ বাটন বসানো (ডুপ্লিকেট মুক্ত)
+    function injectSingleReviewButtonPerOrder() {
       const reviewedIds = new Set((window.posAllCustomerReviews || []).map(r => String(r.orderId)));
 
       // ক. কাস্টমার পোর্টাল (?order)
       const orderModalBox = document.getElementById('shw-my-orders-list');
       if (orderModalBox) {
         const profile = JSON.parse(localStorage.getItem('shw_portal_customer') || '{}');
-        Array.from(orderModalBox.querySelectorAll('div')).forEach(card => {
-          if (card.querySelector('.shw-rev-trigger-btn') || card.children.length === 0) return;
+        Array.from(orderModalBox.children).forEach(card => {
+          if (card.tagName !== 'DIV') return;
           const txt = card.innerText || '';
+          const idMatches = txt.match(/#((?:CAKE|ORD)-[A-Za-z0-9-]+)/g);
+          // শুধুমাত্র একক অর্ডার কার্ডেই বসাবে (গ্রুপ কন্টেইনারে নয়)
+          if (!idMatches || idMatches.length !== 1) return;
           if (!txt.includes('সম্পন্ন')) return;
+          if (card.querySelector('.shw-single-rev-btn-wrap')) return;
 
-          const idMatch = txt.match(/#((?:CAKE|ORD)-[A-Za-z0-9-]+)/);
-          if (!idMatch) return;
-          const oid = idMatch[1];
-
+          const oid = idMatches[0].replace('#', '');
           const btnWrap = document.createElement('div');
-          btnWrap.className = 'shw-rev-trigger-btn';
-          btnWrap.style.marginTop = '6px';
+          btnWrap.className = 'shw-single-rev-btn-wrap';
+          btnWrap.style.marginTop = '8px';
 
           if (reviewedIds.has(oid)) {
             const existing = (window.posAllCustomerReviews || []).find(r => String(r.orderId) === oid);
-            btnWrap.innerHTML = `<span style="background:#fef3c7; color:#b45309; padding:3px 8px; border-radius:5px; font-size:11.5px; font-weight:bold;">⭐ আপনার রেটিং: ${'★'.repeat(existing?.rating || 5)}</span>`;
+            btnWrap.innerHTML = `<span style="background:#fef3c7; border:1px solid #f59e0b; color:#b45309; padding:3px 9px; border-radius:6px; font-size:12px; font-weight:bold; display:inline-block;">⭐ আপনার রেটিং: ${'★'.repeat(existing?.rating || 5)} (${existing?.rating || 5}/5)</span>`;
           } else {
-            const safeName = (profile.name || 'সম্মানিত কাস্টমার').replace(/'/g, "\\'");
-            btnWrap.innerHTML = `<button type="button" onclick="openGiveReviewModal('${oid}', 'অনলাইন অর্ডার', '${safeName}', '${profile.phone || ''}', 'order')" style="background:#f59e0b; color:#0f172a; border:none; padding:5px 11px; border-radius:5px; font-size:11.5px; font-weight:800; cursor:pointer;">⭐ রিভিউ ও রেটিং দিন</button>`;
+            const btn = document.createElement('button');
+            btn.type = 'button';
+            btn.style.cssText = 'background:#f59e0b; color:#0f172a; border:1px solid #d97706; padding:6px 12px; border-radius:6px; font-size:12px; font-weight:800; cursor:pointer; box-shadow:0 2px 5px rgba(0,0,0,0.12);';
+            btn.innerText = '⭐ রিভিউ ও রেটিং দিন';
+            btn.onclick = function(e) {
+              e.preventDefault();
+              e.stopPropagation();
+              window.openGiveReviewModal(oid, 'অনলাইন অর্ডার', profile.name || 'সম্মানিত কাস্টমার', profile.phone || '', 'order');
+            };
+            btnWrap.appendChild(btn);
           }
           card.appendChild(btnWrap);
         });
@@ -51758,24 +51783,32 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
         const shopObj = (iceDB.customers || []).find(c => String(c.id) === String(shopId));
 
         Array.from(shopHistBox.children).forEach(card => {
-          if (card.querySelector('.shw-rev-trigger-btn')) return;
+          if (card.tagName !== 'DIV') return;
           const txt = card.innerText || '';
+          const idMatches = txt.match(/#(ORD-[A-Za-z0-9-]+)/g);
+          if (!idMatches || idMatches.length !== 1) return;
           if (!txt.includes('ডেলিভারি সম্পন্ন')) return;
+          if (card.querySelector('.shw-single-rev-btn-wrap')) return;
 
-          const idMatch = txt.match(/#(ORD-[A-Za-z0-9-]+)/);
-          if (!idMatch) return;
-          const oid = idMatch[1];
-
+          const oid = idMatches[0].replace('#', '');
           const btnWrap = document.createElement('div');
-          btnWrap.className = 'shw-rev-trigger-btn';
-          btnWrap.style.marginTop = '6px';
+          btnWrap.className = 'shw-single-rev-btn-wrap';
+          btnWrap.style.marginTop = '8px';
 
           if (reviewedIds.has(oid)) {
             const existing = (window.posAllCustomerReviews || []).find(r => String(r.orderId) === oid);
-            btnWrap.innerHTML = `<span style="background:#fef3c7; color:#b45309; padding:3px 8px; border-radius:5px; font-size:11.5px; font-weight:bold;">⭐ আপনার রেটিং: ${'★'.repeat(existing?.rating || 5)}</span>`;
+            btnWrap.innerHTML = `<span style="background:#fef3c7; border:1px solid #f59e0b; color:#b45309; padding:3px 9px; border-radius:6px; font-size:12px; font-weight:bold; display:inline-block;">⭐ আপনার রেটিং: ${'★'.repeat(existing?.rating || 5)}</span>`;
           } else {
-            const safeShop = (shopObj?.name || 'দোকানদার').replace(/'/g, "\\'");
-            btnWrap.innerHTML = `<button type="button" onclick="openGiveReviewModal('${oid}', 'আইসক্রিম ডেলিভারি', '${safeShop}', '${shopObj?.phone || ''}', 'shop')" style="background:#f59e0b; color:#0f172a; border:none; padding:5px 11px; border-radius:5px; font-size:11.5px; font-weight:800; cursor:pointer;">⭐ রিভিউ ও রেটিং দিন</button>`;
+            const btn = document.createElement('button');
+            btn.type = 'button';
+            btn.style.cssText = 'background:#f59e0b; color:#0f172a; border:1px solid #d97706; padding:6px 12px; border-radius:6px; font-size:12px; font-weight:800; cursor:pointer;';
+            btn.innerText = '⭐ রিভিউ ও রেটিং দিন';
+            btn.onclick = function(e) {
+              e.preventDefault();
+              e.stopPropagation();
+              window.openGiveReviewModal(oid, 'আইসক্রিম ডেলিভারি', shopObj?.name || 'দোকানদার', shopObj?.phone || '', 'shop');
+            };
+            btnWrap.appendChild(btn);
           }
           card.appendChild(btnWrap);
         });
@@ -51783,12 +51816,14 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
     }
 
     fetchAllReviewsFromCloud();
-    setInterval(injectReviewButtonsInOrderHistory, 800);
+    setInterval(injectSingleReviewButtonPerOrder, 500);
     setInterval(renderPublicReviewsOnHome, 2500);
     return;
   }
 
-  // ৩. মূল POS মালিক প্যানেল: '🛵 অনলাইন অর্ডার' ট্যাবে রিভিউ কন্ট্রোল প্যানেল
+  // =========================================================================
+  // মূল POS মালিক প্যানেল: '🛵 অনলাইন অর্ডার' ট্যাবে রিভিউ কন্ট্রোল প্যানেল
+  // =========================================================================
   function renderOwnerReviewsManagerCard() {
     const ordersTab = document.getElementById('online-orders-tab');
     if (!ordersTab) return;
