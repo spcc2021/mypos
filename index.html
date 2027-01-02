@@ -50598,8 +50598,390 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
   }, 6000);
 })();
 </script>
+<!-- ==================== ৩-পোর্টাল লাইভ ভিজিটর ও ডেলিভারিম্যান অনলাইন ট্র্যাকার ==================== -->
+<style>
+  #pos-visitor-header-pills {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    margin-left: 10px;
+    flex-wrap: wrap;
+    vertical-align: middle;
+  }
+  .pos-vis-pill-btn {
+    border: 1.5px solid rgba(255, 255, 255, 0.45);
+    border-radius: 20px;
+    padding: 4px 10px;
+    font-size: 11.5px;
+    font-weight: 800;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    color: #ffffff;
+    box-shadow: 0 2px 6px rgba(0, 0, 0, 0.22);
+    transition: transform 0.15s;
+    white-space: nowrap;
+  }
+  .pos-vis-pill-btn:hover {
+    transform: translateY(-1px);
+    filter: brightness(1.08);
+  }
+  .pos-vis-pill-cust {
+    background: linear-gradient(135deg, #db2777 0%, #9d174d 100%);
+  }
+  .pos-vis-pill-shop {
+    background: linear-gradient(135deg, #0284c7 0%, #0369a1 100%);
+  }
+  .pos-vis-pill-driver {
+    background: linear-gradient(135deg, #059669 0%, #065f46 100%);
+  }
+  .pos-vis-count-num {
+    background: #facc15;
+    color: #0f172a;
+    padding: 1px 7px;
+    border-radius: 10px;
+    font-weight: 900;
+    font-size: 11.5px;
+  }
+  @media print {
+    #pos-visitor-header-pills, #pos-visitor-analytics-modal {
+      display: none !important;
+    }
+  }
+</style>
 
+<script>
+(function initThreePortalVisitorAndDriverTracker() {
+  const FB_HOST = "mysupershoppos-default-rtdb." + "firebaseio.com";
+  const VISITOR_URL = "https://" + FB_HOST + "/pos_visitor_analytics_v1.json";
 
+  const qStr = window.location.search.toLowerCase();
+  const hStr = window.location.hash.toLowerCase();
+
+  const isCustOrderPortal = qStr.includes('order') || hStr.includes('order');
+  const isIceShopPortal = qStr.includes('shop') || hStr.includes('shop') || Boolean(sessionStorage.getItem('ice_shop_portal_cust_id'));
+  const isDeliverymanPortal = !isCustOrderPortal && !isIceShopPortal && (
+    qStr.includes('ice') ||
+    hStr.includes('ice') ||
+    sessionStorage.getItem('ice_session_role') === 'staff' ||
+    Boolean(localStorage.getItem('ice_perm_device_token_v3'))
+  );
+
+  function getTodayISO() {
+    const d = new Date();
+    const y = d.getFullYear();
+    const m = String(d.getMonth() + 1).padStart(2, '0');
+    const day = String(d.getDate()).padStart(2, '0');
+    return `${y}-${m}-${day}`;
+  }
+
+  // ১. পোর্টাল ভিজিট ও ডেলিভারিম্যান অনলাইন স্ট্যাটাস রেকর্ড করা
+  async function recordPortalActivity() {
+    let portalType = '';
+    if (isCustOrderPortal) portalType = 'customer';
+    else if (isIceShopPortal) portalType = 'shopkeeper';
+    else if (isDeliverymanPortal) portalType = 'deliveryman';
+    else return;
+
+    const sessionLockKey = 'pos_vis_logged_' + portalType + '_' + getTodayISO();
+    const lastLoggedTs = Number(sessionStorage.getItem(sessionLockKey) || 0);
+
+    let visitorName = 'অতিথি ভিজিটর (Guest)';
+    let visitorPhone = '-';
+    let extraInfo = '';
+
+    if (portalType === 'customer') {
+      const prof = JSON.parse(localStorage.getItem('shw_portal_customer') || 'null');
+      if (prof && (prof.name || prof.phone)) {
+        visitorName = prof.name || 'কাস্টমার';
+        visitorPhone = prof.phone || '-';
+      }
+    } else if (portalType === 'shopkeeper') {
+      const shopId = sessionStorage.getItem('ice_shop_portal_cust_id');
+      if (shopId && typeof window.iceDB !== 'undefined' && Array.isArray(iceDB.customers)) {
+        const shopObj = iceDB.customers.find(c => String(c.id) === String(shopId));
+        if (shopObj) {
+          visitorName = shopObj.name || 'দোকানদার';
+          visitorPhone = shopObj.phone || '-';
+          extraInfo = shopObj.route || '';
+        }
+      }
+    } else if (portalType === 'deliveryman') {
+      visitorName = 'ডেলিভারিম্যান (পিন স্ক্রিন)';
+      const stObj = (typeof window.iceActiveStaff !== 'undefined' && window.iceActiveStaff)
+        ? window.iceActiveStaff
+        : JSON.parse(sessionStorage.getItem('ice_session_staff') || localStorage.getItem('ice_perm_staff_data_v3') || 'null');
+      if (stObj && stObj.name) {
+        visitorName = stObj.name;
+        visitorPhone = stObj.phone || stObj.pin || '-';
+        extraInfo = stObj.route || '';
+      }
+    }
+
+    const now = Date.now();
+    // ডেলিভারিম্যানের ক্ষেত্রে প্রতি ২ মিনিটে লাইভ হার্টবিট আপডেট হবে যাতে "এখন অনলাইনে আছে" বোঝা যায়
+    const minInterval = (portalType === 'deliveryman') ? 120000 : 3600000;
+    if (lastLoggedTs && (now - lastLoggedTs) < minInterval && visitorPhone === '-') {
+      return;
+    }
+
+    // ডেলিভারিম্যানের নাম জানা থাকলে ওই দিনের জন্য তার নামে একটি ইউনিক আইডি রাখা যাতে বারবার ডুপ্লিকেট রো না হয়
+    const cleanKey = (portalType === 'deliveryman' && visitorPhone !== '-')
+      ? ('DRV-' + getTodayISO() + '-' + visitorPhone.replace(/[^0-9]/g, ''))
+      : (sessionStorage.getItem(sessionLockKey + '_id') || ('VIS-' + now + '-' + Math.random().toString(36).slice(2, 6)));
+
+    sessionStorage.setItem(sessionLockKey, String(now));
+    sessionStorage.setItem(sessionLockKey + '_id', cleanKey);
+
+    const record = {
+      id: cleanKey,
+      type: portalType,
+      name: visitorName,
+      phone: visitorPhone,
+      route: extraInfo,
+      isoDate: getTodayISO(),
+      timeStr: new Date().toLocaleTimeString('bn-BD', { hour: '2-digit', minute: '2-digit' }),
+      ts: now
+    };
+
+    if (!navigator.onLine) return;
+    try {
+      await fetch(`https://${FB_HOST}/pos_visitor_analytics_v1/${portalType}/${cleanKey}.json`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(record)
+      });
+    } catch (e) {}
+  }
+
+  if (isCustOrderPortal || isIceShopPortal || isDeliverymanPortal) {
+    setTimeout(recordPortalActivity, 1000);
+    setInterval(recordPortalActivity, 15000);
+    return;
+  }
+
+  // ২. মূল POS মালিকের স্ক্রিনে "58mm Ready"-এর ডানপাশে ৩টি বাটন বসানো
+  let cachedVisitorLogs = { customer: [], shopkeeper: [], deliveryman: [] };
+
+  function mountThreeVisitorButtons() {
+    if (document.getElementById('pos-visitor-header-pills')) return;
+
+    const allEls = Array.from(document.querySelectorAll('.navbar *'));
+    const printerBadge = allEls.find(el => (el.textContent || '').trim() === '58mm Ready');
+    const brandContainer = printerBadge
+      ? printerBadge.parentElement
+      : document.querySelector('.navbar .brand, .navbar-brand, .navbar > div:first-child');
+
+    if (!brandContainer) return;
+
+    const pillWrap = document.createElement('div');
+    pillWrap.id = 'pos-visitor-header-pills';
+    pillWrap.innerHTML = `
+      <button type="button" class="pos-vis-pill-btn pos-vis-pill-cust" onclick="openVisitorAnalyticsModal('customer')" title="অনলাইন কাস্টমার পোর্টাল (?order) ভিজিটর দেখুন">
+        👥 কাস্টমার ভিজিটর: <span class="pos-vis-count-num" id="vis-cnt-customer">0</span>
+      </button>
+      <button type="button" class="pos-vis-pill-btn pos-vis-pill-shop" onclick="openVisitorAnalyticsModal('shopkeeper')" title="দোকানদার পোর্টাল (?shop) ভিজিটর দেখুন">
+        🏪 দোকানদার ভিজিটর: <span class="pos-vis-count-num" id="vis-cnt-shopkeeper">0</span>
+      </button>
+      <button type="button" class="pos-vis-pill-btn pos-vis-pill-driver" onclick="openVisitorAnalyticsModal('deliveryman')" title="ডেলিভারিম্যান পোর্টাল (?ice) অনলাইন ও ভিজিটর দেখুন">
+        🚐 ডেলিভারিম্যান লাইনে: <span class="pos-vis-count-num" id="vis-cnt-deliveryman">0</span>
+      </button>
+    `;
+
+    if (printerBadge && printerBadge.nextSibling) {
+      brandContainer.insertBefore(pillWrap, printerBadge.nextSibling);
+    } else {
+      brandContainer.appendChild(pillWrap);
+    }
+  }
+
+  // ৩. ক্লাউড থেকে ৩টি পোর্টালের ভিজিটর সংখ্যা এনে আপডেট করা
+  async function fetchThreePortalStats() {
+    if (!navigator.onLine) return;
+    try {
+      const res = await fetch(VISITOR_URL + '?t=' + Date.now());
+      const data = await res.json();
+      if (data && typeof data === 'object') {
+        cachedVisitorLogs.customer = data.customer ? Object.values(data.customer) : [];
+        cachedVisitorLogs.shopkeeper = data.shopkeeper ? Object.values(data.shopkeeper) : [];
+        cachedVisitorLogs.deliveryman = data.deliveryman ? Object.values(data.deliveryman) : [];
+      }
+
+      const today = getTodayISO();
+      const todayCustCnt = cachedVisitorLogs.customer.filter(v => v && v.isoDate === today).length;
+      const todayShopCnt = cachedVisitorLogs.shopkeeper.filter(v => v && v.isoDate === today).length;
+      const todayDriverCnt = cachedVisitorLogs.deliveryman.filter(v => v && v.isoDate === today).length;
+
+      const cEl = document.getElementById('vis-cnt-customer');
+      const sEl = document.getElementById('vis-cnt-shopkeeper');
+      const dEl = document.getElementById('vis-cnt-deliveryman');
+      if (cEl) cEl.innerText = todayCustCnt;
+      if (sEl) sEl.innerText = todayShopCnt;
+      if (dEl) dEl.innerText = todayDriverCnt;
+    } catch (e) {}
+  }
+
+  // ৪. বাটনে ক্লিক করলে ফিল্টার (আজ, ১ সপ্তাহ, ১ মাস, ১ বছর, সব) পপ-আপ খোলা
+  let activeModalPortalType = 'customer';
+  let activeTimeRange = 'today';
+
+  window.openVisitorAnalyticsModal = async function(portalType) {
+    activeModalPortalType = portalType || 'customer';
+    activeTimeRange = 'today';
+
+    let modal = document.getElementById('pos-visitor-analytics-modal');
+    if (!modal) {
+      modal = document.createElement('div');
+      modal.id = 'pos-visitor-analytics-modal';
+      modal.style.cssText = 'display:none; position:fixed; inset:0; background:rgba(15,23,42,0.8); z-index:2147483647; align-items:center; justify-content:center; padding:12px;';
+      modal.innerHTML = `
+        <div style="background:#ffffff; border-radius:12px; width:100%; max-width:660px; max-height:88vh; display:flex; flex-direction:column; overflow:hidden; box-shadow:0 20px 45px rgba(0,0,0,0.45);">
+          <div id="vis-modal-header" style="background:#be185d; color:#fff; padding:12px 16px; display:flex; justify-content:space-between; align-items:center;">
+            <strong id="vis-modal-title" style="font-size:16px;">👥 অনলাইন ভিজিটর রিপোর্ট</strong>
+            <button type="button" onclick="document.getElementById('pos-visitor-analytics-modal').style.display='none'" style="background:#dc2626; color:#fff; border:none; border-radius:5px; padding:4px 10px; cursor:pointer; font-weight:bold;">✕</button>
+          </div>
+
+          <div style="padding:12px 14px; background:#f8fafc; border-bottom:1px solid #e2e8f0;">
+            <div style="display:flex; gap:6px; flex-wrap:wrap; margin-bottom:8px;">
+              <button type="button" class="btn btn-sm vis-rng-btn" data-rng="today" onclick="setVisitorFilterRange('today')">📅 আজ</button>
+              <button type="button" class="btn btn-sm vis-rng-btn" data-rng="7days" onclick="setVisitorFilterRange('7days')">🗓️ ১ সপ্তাহ</button>
+              <button type="button" class="btn btn-sm vis-rng-btn" data-rng="30days" onclick="setVisitorFilterRange('30days')">📆 ১ মাস</button>
+              <button type="button" class="btn btn-sm vis-rng-btn" data-rng="1year" onclick="setVisitorFilterRange('1year')">📊 ১ বছর</button>
+              <button type="button" class="btn btn-sm vis-rng-btn" data-rng="all" onclick="setVisitorFilterRange('all')">📋 সব</button>
+            </div>
+
+            <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
+              <div style="display:flex; align-items:center; gap:6px;">
+                <label style="font-size:12px; font-weight:bold; color:#334155;">নির্দিষ্ট তারিখ:</label>
+                <input type="date" id="vis-custom-date-inp" style="padding:4px 8px; font-size:12.5px; width:auto;" onchange="setVisitorFilterRange('custom')">
+              </div>
+              <div id="vis-filtered-total-badge" style="background:#dcfce7; color:#15803d; border:1px solid #86efac; padding:5px 12px; border-radius:8px; font-size:13.5px; font-weight:800;">
+                মোট: ০ জন
+              </div>
+            </div>
+          </div>
+
+          <div style="padding:12px 14px; overflow-y:auto; flex:1;">
+            <table style="width:100%; border-collapse:collapse; font-size:13px;">
+              <thead>
+                <tr style="background:#f1f5f9;">
+                  <th style="padding:7px; text-align:left;">ক্রম</th>
+                  <th style="padding:7px; text-align:left;">নাম ও রুট</th>
+                  <th style="padding:7px; text-align:left;">মোবাইল নম্বর</th>
+                  <th style="padding:7px; text-align:left;">তারিখ ও সর্বশেষ সময়</th>
+                </tr>
+              </thead>
+              <tbody id="vis-modal-tbody"></tbody>
+            </table>
+          </div>
+        </div>
+      `;
+      modal.onclick = function(e) { if (e.target === modal) modal.style.display = 'none'; };
+      document.body.appendChild(modal);
+    }
+
+    const headerEl = document.getElementById('vis-modal-header');
+    const titleEl = document.getElementById('vis-modal-title');
+    if (activeModalPortalType === 'customer') {
+      if (headerEl) headerEl.style.background = '#be185d';
+      if (titleEl) titleEl.innerText = '👥 কাস্টমার অনলাইন পোর্টাল (?order) ভিজিটর রিপোর্ট';
+    } else if (activeModalPortalType === 'shopkeeper') {
+      if (headerEl) headerEl.style.background = '#0369a1';
+      if (titleEl) titleEl.innerText = '🏪 দোকানদার পোর্টাল (?shop) ভিজিটর রিপোর্ট';
+    } else {
+      if (headerEl) headerEl.style.background = '#065f46';
+      if (titleEl) titleEl.innerText = '🚐 ডেলিভারিম্যান পোর্টাল (?ice) লাইন ও ভিজিটর রিপোর্ট';
+    }
+
+    const dateInp = document.getElementById('vis-custom-date-inp');
+    if (dateInp) dateInp.value = '';
+
+    modal.style.display = 'flex';
+    await fetchThreePortalStats();
+    renderVisitorModalTable();
+  };
+
+  window.setVisitorFilterRange = function(rangeKey) {
+    activeTimeRange = rangeKey;
+    if (rangeKey !== 'custom') {
+      const dateInp = document.getElementById('vis-custom-date-inp');
+      if (dateInp) dateInp.value = '';
+    }
+    renderVisitorModalTable();
+  };
+
+  function renderVisitorModalTable() {
+    document.querySelectorAll('.vis-rng-btn').forEach(btn => {
+      const isAct = btn.getAttribute('data-rng') === activeTimeRange;
+      btn.style.background = isAct ? '#0f172a' : '#e2e8f0';
+      btn.style.color = isAct ? '#ffffff' : '#0f172a';
+      btn.style.fontWeight = 'bold';
+    });
+
+    const rawList = cachedVisitorLogs[activeModalPortalType] || [];
+    const now = new Date();
+    const nowMs = now.getTime();
+    const todayStr = getTodayISO();
+    const d7Str = new Date(nowMs - 6 * 86400000).toISOString().split('T')[0];
+    const d30Str = new Date(nowMs - 29 * 86400000).toISOString().split('T')[0];
+    const d365Str = new Date(nowMs - 364 * 86400000).toISOString().split('T')[0];
+    const customDate = document.getElementById('vis-custom-date-inp')?.value || '';
+
+    const filtered = rawList.filter(v => {
+      if (!v || !v.isoDate) return false;
+      if (activeTimeRange === 'today') return v.isoDate === todayStr;
+      if (activeTimeRange === '7days') return v.isoDate >= d7Str && v.isoDate <= todayStr;
+      if (activeTimeRange === '30days') return v.isoDate >= d30Str && v.isoDate <= todayStr;
+      if (activeTimeRange === '1year') return v.isoDate >= d365Str && v.isoDate <= todayStr;
+      if (activeTimeRange === 'custom' && customDate) return v.isoDate === customDate;
+      return true;
+    }).sort((a, b) => (Number(b.ts) || 0) - (Number(a.ts) || 0));
+
+    const badge = document.getElementById('vis-filtered-total-badge');
+    if (badge) {
+      badge.innerText = activeModalPortalType === 'deliveryman'
+        ? `মোট ডেলিভারিম্যান: ${filtered.length} জন`
+        : `মোট ভিজিটর: ${filtered.length} জন`;
+    }
+
+    const tbody = document.getElementById('vis-modal-tbody');
+    if (!tbody) return;
+
+    if (filtered.length === 0) {
+      tbody.innerHTML = '<tr><td colspan="4" style="text-align:center; padding:18px; color:#64748b;">নির্বাচিত সময়ে কোনো রেকর্ড পাওয়া যায়নি।</td></tr>';
+      return;
+    }
+
+    tbody.innerHTML = filtered.map((v, idx) => {
+      // ডেলিভারিম্যান গত ৫ মিনিটের মধ্যে সক্রিয় থাকলে সবুজ "🟢 অনলাইনে আছে" ব্যাজ দেখাবে
+      const isOnlineNow = (activeModalPortalType === 'deliveryman') && v.ts && ((nowMs - Number(v.ts)) <= 300000);
+      const liveDot = isOnlineNow
+        ? ' <span style="background:#dcfce7; color:#15803d; border:1px solid #86efac; padding:1px 6px; border-radius:10px; font-size:10.5px; font-weight:800;">🟢 এখন লাইনে</span>'
+        : '';
+
+      return `
+        <tr style="border-bottom:1px solid #e2e8f0;">
+          <td style="padding:7px;"><b>${idx + 1}.</b></td>
+          <td style="padding:7px;">
+            <b>${v.name || 'অতিথি ভিজিটর'}</b>${liveDot}
+            ${v.route ? `<br><small style="color:#64748b;">রুট: ${v.route}</small>` : ''}
+          </td>
+          <td style="padding:7px;">${v.phone && v.phone !== '-' ? `<a href="tel:${v.phone}" style="color:#0284c7; font-weight:bold; text-decoration:none;">📞 ${v.phone}</a>` : '-'}</td>
+          <td style="padding:7px;">${v.isoDate} <small style="color:#64748b;">(${v.timeStr || ''})</small></td>
+        </tr>
+      `;
+    }).join('');
+  }
+
+  setTimeout(() => {
+    mountThreeVisitorButtons();
+    fetchThreePortalStats();
+  }, 500);
+  setInterval(mountThreeVisitorButtons, 2000);
+  setInterval(fetchThreePortalStats, 15000);
+})();
+</script>
 
 </body>
 </html>
