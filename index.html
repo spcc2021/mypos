@@ -54034,7 +54034,33 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
    // =========================================================================
   // ১. মালিক প্যানেল: আইসক্রিম পণ্য তালিকায় সরাসরি গ্যালারি থেকে ১-ক্লিক ছবি আপলোড
   // =========================================================================
+  const FB_IMG_URL = "https://" + ["mysupershoppos", "-default-rtdb.", "firebaseio.com"].join("") + "/icecream_prod_images.json";
+
   if (!isShopMode) {
+    // মালিক প্যানেলে আগে থেকে সেভ করা ছবি থাকলে ক্লাউডে সিঙ্ক রাখা
+    function syncExistingIceImagesToCloud() {
+      if (typeof window.iceDB === 'undefined' || !Array.isArray(iceDB.products)) return;
+      const imgMap = JSON.parse(localStorage.getItem('ice_saved_prod_images') || '{}');
+      let hasAny = false;
+      iceDB.products.forEach(p => {
+        if (p.image && p.image.startsWith('http')) {
+          imgMap[String(p.id)] = p.image;
+          hasAny = true;
+        } else if (imgMap[String(p.id)]) {
+          p.image = imgMap[String(p.id)];
+          hasAny = true;
+        }
+      });
+      if (hasAny && navigator.onLine) {
+        localStorage.setItem('ice_saved_prod_images', JSON.stringify(imgMap));
+        fetch(FB_IMG_URL, {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(imgMap)
+        }).catch(() => {});
+      }
+    }
+
     window.iceSetProductImage = function(prodId) {
       if (typeof window.iceDB === 'undefined') return;
       const prod = (iceDB.products || []).find(p => String(p.id) === String(prodId));
@@ -54066,23 +54092,24 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
           const res = await fetch(upUrl, { method: 'POST', body: fd });
           const json = await res.json();
 
-          // ImgBB-এর আসল ডিরেক্ট ছবি লিংক (display_url)
           const realImgUrl = json?.data?.display_url || json?.data?.url || '';
 
           if (json?.success && realImgUrl) {
             prod.image = realImgUrl;
             if (typeof window.iceSaveDB === 'function') window.iceSaveDB();
 
-            // ক্লাউড ভল্টেও তাৎক্ষণিক আপলোড যাতে ?shop পোর্টাল সাথে সাথে পায়
-            const FB_ICE = "https://firebaseio.com";
-            await fetch(FB_ICE, {
+            const imgMap = JSON.parse(localStorage.getItem('ice_saved_prod_images') || '{}');
+            imgMap[String(prod.id)] = realImgUrl;
+            localStorage.setItem('ice_saved_prod_images', JSON.stringify(imgMap));
+
+            await fetch(FB_IMG_URL, {
               method: 'PUT',
               headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({ data: JSON.stringify(iceDB), _updatedAt: Date.now() })
-            }).catch(() => {});
+              body: JSON.stringify(imgMap)
+            });
 
             injectImageButtonInIceProductTable(true);
-            alert(`✅ "${prod.name}"-এর ছবি সফলভাবে আপলোড ও সেভ হয়েছে!`);
+            alert(`✅ "${prod.name}"-এর ছবি সফলভাবে আপলোড ও ক্লাউডে সেভ হয়েছে!`);
           } else {
             alert('⚠️ ছবি আপলোড ব্যর্থ হয়েছে! API Key সঠিক আছে কি না যাচাই করুন।');
           }
@@ -54095,11 +54122,10 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
       picker.click();
     };
 
-
-    // মালিকের আইসক্রিম প্রোডাক্ট টেবিলে প্রতিটি সারিতে ছোট থাম্বনেইল ও "📸 ছবি দিন" বাটন বসানো
     function injectImageButtonInIceProductTable(forceRefresh) {
       const iceTab = document.getElementById('icecream-tab');
       if (!iceTab || typeof window.iceDB === 'undefined' || !Array.isArray(iceDB.products)) return;
+      const imgMap = JSON.parse(localStorage.getItem('ice_saved_prod_images') || '{}');
 
       iceTab.querySelectorAll('table tbody tr').forEach(tr => {
         if (!forceRefresh && tr.querySelector('.ice-prod-img-action-btn')) return;
@@ -54113,16 +54139,19 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
         });
         if (!matchedProd) return;
 
+        const savedImg = matchedProd.image || imgMap[String(matchedProd.id)] || '';
+        if (savedImg) matchedProd.image = savedImg;
+
         const nameCell = (tr.cells[0]?.textContent || '').includes(matchedProd.name) ? tr.cells[0] : tr.cells[1];
         if (nameCell) {
           const oldThumb = nameCell.querySelector('.ice-owner-prod-thumb');
           if (oldThumb) oldThumb.remove();
 
-          if (matchedProd.image) {
+          if (savedImg) {
             const thumb = document.createElement('img');
             thumb.className = 'ice-owner-prod-thumb';
-            thumb.src = matchedProd.image;
-            thumb.style.cssText = 'width:32px; height:32px; object-fit:cover; border-radius:5px; vertical-align:middle; margin-right:6px; border:1px solid #cbd5e1;';
+            thumb.src = savedImg;
+            thumb.style.cssText = 'width:34px; height:34px; object-fit:cover; border-radius:5px; vertical-align:middle; margin-right:6px; border:1px solid #cbd5e1;';
             nameCell.insertBefore(thumb, nameCell.firstChild);
           }
         }
@@ -54137,7 +54166,7 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
           btn.className = 'btn btn-primary btn-sm ice-prod-img-action-btn';
           btn.setAttribute('data-pid', matchedProd.id);
           btn.style.cssText = 'margin-left:4px; background:#0284c7; color:#fff;';
-          btn.innerHTML = matchedProd.image ? '🖼️ ছবি বদলান' : '📸 ছবি দিন';
+          btn.innerHTML = savedImg ? '🖼️ ছবি বদলান' : '📸 ছবি দিন';
           btn.onclick = function(e) {
             e.preventDefault();
             e.stopPropagation();
@@ -54148,6 +54177,7 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
       });
     }
 
+    setTimeout(syncExistingIceImagesToCloud, 1500);
     setInterval(() => injectImageButtonInIceProductTable(false), 1200);
     return;
   }
@@ -54222,6 +54252,7 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
     const gridBox = document.getElementById('sp-visual-cards-grid');
     if (!pillsBox || !gridBox || typeof window.iceDB === 'undefined') return;
 
+    const imgMap = JSON.parse(localStorage.getItem('ice_saved_prod_images') || '{}');
     const allProds = iceDB.products || [];
     const cats = getIceCategories(allProds);
 
@@ -54256,12 +54287,13 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
       const offerText = offers.length > 0
         ? `🎁 ${offers[0].minCarton} কার্টনে ${offers[0].freePieces} পিস ফ্রি`
         : '';
+      const prodImg = p.image || imgMap[String(p.id)] || '';
 
       return `
         <div class="sp-ice-card">
           <div>
             <div class="sp-ice-img-box">
-              ${p.image ? `<img src="${p.image}" alt="${p.name}" loading="lazy">` : '🍦'}
+              ${prodImg ? `<img src="${prodImg}" alt="${p.name}" loading="lazy">` : '🍦'}
             </div>
             <div style="font-weight:800; font-size:13px; color:#0f172a; line-height:1.3; text-align:center;">
               ${p.name}
@@ -54329,7 +54361,28 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
     }
   };
 
-  setTimeout(mountVisualCatalogInShopPortal, 600);
+  async function pullIceImagesForShopPortal() {
+    if (!navigator.onLine) return;
+    try {
+      const res = await fetch(FB_IMG_URL + '?t=' + Date.now());
+      const imgMap = await res.json();
+      if (imgMap && typeof imgMap === 'object') {
+        localStorage.setItem('ice_saved_prod_images', JSON.stringify(imgMap));
+        if (typeof window.iceDB !== 'undefined' && Array.isArray(iceDB.products)) {
+          iceDB.products.forEach(p => {
+            if (imgMap[String(p.id)]) p.image = imgMap[String(p.id)];
+          });
+        }
+        renderShopVisualCards();
+      }
+    } catch (e) {}
+  }
+
+  setTimeout(() => {
+    mountVisualCatalogInShopPortal();
+    pullIceImagesForShopPortal();
+  }, 600);
+
   setInterval(() => {
     const orderSec = document.getElementById('sp-sec-order');
     if (orderSec && orderSec.style.display !== 'none' && !document.getElementById('sp-visual-catalog-wrap')) {
