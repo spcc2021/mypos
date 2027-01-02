@@ -51904,6 +51904,460 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
   setInterval(renderOwnerReviewsManagerCard, 3000);
 })();
 </script>
+<!-- ==================== অনলাইন অর্ডার ডিসকাউন্ট (%) [সুপারশপ + কেক] ও কল/WhatsApp সাপোর্ট ফুটার ==================== -->
+<style>
+  #shw-support-footer-box {
+    background: linear-gradient(135deg, #0f172a 0%, #1e293b 100%);
+    color: #ffffff;
+    border-top: 4px solid #e11d24;
+    padding: 22px 16px 28px 16px;
+    margin-top: 28px;
+    text-align: center;
+  }
+  .shw-footer-inner {
+    max-width: 900px;
+    margin: 0 auto;
+  }
+  .shw-footer-btns {
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    gap: 12px;
+    flex-wrap: wrap;
+    margin: 14px 0 10px 0;
+  }
+  .shw-ft-call-btn {
+    background: #2563eb;
+    color: #ffffff !important;
+    text-decoration: none;
+    padding: 11px 20px;
+    border-radius: 30px;
+    font-size: 14px;
+    font-weight: 800;
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    box-shadow: 0 4px 12px rgba(37, 99, 235, 0.35);
+  }
+  .shw-ft-wa-btn {
+    background: #16a34a;
+    color: #ffffff !important;
+    text-decoration: none;
+    padding: 11px 20px;
+    border-radius: 30px;
+    font-size: 14px;
+    font-weight: 800;
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    box-shadow: 0 4px 12px rgba(22, 163, 74, 0.35);
+  }
+  .shw-promo-discount-strip {
+    background: linear-gradient(90deg, #15803d 0%, #16a34a 50%, #15803d 100%);
+    color: #ffffff;
+    padding: 8px 14px;
+    text-align: center;
+    font-size: 13.5px;
+    font-weight: 800;
+    letter-spacing: 0.2px;
+    box-shadow: 0 2px 6px rgba(22, 163, 74, 0.2);
+  }
+  @media print {
+    #shw-support-footer-box, .shw-promo-discount-strip {
+      display: none !important;
+    }
+  }
+</style>
+
+<script>
+(function initOnlineDiscountAndFooterSupportSystem() {
+  const FB_HOST = "mysupershoppos-default-rtdb." + "firebaseio.com";
+  const ONLINE_VAULT_URL = "https://" + FB_HOST + "/pos_online_orders_live.json";
+
+  const isOrderMode = window.location.search.toLowerCase().includes('order') ||
+                      window.location.hash.toLowerCase().includes('order');
+
+  // ডিফল্ট ডিসকাউন্ট সেটিংস (৫% ছাড়)
+  window.posOnlineDiscountConfig = JSON.parse(localStorage.getItem('pos_online_discount_cfg') || 'null') || {
+    percent: 5,
+    minOrderAmount: 0
+  };
+
+  function calcOnlineDiscount(baseAmount) {
+    const cfg = window.posOnlineDiscountConfig || { percent: 0, minOrderAmount: 0 };
+    const pct = Math.max(0, Number(cfg.percent) || 0);
+    const minAmt = Math.max(0, Number(cfg.minOrderAmount) || 0);
+    const amt = Math.max(0, Number(baseAmount) || 0);
+
+    if (pct <= 0 || amt <= 0 || amt < minAmt) {
+      return { percent: pct, discountTk: 0, netAmount: amt, eligible: false, minOrderAmount: minAmt };
+    }
+    const disc = Math.round((amt * pct) / 100);
+    return {
+      percent: pct,
+      discountTk: disc,
+      netAmount: Math.max(0, amt - disc),
+      eligible: true,
+      minOrderAmount: minAmt
+    };
+  }
+
+  // ক্লাউড থেকে ডিসকাউন্ট সেটিংস সিঙ্ক করা
+  async function syncOnlineDiscountSettingsFromCloud() {
+    if (!navigator.onLine) return;
+    try {
+      const res = await fetch(ONLINE_VAULT_URL + '?t=' + Date.now());
+      const data = await res.json();
+      if (data && data.onlineDiscountCfg && typeof data.onlineDiscountCfg === 'object') {
+        window.posOnlineDiscountConfig = {
+          percent: Number(data.onlineDiscountCfg.percent) || 0,
+          minOrderAmount: Number(data.onlineDiscountCfg.minOrderAmount) || 0
+        };
+        Storage.prototype.setItem.call(localStorage, 'pos_online_discount_cfg', JSON.stringify(window.posOnlineDiscountConfig));
+
+        if (!isOrderMode) {
+          const pInp = document.getElementById('set-online-disc-pct');
+          const mInp = document.getElementById('set-online-disc-min');
+          if (pInp && document.activeElement !== pInp) pInp.value = window.posOnlineDiscountConfig.percent;
+          if (mInp && document.activeElement !== mInp) mInp.value = window.posOnlineDiscountConfig.minOrderAmount;
+        }
+      }
+    } catch (e) {}
+  }
+
+  // =========================================================================
+  // ১. মালিক প্যানেল (?order না থাকলে): ডিসকাউন্ট কন্ট্রোল ও বিলে লোড সমন্বয়
+  // =========================================================================
+  if (!isOrderMode) {
+    function injectOwnerOnlineDiscountSettingsCard() {
+      const ordersTab = document.getElementById('online-orders-tab');
+      if (!ordersTab || document.getElementById('owner-online-discount-settings-card')) return;
+
+      const cfg = window.posOnlineDiscountConfig || { percent: 5, minOrderAmount: 0 };
+      const card = document.createElement('div');
+      card.id = 'owner-online-discount-settings-card';
+      card.className = 'card';
+      card.style.cssText = 'margin-bottom:16px; border-top:4px solid #16a34a; background:#f0fdf4;';
+      card.innerHTML = `
+        <div class="card-header">
+          <h2 style="color:#15803d; margin:0;">🎉 অনলাইন অর্ডার স্পেশাল ডিসকাউন্ট (%) সেটিংস (সুপারশপ ও কেক উভয় সাইটে)</h2>
+        </div>
+        <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap:12px; align-items:end;">
+          <div>
+            <label style="font-size:12.5px; font-weight:bold; color:#166534;">অনলাইন ডিসকাউন্ট হার (%) [বন্ধ রাখতে 0 দিন]:</label>
+            <input type="number" id="set-online-disc-pct" value="${cfg.percent}" min="0" max="100" step="0.5" placeholder="যেমন: 5 বা 10" style="font-weight:bold; border-color:#16a34a;">
+          </div>
+          <div>
+            <label style="font-size:12.5px; font-weight:bold; color:#166534;">সর্বনিম্ন কত টাকার অর্ডারে ছাড় পাবে (৳):</label>
+            <input type="number" id="set-online-disc-min" value="${cfg.minOrderAmount}" min="0" placeholder="সব অর্ডারে দিতে 0 লিখুন" style="font-weight:bold;">
+          </div>
+          <div>
+            <button type="button" class="btn btn-success" style="width:100%; justify-content:center; padding:9px;" onclick="saveOwnerOnlineDiscountSettings()">💾 ডিসকাউন্ট সেটিংস সেভ করুন</button>
+          </div>
+        </div>
+        <small style="color:#166534; display:block; margin-top:6px;">* ডেলিভারি চার্জ বাদে শুধুমাত্র পণ্যের মোট দামের ওপর এই ডিসকাউন্ট (%) স্বয়ংক্রিয়ভাবে হিসাব হবে।</small>
+      `;
+
+      const firstCard = ordersTab.firstElementChild;
+      if (firstCard && firstCard.nextSibling) {
+        ordersTab.insertBefore(card, firstCard.nextSibling);
+      } else {
+        ordersTab.appendChild(card);
+      }
+    }
+
+    window.saveOwnerOnlineDiscountSettings = async function() {
+      const pct = Math.max(0, parseFloat(document.getElementById('set-online-disc-pct')?.value) || 0);
+      const minAmt = Math.max(0, parseFloat(document.getElementById('set-online-disc-min')?.value) || 0);
+
+      window.posOnlineDiscountConfig = { percent: pct, minOrderAmount: minAmt };
+      Storage.prototype.setItem.call(localStorage, 'pos_online_discount_cfg', JSON.stringify(window.posOnlineDiscountConfig));
+
+      if (navigator.onLine) {
+        try {
+          await fetch(ONLINE_VAULT_URL, {
+            method: 'PATCH',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              onlineDiscountCfg: window.posOnlineDiscountConfig,
+              updatedAt: Date.now()
+            })
+          });
+        } catch (e) {}
+      }
+
+      alert(pct > 0
+        ? `✅ অনলাইন অর্ডারে ${pct}% ডিসকাউন্ট চালু হয়েছে! এখন সুপারশপ ও কেক—উভয় অনলাইন অর্ডারে কাস্টমাররা এই ছাড় পাবে।`
+        : '✅ অনলাইন অর্ডার ডিসকাউন্ট বন্ধ (০%) করা হয়েছে।'
+      );
+    };
+
+    // মালিক প্যানেলে '🧾 বিলে লোড' চাপলে অনলাইন ডিসকাউন্টের টাকাটাও POS বিলের ডিসকাউন্ট ঘরে বসানো
+    const origLoadToPOS = window.loadCustomerOrderToPOSBilling;
+    if (typeof origLoadToPOS === 'function' && !origLoadToPOS._discHooked) {
+      window.loadCustomerOrderToPOSBilling = async function(idx) {
+        const ord = (window.posCustomerOnlineOrders || [])[idx];
+        const discTk = ord ? (Number(ord.onlineDiscountTk) || 0) : 0;
+
+        await origLoadToPOS.apply(this, arguments);
+
+        if (discTk > 0) {
+          const discInp = document.getElementById('discount-input') || document.getElementById('pos-discount');
+          if (discInp) {
+            discInp.value = discTk;
+            discInp.dispatchEvent(new Event('input', { bubbles: true }));
+            discInp.dispatchEvent(new Event('change', { bubbles: true }));
+          }
+          if (typeof calculateTotals === 'function') calculateTotals();
+        }
+      };
+      window.loadCustomerOrderToPOSBilling._discHooked = true;
+    }
+
+    setTimeout(() => {
+      injectOwnerOnlineDiscountSettingsCard();
+      syncOnlineDiscountSettingsFromCloud();
+    }, 1000);
+    setInterval(injectOwnerOnlineDiscountSettingsCard, 2500);
+    return;
+  }
+
+  // =========================================================================
+  // ২. কাস্টমার পোর্টাল (?order): অটো ডিসকাউন্ট (সুপারশপ + কেক) ও সাপোর্ট ফুটার
+  // =========================================================================
+
+  // ক. পোর্টালের উপরে ডিসকাউন্ট ব্যানার দেখানো
+  function renderPortalTopDiscountStrip() {
+    const portal = document.getElementById('shwapno-style-portal');
+    const subnav = portal ? portal.querySelector('.shw-subnav') : null;
+    if (!subnav) return;
+
+    const cfg = window.posOnlineDiscountConfig || { percent: 0, minOrderAmount: 0 };
+    const pct = Number(cfg.percent) || 0;
+    const minAmt = Number(cfg.minOrderAmount) || 0;
+    let strip = document.getElementById('shw-online-disc-promo-strip');
+
+    if (pct <= 0) {
+      if (strip) strip.remove();
+      return;
+    }
+
+    if (!strip) {
+      strip = document.createElement('div');
+      strip.id = 'shw-online-disc-promo-strip';
+      strip.className = 'shw-promo-discount-strip';
+      subnav.insertAdjacentElement('afterend', strip);
+    }
+
+    const condTxt = minAmt > 0 ? ` (ন্যূনতম ৳${minAmt} অর্ডারে)` : ' (যেকোনো অর্ডারে)';
+    const msg = `🎉 স্পেশাল অফার: এখন অনলাইনে সুপারশপ ও কাস্টম কেক অর্ডারে পাচ্ছেন সরাসরি ${pct}% ডিসকাউন্ট${condTxt}!`;
+    if (strip.innerText !== msg) strip.innerText = msg;
+  }
+
+  // খ. সুপারশপ শপিং ব্যাগে (Cart Drawer) অটো ডিসকাউন্ট হিসাব ও প্রদর্শন
+  function updateCartDrawerWithOnlineDiscount() {
+    const foot = document.getElementById('shw-drawer-foot');
+    if (!foot || !foot.innerHTML.trim()) return;
+
+    const cartItems = JSON.parse(localStorage.getItem('shw_portal_cart') || '[]');
+    if (cartItems.length === 0) return;
+
+    const subTotal = cartItems.reduce((s, item) => s + (Number(item.price || 0) * Number(item.qty || 0)), 0);
+    const zones = JSON.parse(localStorage.getItem('pos_delivery_zones') || '[]');
+    const savedZoneId = localStorage.getItem('pos_co_saved_zone_id') || (zones[0]?.id || '');
+    const z = zones.find(item => String(item.id) === String(savedZoneId)) || zones[0];
+    const delivFee = z ? (Number(z.fee) || 0) : 0;
+
+    const discInfo = calcOnlineDiscount(subTotal);
+    const finalGrandTotal = discInfo.netAmount + delivFee;
+
+    // ডিসকাউন্ট সক্রিয় থাকলে ফুটারের হিসাব আপডেট করা
+    if (discInfo.percent > 0 && !foot.dataset.discAppliedFor || Number(foot.dataset.lastSub) !== subTotal || Number(foot.dataset.lastDeliv) !== delivFee || Number(foot.dataset.lastPct) !== discInfo.percent) {
+      foot.dataset.discAppliedFor = '1';
+      foot.dataset.lastSub = String(subTotal);
+      foot.dataset.lastDeliv = String(delivFee);
+      foot.dataset.lastPct = String(discInfo.percent);
+
+      const discLineHtml = discInfo.eligible
+        ? `<div style="display:flex; justify-content:space-between; color:#15803d; font-weight:700;"><span>🎉 অনলাইন ডিসকাউন্ট (${discInfo.percent}% ছাড়):</span><b>-৳${discInfo.discountTk}</b></div>`
+        : (discInfo.percent > 0 && discInfo.minOrderAmount > subTotal
+            ? `<div style="font-size:11.5px; color:#b45309; margin:2px 0;">💡 আর ৳${discInfo.minOrderAmount - subTotal} টাকার পণ্য নিলেই <b>${discInfo.percent}% ডিসকাউন্ট</b> পাবেন!</div>`
+            : '');
+
+      foot.innerHTML = `
+        <div style="font-size:13px; margin-bottom:8px; line-height:1.6;">
+          <div style="display:flex; justify-content:space-between;"><span>পণ্যের মোট মূল্য:</span><b>৳${subTotal}</b></div>
+          ${discLineHtml}
+          <div style="display:flex; justify-content:space-between;"><span>ডেলিভারি চার্জ (${z ? z.name : ''}):</span><b>৳${delivFee}</b></div>
+          <div style="display:flex; justify-content:space-between; font-size:16px; color:#dc2626; border-top:1px solid #e5e7eb; padding-top:6px; margin-top:4px;">
+            <b>সর্বমোট বিল:</b><b>৳${finalGrandTotal}</b>
+          </div>
+        </div>
+        <button type="button" onclick="shwSubmitOrder()" style="width:100%; background:#16a34a; color:#fff; border:none; padding:12px; border-radius:8px; font-size:15px; font-weight:800; cursor:pointer;">✅ অর্ডার কনফার্ম করুন</button>
+      `;
+    }
+  }
+
+  // গ. সুপারশপ অর্ডার সাবমিট করার সময় ডিসকাউন্টের তথ্য যুক্ত করা
+  function hookShopOrderSubmitWithDiscount() {
+    if (typeof window.shwSubmitOrder === 'function' && !window.shwSubmitOrder._discWrapped) {
+      const baseSubmit = window.shwSubmitOrder;
+      window.shwSubmitOrder = async function() {
+        const cartBefore = JSON.parse(localStorage.getItem('shw_portal_cart') || '[]');
+        const subBefore = cartBefore.reduce((s, it) => s + (Number(it.price || 0) * Number(it.qty || 0)), 0);
+        const discInfo = calcOnlineDiscount(subBefore);
+
+        await baseSubmit.apply(this, arguments);
+
+        if (discInfo.discountTk > 0 && navigator.onLine) {
+          try {
+            const res = await fetch(ONLINE_VAULT_URL + '?t=' + Date.now());
+            const cloud = (await res.json()) || {};
+            if (Array.isArray(cloud.orders) && cloud.orders.length > 0) {
+              const latest = cloud.orders[0];
+              if (!latest.onlineDiscountApplied) {
+                latest.onlineDiscountApplied = true;
+                latest.onlineDiscountPct = discInfo.percent;
+                latest.onlineDiscountTk = discInfo.discountTk;
+                latest.grandTotal = Math.max(0, (Number(latest.grandTotal || latest.total || 0) - discInfo.discountTk));
+                latest.total = latest.grandTotal;
+
+                await fetch(ONLINE_VAULT_URL, {
+                  method: 'PATCH',
+                  headers: { 'Content-Type': 'application/json' },
+                  body: JSON.stringify({ orders: cloud.orders, updatedAt: Date.now() })
+                });
+              }
+            }
+          } catch (e) {}
+        }
+      };
+      window.shwSubmitOrder._discWrapped = true;
+    }
+  }
+
+  // ঘ. কাস্টম কেক অর্ডার ফর্মেও অটো ডিসকাউন্ট হিসাব ও সাবমিট
+  function hookCakeFormWithDiscount() {
+    if (typeof window.recalcPortalCakeEstimate === 'function' && !window.recalcPortalCakeEstimate._discWrapped) {
+      const baseCakeCalc = window.recalcPortalCakeEstimate;
+      window.recalcPortalCakeEstimate = function() {
+        baseCakeCalc.apply(this, arguments);
+
+        const el = document.getElementById('ck-est-total-show');
+        const hint = document.getElementById('ck-bill-breakdown-hint');
+        if (!el) return;
+
+        const zSel = document.getElementById('ck-zone-sel');
+        const delivFee = zSel && zSel.selectedOptions[0] ? (Number(zSel.selectedOptions[0].getAttribute('data-fee')) || 0) : 0;
+        const rawShownTotal = parseFloat((el.innerText || '').replace(/[^0-9.]/g, '')) || 0;
+        const cakeAndAddonsBase = Math.max(0, rawShownTotal - delivFee);
+
+        const discInfo = calcOnlineDiscount(cakeAndAddonsBase);
+        const finalCakeGrand = discInfo.netAmount + delivFee;
+
+        el.innerText = '৳ ' + finalCakeGrand;
+        if (hint && discInfo.discountTk > 0) {
+          hint.innerHTML = `হিসাব: কেক ও ঐচ্ছিক ৳${cakeAndAddonsBase} − <b style="color:#15803d;">অনলাইন ডিসকাউন্ট (${discInfo.percent}%): ৳${discInfo.discountTk}</b> + ডেলিভারি ৳${delivFee} = <b>মোট ৳${finalCakeGrand}</b>`;
+        }
+      };
+      window.recalcPortalCakeEstimate._discWrapped = true;
+    }
+
+    if (typeof window.submitPortalCustomCakeOrder === 'function' && !window.submitPortalCustomCakeOrder._discWrapped) {
+      const baseCakeSubmit = window.submitPortalCustomCakeOrder;
+      window.submitPortalCustomCakeOrder = async function() {
+        const el = document.getElementById('ck-est-total-show');
+        const zSel = document.getElementById('ck-zone-sel');
+        const delivFee = zSel && zSel.selectedOptions[0] ? (Number(zSel.selectedOptions[0].getAttribute('data-fee')) || 0) : 0;
+        const shownGrand = parseFloat((el?.innerText || '').replace(/[^0-9.]/g, '')) || 0;
+
+        await baseCakeSubmit.apply(this, arguments);
+
+        // ক্লাউডে সেভ হওয়া সর্বশেষ কেক অর্ডারে ডিসকাউন্ট সমন্বয় করা
+        const localCakes = JSON.parse(localStorage.getItem('pos_online_cake_orders') || '[]');
+        if (localCakes.length > 0 && shownGrand > 0) {
+          const latestCake = localCakes[0];
+          const origPrice = Number(latestCake.totalPrice) || 0;
+          if (origPrice > shownGrand) {
+            const discTk = origPrice - shownGrand;
+            latestCake.originalPriceBeforeDisc = origPrice;
+            latestCake.onlineDiscountPct = window.posOnlineDiscountConfig?.percent || 0;
+            latestCake.onlineDiscountTk = discTk;
+            latestCake.totalPrice = shownGrand;
+            latestCake.dueAmount = Math.max(0, shownGrand - (Number(latestCake.advancePaid) || 0));
+
+            Storage.prototype.setItem.call(localStorage, 'pos_online_cake_orders', JSON.stringify(localCakes));
+            if (navigator.onLine) {
+              const FB_BASE_VAULT = "https://" + FB_HOST + "/pos_online_orders_live";
+              await fetch(`${FB_BASE_VAULT}/cakeOrdersById/${latestCake.id}.json`, {
+                method: 'PUT',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(latestCake)
+              }).catch(() => {});
+              await fetch(`${FB_BASE_VAULT}.json`, {
+                method: 'PATCH',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ cakeOrders: localCakes, updatedAt: Date.now() })
+              }).catch(() => {});
+            }
+          }
+        }
+      };
+      window.submitPortalCustomCakeOrder._discWrapped = true;
+    }
+  }
+
+  // ঙ. কাস্টমার পোর্টালের ফুটারে সরাসরি কল ও WhatsApp সাপোর্ট বাটন বসানো
+  function mountSupportFooterInPortal() {
+    const portal = document.getElementById('shwapno-style-portal');
+    if (!portal || document.getElementById('shw-support-footer-box')) return;
+
+    const shopCfg = JSON.parse(localStorage.getItem('pos_shop_settings') || localStorage.getItem('pos_settings') || '{}');
+    const delivCfg = JSON.parse(localStorage.getItem('pos_delivery_settings') || '{}');
+
+    const sName = shopCfg.name || 'বেকিং কর্ণার সুপার শপ';
+    const sAddr = shopCfg.address || shopCfg.addr || 'দারাজহাট বাজার, বাঘারপাড়া, যশোর';
+    const rawPhone = String(shopCfg.phone || shopCfg.mobile || delivCfg.bkashNum || shopCfg.bkash || '01557081881').replace(/[^0-9]/g, '');
+    const waPhone = rawPhone.startsWith('01') ? '88' + rawPhone : rawPhone;
+    const waText = `আসসালামু আলাইকুম ${sName}, আমি অনলাইন পোর্টাল থেকে একটি বিষয়ে জানতে চাচ্ছি।`;
+    const waUrl = 'https://' + ['api.', 'whatsapp.', 'com/send?phone='].join('') + waPhone + '&text=' + encodeURIComponent(waText);
+
+    const footer = document.createElement('footer');
+    footer.id = 'shw-support-footer-box';
+    footer.innerHTML = `
+      <div class="shw-footer-inner">
+        <div style="font-size:18px; font-weight:800; color:#facc15;">🛒 ${sName}</div>
+        <div style="font-size:13px; color:#cbd5e1; margin-top:4px;">📍 ${sAddr}</div>
+        <div style="font-size:12.5px; color:#94a3b8; margin-top:4px;">যেকোনো প্রয়োজনে বা অর্ডার সংক্রান্ত তথ্যের জন্য সরাসরি যোগাযোগ করুন:</div>
+
+        <div class="shw-footer-btns">
+          <a href="tel:${rawPhone}" class="shw-ft-call-btn">
+            📞 সরাসরি কল করুন (${rawPhone})
+          </a>
+          <a href="${waUrl}" target="_blank" rel="noopener noreferrer" class="shw-ft-wa-btn">
+            💬 WhatsApp সাপোর্ট
+          </a>
+        </div>
+
+        <div style="font-size:11.5px; color:#64748b; margin-top:12px; border-top:1px solid rgba(255,255,255,0.1); padding-top:10px;">
+          © ${new Date().getFullYear()} ${sName} — সর্বস্বত্ব সংরক্ষিত
+        </div>
+      </div>
+    `;
+
+    portal.appendChild(footer);
+  }
+
+  syncOnlineDiscountSettingsFromCloud();
+  setInterval(() => {
+    renderPortalTopDiscountStrip();
+    updateCartDrawerWithOnlineDiscount();
+    hookShopOrderSubmitWithDiscount();
+    hookCakeFormWithDiscount();
+    mountSupportFooterInPortal();
+  }, 500);
+})();
+</script>
 
 </body>
 </html>
