@@ -50981,6 +50981,513 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
   setInterval(fetchThreePortalStats, 10000);
 })();
 </script>
+<!-- ==================== ৩-পোর্টাল ভিজিটর ট্র্যাকার + অর্ডার কনভার্শন ও WhatsApp ফলো-আপ ==================== -->
+<style>
+  #pos-visitor-header-pills {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    margin-left: 10px;
+    flex-wrap: wrap;
+    vertical-align: middle;
+  }
+  .pos-vis-pill-btn {
+    border: 1.5px solid rgba(255, 255, 255, 0.45);
+    border-radius: 20px;
+    padding: 4px 10px;
+    font-size: 11.5px;
+    font-weight: 800;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    color: #ffffff;
+    box-shadow: 0 2px 6px rgba(0, 0, 0, 0.22);
+    transition: transform 0.15s;
+    white-space: nowrap;
+  }
+  .pos-vis-pill-btn:hover {
+    transform: translateY(-1px);
+    filter: brightness(1.08);
+  }
+  .pos-vis-pill-cust { background: linear-gradient(135deg, #db2777 0%, #9d174d 100%); }
+  .pos-vis-pill-shop { background: linear-gradient(135deg, #0284c7 0%, #0369a1 100%); }
+  .pos-vis-pill-driver { background: linear-gradient(135deg, #059669 0%, #065f46 100%); }
+  .pos-vis-count-num {
+    background: #facc15;
+    color: #0f172a;
+    padding: 1px 7px;
+    border-radius: 10px;
+    font-weight: 900;
+    font-size: 11.5px;
+  }
+  @media print {
+    #pos-visitor-header-pills, #pos-visitor-analytics-modal {
+      display: none !important;
+    }
+  }
+</style>
+
+<script>
+(function initVisitorConversionAndFollowUpSystem() {
+  const FB_HOST = "mysupershoppos-default-rtdb." + "firebaseio.com";
+  const ACTIVE_VAULT_BASE = "https://" + FB_HOST + "/pos_online_orders_live/visitors";
+  const ORDERS_ROOT_JSON = "https://" + FB_HOST + "/pos_online_orders_live.json";
+
+  const qStr = window.location.search.toLowerCase();
+  const hStr = window.location.hash.toLowerCase();
+
+  const isCustOrderPortal = qStr.includes('order') || hStr.includes('order');
+  const isIceShopPortal = qStr.includes('shop') || hStr.includes('shop') || Boolean(sessionStorage.getItem('ice_shop_portal_cust_id'));
+  const isDeliverymanPortal = !isCustOrderPortal && !isIceShopPortal && (
+    qStr.includes('ice') ||
+    hStr.includes('ice') ||
+    sessionStorage.getItem('ice_session_role') === 'staff' ||
+    Boolean(localStorage.getItem('ice_perm_device_token_v3'))
+  );
+
+  function getTodayISO() {
+    const d = new Date();
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  }
+
+  function cleanPh10(raw) {
+    const bn = { '০':'0','১':'1','২':'2','৩':'3','৪':'4','৫':'5','৬':'6','৭':'7','৮':'8','৯':'9' };
+    const d = String(raw || '').replace(/[০-৯]/g, c => bn[c]).replace(/[^0-9]/g, '');
+    return d.length >= 10 ? d.slice(-10) : '';
+  }
+
+  // ১. পোর্টাল ভিজিট ও ডেলিভারিম্যান অনলাইন স্ট্যাটাস রেকর্ড করা
+  async function recordPortalActivityNow() {
+    let portalType = '';
+    if (isCustOrderPortal) portalType = 'customer';
+    else if (isIceShopPortal) portalType = 'shopkeeper';
+    else if (isDeliverymanPortal) portalType = 'deliveryman';
+    else return;
+
+    let visitorName = 'অতিথি ভিজিটর (Guest)';
+    let visitorPhone = '-';
+    let extraInfo = '';
+
+    if (portalType === 'customer') {
+      const prof = JSON.parse(localStorage.getItem('shw_portal_customer') || 'null');
+      if (prof && (prof.name || prof.phone)) {
+        visitorName = prof.name || 'কাস্টমার';
+        visitorPhone = prof.phone || '-';
+        extraInfo = prof.address || '';
+      }
+    } else if (portalType === 'shopkeeper') {
+      const shopId = sessionStorage.getItem('ice_shop_portal_cust_id');
+      if (shopId && typeof window.iceDB !== 'undefined' && Array.isArray(iceDB.customers)) {
+        const shopObj = iceDB.customers.find(c => String(c.id) === String(shopId));
+        if (shopObj) {
+          visitorName = shopObj.name || 'দোকানদার';
+          visitorPhone = shopObj.phone || '-';
+          extraInfo = shopObj.route || '';
+        }
+      }
+    } else if (portalType === 'deliveryman') {
+      visitorName = 'ডেলিভারিম্যান (পিন স্ক্রিন)';
+      const stObj = (typeof window.iceActiveStaff !== 'undefined' && window.iceActiveStaff)
+        ? window.iceActiveStaff
+        : JSON.parse(sessionStorage.getItem('ice_session_staff') || localStorage.getItem('ice_perm_staff_data_v3') || 'null');
+      if (stObj && stObj.name) {
+        visitorName = stObj.name;
+        visitorPhone = stObj.phone || stObj.pin || '-';
+        extraInfo = stObj.route || '';
+      }
+    }
+
+    const todayStr = getTodayISO();
+    const sessionLockKey = 'pos_vis_id_' + portalType + '_' + todayStr;
+    const cleanPhoneDigits = String(visitorPhone).replace(/[^0-9]/g, '');
+
+    let visitId = sessionStorage.getItem(sessionLockKey);
+    if (cleanPhoneDigits.length >= 10) {
+      visitId = portalType.toUpperCase() + '_' + todayStr + '_' + cleanPhoneDigits.slice(-10);
+      sessionStorage.setItem(sessionLockKey, visitId);
+    } else if (!visitId) {
+      visitId = 'GUEST_' + todayStr + '_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5);
+      sessionStorage.setItem(sessionLockKey, visitId);
+    }
+
+    const record = {
+      id: visitId,
+      type: portalType,
+      name: visitorName,
+      phone: visitorPhone,
+      route: extraInfo,
+      isoDate: todayStr,
+      timeStr: new Date().toLocaleTimeString('bn-BD', { hour: '2-digit', minute: '2-digit' }),
+      ts: Date.now()
+    };
+
+    if (!navigator.onLine) return;
+    try {
+      await fetch(`${ACTIVE_VAULT_BASE}/${portalType}/${visitId}.json`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(record)
+      });
+    } catch (e) {}
+  }
+
+  if (isCustOrderPortal || isIceShopPortal || isDeliverymanPortal) {
+    setTimeout(recordPortalActivityNow, 800);
+    setInterval(recordPortalActivityNow, 12000);
+    return;
+  }
+
+  // ২. মূল POS মালিকের স্ক্রিনে "58mm Ready"-এর ডানপাশে ৩টি বাটন বসানো
+  let cachedVisitorLogs = { customer: [], shopkeeper: [], deliveryman: [] };
+  let cachedAllOnlineOrders = [];
+
+  function mountThreeVisitorButtons() {
+    if (document.getElementById('pos-visitor-header-pills')) return;
+
+    const allEls = Array.from(document.querySelectorAll('.navbar *'));
+    const printerBadge = allEls.find(el => (el.textContent || '').trim() === '58mm Ready');
+    const brandContainer = printerBadge
+      ? printerBadge.parentElement
+      : document.querySelector('.navbar .brand, .navbar-brand, .navbar > div:first-child');
+
+    if (!brandContainer) return;
+
+    const pillWrap = document.createElement('div');
+    pillWrap.id = 'pos-visitor-header-pills';
+    pillWrap.innerHTML = `
+      <button type="button" class="pos-vis-pill-btn pos-vis-pill-cust" onclick="openVisitorAnalyticsModal('customer')" title="অনলাইন কাস্টমার ভিজিটর ও কনভার্শন রিপোর্ট">
+        👥 কাস্টমার ভিজিটর: <span class="pos-vis-count-num" id="vis-cnt-customer">0</span>
+      </button>
+      <button type="button" class="pos-vis-pill-btn pos-vis-pill-shop" onclick="openVisitorAnalyticsModal('shopkeeper')" title="দোকানদার ভিজিটর ও কনভার্শন রিপোর্ট">
+        🏪 দোকানদার ভিজিটর: <span class="pos-vis-count-num" id="vis-cnt-shopkeeper">0</span>
+      </button>
+      <button type="button" class="pos-vis-pill-btn pos-vis-pill-driver" onclick="openVisitorAnalyticsModal('deliveryman')" title="ডেলিভারিম্যান লাইন ও ভিজিটর রিপোর্ট">
+        🚐 ডেলিভারিম্যান লাইনে: <span class="pos-vis-count-num" id="vis-cnt-deliveryman">0</span>
+      </button>
+    `;
+
+    if (printerBadge && printerBadge.nextSibling) {
+      brandContainer.insertBefore(pillWrap, printerBadge.nextSibling);
+    } else {
+      brandContainer.appendChild(pillWrap);
+    }
+  }
+
+  // ৩. ক্লাউড থেকে ভিজিটর ও সব অনলাইন অর্ডার (সুপারশপ + কেক + দোকানদার) এনে মিলিয়ে নেওয়া
+  async function fetchThreePortalStatsAndOrders() {
+    if (!navigator.onLine) return;
+    try {
+      const res = await fetch(ORDERS_ROOT_JSON + '?t=' + Date.now());
+      const data = await res.json();
+      if (data && typeof data === 'object') {
+        const vis = data.visitors || {};
+        cachedVisitorLogs.customer = vis.customer ? Object.values(vis.customer) : [];
+        cachedVisitorLogs.shopkeeper = vis.shopkeeper ? Object.values(vis.shopkeeper) : [];
+        cachedVisitorLogs.deliveryman = vis.deliveryman ? Object.values(vis.deliveryman) : [];
+
+        // সব অর্ডার একত্রিত করা (যাতে কে অর্ডার করেছে তা নিখুঁতভাবে ধরা যায়)
+        const shopOrders = Array.isArray(data.orders) ? data.orders : [];
+        const cakeOrders = [
+          ...(Array.isArray(data.cakeOrders) ? data.cakeOrders : []),
+          ...(data.cakeOrdersById && typeof data.cakeOrdersById === 'object' ? Object.values(data.cakeOrdersById) : [])
+        ];
+        const iceShopOrders = (typeof window.iceDB !== 'undefined' && Array.isArray(iceDB.shopOrders)) ? iceDB.shopOrders : [];
+
+        cachedAllOnlineOrders = [...shopOrders, ...cakeOrders, ...iceShopOrders];
+      }
+
+      const today = getTodayISO();
+      const todayCustCnt = cachedVisitorLogs.customer.filter(v => v && v.isoDate === today).length;
+      const todayShopCnt = cachedVisitorLogs.shopkeeper.filter(v => v && v.isoDate === today).length;
+      const todayDriverCnt = cachedVisitorLogs.deliveryman.filter(v => v && v.isoDate === today).length;
+
+      const cEl = document.getElementById('vis-cnt-customer');
+      const sEl = document.getElementById('vis-cnt-shopkeeper');
+      const dEl = document.getElementById('vis-cnt-deliveryman');
+      if (cEl) cEl.innerText = todayCustCnt;
+      if (sEl) sEl.innerText = todayShopCnt;
+      if (dEl) dEl.innerText = todayDriverCnt;
+    } catch (e) {}
+  }
+
+  // ভিজিটর ওই তারিখ বা রেঞ্জে অর্ডার করেছে কি না তা যাচাই করা
+  function checkVisitorOrderedInRange(visitorObj, minIsoDate, maxIsoDate) {
+    const p10 = cleanPh10(visitorObj.phone);
+    if (!p10) return false;
+
+    return cachedAllOnlineOrders.some(ord => {
+      if (!ord || String(ord.status || '').toLowerCase() === 'cancelled') return false;
+      const ordPh10 = cleanPh10(ord.customerPhone || ord.custPhone || '');
+      if (ordPh10 !== p10) return false;
+
+      // অর্ডারের তারিখ বের করা
+      let ordIso = '';
+      const rawTs = Number(ord.createdAt || ord.timestamp || 0);
+      if (rawTs > 0) {
+        const d = new Date(rawTs);
+        ordIso = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+      } else if (ord.date && /^\d{4}-\d{2}-\d{2}/.test(ord.date)) {
+        ordIso = ord.date.slice(0, 10);
+      } else {
+        ordIso = visitorObj.isoDate;
+      }
+
+      return ordIso >= minIsoDate && ordIso <= maxIsoDate;
+    });
+  }
+
+  // WhatsApp ফলো-আপ অফার মেসেজ পাঠানো
+  window.sendVisitorFollowUpWA = function(name, rawPhone, portalType) {
+    const cleanPh = String(rawPhone || '').replace(/[^0-9]/g, '');
+    if (cleanPh.length < 10) return alert('⚠️ এই ভিজিটরের সঠিক মোবাইল নম্বর নেই!');
+    const waPh = cleanPh.startsWith('01') ? '88' + cleanPh : cleanPh;
+
+    const baseUrl = window.location.href.split('?')[0].split('#')[0];
+    const link = portalType === 'shopkeeper' ? (baseUrl + '?shop') : (baseUrl + '?order');
+
+    const msg = portalType === 'shopkeeper'
+      ? `আসসালামু আলাইকুম ${name}, কিছুক্ষণ আগে আপনি আমাদের অনলাইন দোকানদার পোর্টাল ভিজিট করেছিলেন। আজকে অর্ডার করলে বিশেষ কার্টন বোনাস অফার পাচ্ছেন! অর্ডার করতে ভিজিট করুন: ${link}`
+      : `আসসালামু আলাইকুম ${name}, বেকিং কর্ণার ও সুপারশপের পক্ষ থেকে শুভেচ্ছা! কিছুক্ষণ আগে আপনি আমাদের অনলাইন স্টোর ভিজিট করেছিলেন। আপনার পছন্দের পণ্য বা কাস্টম কেক অর্ডার করতে ভিজিট করুন: ${link}`;
+
+    const waUrl = 'https://' + ['api.', 'whatsapp.', 'com/send?phone='].join('') + waPh + '&text=' + encodeURIComponent(msg);
+    window.open(waUrl, '_blank', 'noopener,noreferrer');
+  };
+
+  // ৪. বাটনে ক্লিক করলে কনভার্শন সামারি ও ফিল্টার পপ-আপ খোলা
+  let activeModalPortalType = 'customer';
+  let activeTimeRange = 'today';
+  let activeConversionFilter = 'all'; // 'all' | 'ordered' | 'not_ordered'
+
+  window.openVisitorAnalyticsModal = async function(portalType) {
+    activeModalPortalType = portalType || 'customer';
+    activeTimeRange = 'today';
+    activeConversionFilter = 'all';
+
+    let modal = document.getElementById('pos-visitor-analytics-modal');
+    if (!modal) {
+      modal = document.createElement('div');
+      modal.id = 'pos-visitor-analytics-modal';
+      modal.style.cssText = 'display:none; position:fixed; inset:0; background:rgba(15,23,42,0.82); z-index:2147483647; align-items:center; justify-content:center; padding:12px;';
+      modal.innerHTML = `
+        <div style="background:#ffffff; border-radius:12px; width:100%; max-width:740px; max-height:90vh; display:flex; flex-direction:column; overflow:hidden; box-shadow:0 20px 45px rgba(0,0,0,0.45);">
+          <div id="vis-modal-header" style="background:#be185d; color:#fff; padding:12px 16px; display:flex; justify-content:space-between; align-items:center;">
+            <strong id="vis-modal-title" style="font-size:16px;">👥 অনলাইন ভিজিটর ও কনভার্শন রিপোর্ট</strong>
+            <button type="button" onclick="document.getElementById('pos-visitor-analytics-modal').style.display='none'" style="background:#dc2626; color:#fff; border:none; border-radius:5px; padding:4px 10px; cursor:pointer; font-weight:bold;">✕</button>
+          </div>
+
+          <div style="padding:12px 14px; background:#f8fafc; border-bottom:1px solid #e2e8f0;">
+            <!-- সময় ফিল্টার বাটনসমূহ -->
+            <div style="display:flex; gap:6px; flex-wrap:wrap; align-items:center; margin-bottom:10px;">
+              <button type="button" class="btn btn-sm vis-rng-btn" data-rng="today" onclick="setVisitorFilterRange('today')">📅 আজ</button>
+              <button type="button" class="btn btn-sm vis-rng-btn" data-rng="7days" onclick="setVisitorFilterRange('7days')">🗓️ ১ সপ্তাহ</button>
+              <button type="button" class="btn btn-sm vis-rng-btn" data-rng="30days" onclick="setVisitorFilterRange('30days')">📆 ১ মাস</button>
+              <button type="button" class="btn btn-sm vis-rng-btn" data-rng="1year" onclick="setVisitorFilterRange('1year')">📊 ১ বছর</button>
+              <button type="button" class="btn btn-sm vis-rng-btn" data-rng="all" onclick="setVisitorFilterRange('all')">📋 সব</button>
+              <input type="date" id="vis-custom-date-inp" style="padding:4px 8px; font-size:12px; width:auto; margin-left:auto;" onchange="setVisitorFilterRange('custom')">
+            </div>
+
+            <!-- ৩টি কনভার্শন সামারি কার্ড (কাস্টমার ও দোকানদারের জন্য) -->
+            <div id="vis-conversion-cards-row" style="display:grid; grid-template-columns: repeat(3, 1fr); gap:8px;"></div>
+          </div>
+
+          <div style="padding:12px 14px; overflow-y:auto; flex:1;">
+            <table style="width:100%; border-collapse:collapse; font-size:13px;">
+              <thead>
+                <tr style="background:#f1f5f9;">
+                  <th style="padding:7px; text-align:left;">ক্রম</th>
+                  <th style="padding:7px; text-align:left;">নাম ও এলাকা/রুট</th>
+                  <th style="padding:7px; text-align:left;">মোবাইল নম্বর</th>
+                  <th style="padding:7px; text-align:left;">তারিখ ও সময়</th>
+                  <th style="padding:7px; text-align:left;" id="vis-col-status-head">অর্ডার অবস্থা ও ফলো-আপ</th>
+                </tr>
+              </thead>
+              <tbody id="vis-modal-tbody"></tbody>
+            </table>
+          </div>
+        </div>
+      `;
+      modal.onclick = function(e) { if (e.target === modal) modal.style.display = 'none'; };
+      document.body.appendChild(modal);
+    }
+
+    const headerEl = document.getElementById('vis-modal-header');
+    const titleEl = document.getElementById('vis-modal-title');
+    const colHead = document.getElementById('vis-col-status-head');
+
+    if (activeModalPortalType === 'customer') {
+      if (headerEl) headerEl.style.background = '#be185d';
+      if (titleEl) titleEl.innerText = '👥 কাস্টমার পোর্টাল (?order) ভিজিটর ও কনভার্শন রিপোর্ট';
+      if (colHead) colHead.innerText = 'অর্ডার অবস্থা ও WhatsApp ফলো-আপ';
+    } else if (activeModalPortalType === 'shopkeeper') {
+      if (headerEl) headerEl.style.background = '#0369a1';
+      if (titleEl) titleEl.innerText = '🏪 দোকানদার পোর্টাল (?shop) ভিজিটর ও কনভার্শন রিপোর্ট';
+      if (colHead) colHead.innerText = 'অর্ডার অবস্থা ও WhatsApp ফলো-আপ';
+    } else {
+      if (headerEl) headerEl.style.background = '#065f46';
+      if (titleEl) titleEl.innerText = '🚐 ডেলিভারিম্যান পোর্টাল (?ice) লাইন ও ভিজিটর রিপোর্ট';
+      if (colHead) colHead.innerText = 'অনলাইন স্ট্যাটাস';
+    }
+
+    const dateInp = document.getElementById('vis-custom-date-inp');
+    if (dateInp) dateInp.value = '';
+
+    modal.style.display = 'flex';
+    await fetchThreePortalStatsAndOrders();
+    renderVisitorModalTable();
+  };
+
+  window.setVisitorFilterRange = function(rangeKey) {
+    activeTimeRange = rangeKey;
+    if (rangeKey !== 'custom') {
+      const dateInp = document.getElementById('vis-custom-date-inp');
+      if (dateInp) dateInp.value = '';
+    }
+    renderVisitorModalTable();
+  };
+
+  window.setVisitorConversionFilter = function(convKey) {
+    activeConversionFilter = convKey;
+    renderVisitorModalTable();
+  };
+
+  function renderVisitorModalTable() {
+    document.querySelectorAll('.vis-rng-btn').forEach(btn => {
+      const isAct = btn.getAttribute('data-rng') === activeTimeRange;
+      btn.style.background = isAct ? '#0f172a' : '#e2e8f0';
+      btn.style.color = isAct ? '#ffffff' : '#0f172a';
+      btn.style.fontWeight = 'bold';
+    });
+
+    const rawList = cachedVisitorLogs[activeModalPortalType] || [];
+    const now = new Date();
+    const nowMs = now.getTime();
+    const todayStr = getTodayISO();
+    const d7Str = new Date(nowMs - 6 * 86400000).toISOString().split('T')[0];
+    const d30Str = new Date(nowMs - 29 * 86400000).toISOString().split('T')[0];
+    const d365Str = new Date(nowMs - 364 * 86400000).toISOString().split('T')[0];
+    const customDate = document.getElementById('vis-custom-date-inp')?.value || '';
+
+    let minDate = '2000-01-01';
+    let maxDate = todayStr;
+    if (activeTimeRange === 'today') { minDate = todayStr; maxDate = todayStr; }
+    else if (activeTimeRange === '7days') minDate = d7Str;
+    else if (activeTimeRange === '30days') minDate = d30Str;
+    else if (activeTimeRange === '1year') minDate = d365Str;
+    else if (activeTimeRange === 'custom' && customDate) { minDate = customDate; maxDate = customDate; }
+
+    // সময় অনুযায়ী ফিল্টার এবং প্রতি ভিজিটরের অর্ডার স্ট্যাটাস বের করা
+    const timeFiltered = rawList.filter(v => {
+      if (!v || !v.isoDate) return false;
+      if (activeTimeRange === 'all') return true;
+      return v.isoDate >= minDate && v.isoDate <= maxDate;
+    }).map(v => {
+      const didOrder = (activeModalPortalType !== 'deliveryman')
+        ? checkVisitorOrderedInRange(v, minDate, maxDate)
+        : false;
+      return Object.assign({}, v, { didOrder });
+    }).sort((a, b) => (Number(b.ts) || 0) - (Number(a.ts) || 0));
+
+    // কনভার্শন সামারি কার্ড রেন্ডার
+    const cardsRow = document.getElementById('vis-conversion-cards-row');
+    if (cardsRow) {
+      if (activeModalPortalType === 'deliveryman') {
+        const onlineCnt = timeFiltered.filter(v => v.ts && (nowMs - Number(v.ts)) <= 300000).length;
+        cardsRow.innerHTML = `
+          <div style="background:#eff6ff; border:1.5px solid #93c5fd; padding:8px 10px; border-radius:8px; text-align:center;">
+            <div style="font-size:11px; color:#1e40af; font-weight:bold;">মোট ভিজিটর</div>
+            <div style="font-size:18px; font-weight:900; color:#1d4ed8;">${timeFiltered.length} জন</div>
+          </div>
+          <div style="background:#f0fdf4; border:1.5px solid #86efac; padding:8px 10px; border-radius:8px; text-align:center; grid-column: span 2;">
+            <div style="font-size:11px; color:#166534; font-weight:bold;">🟢 এখন লাইনে সক্রিয় আছেন</div>
+            <div style="font-size:18px; font-weight:900; color:#15803d;">${onlineCnt} জন</div>
+          </div>
+        `;
+      } else {
+        const orderedCnt = timeFiltered.filter(v => v.didOrder).length;
+        const notOrderedCnt = timeFiltered.length - orderedCnt;
+
+        cardsRow.innerHTML = `
+          <div onclick="setVisitorConversionFilter('all')" style="cursor:pointer; background:${activeConversionFilter === 'all' ? '#dbeafe' : '#ffffff'}; border:2px solid ${activeConversionFilter === 'all' ? '#2563eb' : '#cbd5e1'}; padding:7px 9px; border-radius:8px; text-align:center;">
+            <div style="font-size:11px; color:#1e3a8a; font-weight:bold;">👥 মোট ভিজিটর</div>
+            <div style="font-size:17px; font-weight:900; color:#1d4ed8;">${timeFiltered.length} জন</div>
+          </div>
+          <div onclick="setVisitorConversionFilter('ordered')" style="cursor:pointer; background:${activeConversionFilter === 'ordered' ? '#dcfce7' : '#ffffff'}; border:2px solid ${activeConversionFilter === 'ordered' ? '#16a34a' : '#86efac'}; padding:7px 9px; border-radius:8px; text-align:center;">
+            <div style="font-size:11px; color:#166534; font-weight:bold;">✅ অর্ডার করেছে</div>
+            <div style="font-size:17px; font-weight:900; color:#15803d;">${orderedCnt} জন</div>
+          </div>
+          <div onclick="setVisitorConversionFilter('not_ordered')" style="cursor:pointer; background:${activeConversionFilter === 'not_ordered' ? '#fee2e2' : '#ffffff'}; border:2px solid ${activeConversionFilter === 'not_ordered' ? '#dc2626' : '#fca5a5'}; padding:7px 9px; border-radius:8px; text-align:center;">
+            <div style="font-size:11px; color:#991b1b; font-weight:bold;">⚠️ অর্ডার করেনি</div>
+            <div style="font-size:17px; font-weight:900; color:#dc2626;">${notOrderedCnt} জন</div>
+          </div>
+        `;
+      }
+    }
+
+    // কনভার্শন স্ট্যাটাস অনুযায়ী চূড়ান্ত তালিকা ফিল্টার
+    const finalRows = timeFiltered.filter(v => {
+      if (activeModalPortalType === 'deliveryman' || activeConversionFilter === 'all') return true;
+      if (activeConversionFilter === 'ordered') return v.didOrder;
+      if (activeConversionFilter === 'not_ordered') return !v.didOrder;
+      return true;
+    });
+
+    const tbody = document.getElementById('vis-modal-tbody');
+    if (!tbody) return;
+
+    if (finalRows.length === 0) {
+      tbody.innerHTML = '<tr><td colspan="5" style="text-align:center; padding:18px; color:#64748b;">এই ফিল্টারে কোনো ভিজিটর পাওয়া যায়নি।</td></tr>';
+      return;
+    }
+
+    tbody.innerHTML = finalRows.map((v, idx) => {
+      const hasPhone = v.phone && v.phone !== '-' && cleanPh10(v.phone).length >= 10;
+      let statusColHtml = '';
+
+      if (activeModalPortalType === 'deliveryman') {
+        const isOnlineNow = v.ts && ((nowMs - Number(v.ts)) <= 300000);
+        statusColHtml = isOnlineNow
+          ? '<span style="background:#dcfce7; color:#15803d; border:1px solid #86efac; padding:2px 8px; border-radius:10px; font-size:11px; font-weight:800;">🟢 এখন লাইনে</span>'
+          : '<span style="background:#f1f5f9; color:#64748b; padding:2px 8px; border-radius:10px; font-size:11px;">⚪ অফলাইন</span>';
+      } else if (v.didOrder) {
+        statusColHtml = '<span style="background:#dcfce7; color:#15803d; border:1px solid #86efac; padding:3px 8px; border-radius:6px; font-size:11.5px; font-weight:800;">✅ অর্ডার করেছে</span>';
+      } else {
+        const safeName = (v.name || 'সম্মানিত গ্রাহক').replace(/'/g, "\\'");
+        statusColHtml = `
+          <div style="display:flex; align-items:center; gap:5px; flex-wrap:wrap;">
+            <span style="background:#fee2e2; color:#b91c1c; padding:2px 7px; border-radius:5px; font-size:11px; font-weight:bold;">⚠️ অর্ডার করেনি</span>
+            ${hasPhone ? `
+              <button type="button" onclick="sendVisitorFollowUpWA('${safeName}', '${v.phone}', '${activeModalPortalType}')" style="background:#16a34a; color:#fff; border:none; padding:4px 8px; border-radius:5px; font-size:11px; font-weight:bold; cursor:pointer;">
+                💬 অফার পাঠান
+              </button>
+            ` : '<small style="color:#64748b;">(লগইন করেনি)</small>'}
+          </div>
+        `;
+      }
+
+      return `
+        <tr style="border-bottom:1px solid #e2e8f0;">
+          <td style="padding:7px;"><b>${idx + 1}.</b></td>
+          <td style="padding:7px;">
+            <b>${v.name || 'অতিথি ভিজিটর'}</b>
+            ${v.route ? `<br><small style="color:#64748b;">${v.route}</small>` : ''}
+          </td>
+          <td style="padding:7px;">${hasPhone ? `<a href="tel:${v.phone}" style="color:#0284c7; font-weight:bold; text-decoration:none;">📞 ${v.phone}</a>` : '-'}</td>
+          <td style="padding:7px;">${v.isoDate} <small style="color:#64748b;">(${v.timeStr || ''})</small></td>
+          <td style="padding:7px;">${statusColHtml}</td>
+        </tr>
+      `;
+    }).join('');
+  }
+
+  setTimeout(() => {
+    mountThreeVisitorButtons();
+    fetchThreePortalStatsAndOrders();
+  }, 500);
+  setInterval(mountThreeVisitorButtons, 2000);
+  setInterval(fetchThreePortalStatsAndOrders, 12000);
+})();
+</script>
 
 </body>
 </html>
