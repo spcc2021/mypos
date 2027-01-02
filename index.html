@@ -53642,9 +53642,9 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
   }, 600);
 })();
 </script>
-<!-- ==================== Google Drive ৩-স্লট অটো-রোটেশনাল ব্যাকআপ (১ ➔ ২ ➔ ৩) ==================== -->
+<!-- ==================== Google Drive ৩-স্লট লাইভ + ৩১-দিনের মাসিক দৈনিক ব্যাকআপ ==================== -->
 <script>
-(function initGoogleDrive3SlotAutoBackup() {
+(function initGoogleDrive3SlotAndMonthly31Backup() {
   const isPublicPortal = window.location.search.toLowerCase().includes('order') ||
                          window.location.search.toLowerCase().includes('shop') ||
                          window.location.search.toLowerCase().includes('ice');
@@ -53652,6 +53652,7 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
 
   const GDRIVE_URL_KEY = 'pos_gdrive_webapp_url';
   const SLOT_STATE_KEY = 'pos_gdrive_slot_state';
+  const DAILY_LOG_KEY = 'pos_gdrive_daily_31_log';
 
   function getSlotState() {
     return JSON.parse(localStorage.getItem(SLOT_STATE_KEY) || 'null') || {
@@ -53661,28 +53662,51 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
     };
   }
 
-  function collectFullBackupData() {
+  function getTodayParts() {
+    const now = new Date();
+    const y = now.getFullYear();
+    const m = String(now.getMonth() + 1).padStart(2, '0');
+    const d = now.getDate();
+    return {
+      iso: `${y}-${m}-${String(d).padStart(2, '0')}`,
+      dayOfMonth: d,
+      hour: now.getHours()
+    };
+  }
+
+  function collectFullBackupData(typeLabel) {
     const data = {
-      _backupType: 'Google-Drive-3-Slot-Auto',
+      _backupType: typeLabel || 'Google-Drive-3-Slot-Auto',
       _savedAt: new Date().toLocaleString('bn-BD'),
       _timestamp: Date.now()
     };
     for (let i = 0; i < localStorage.length; i++) {
       const k = localStorage.key(i);
-      if (k && (k.startsWith('pos_') || k.startsWith('ice')) && k !== GDRIVE_URL_KEY && k !== SLOT_STATE_KEY) {
+      if (k && (k.startsWith('pos_') || k.startsWith('ice')) && k !== GDRIVE_URL_KEY && k !== SLOT_STATE_KEY && k !== DAILY_LOG_KEY) {
         data[k] = localStorage.getItem(k);
       }
     }
     return data;
   }
 
-  // ১. সেটিংস ও ব্যাকআপ ট্যাবে Google Drive কন্ট্রোল কার্ড বসানো
+  function isDataSafeToBackup(dataObj) {
+    try {
+      const prods = JSON.parse(dataObj.pos_products || '[]');
+      const iceDb = JSON.parse(dataObj.icecream_enterprise_pos_v3 || '{}');
+      return (Array.isArray(prods) && prods.length > 0) || (Array.isArray(iceDb.products) && iceDb.products.length > 0);
+    } catch (e) {
+      return false;
+    }
+  }
+
   function mountGoogleDriveBackupCard() {
     const settingsTab = document.getElementById('settings-tab');
     if (!settingsTab || document.getElementById('gdrive-3slot-backup-card')) return;
 
     const savedUrl = localStorage.getItem(GDRIVE_URL_KEY) || '';
     const state = getSlotState();
+    const dailyLog = JSON.parse(localStorage.getItem(DAILY_LOG_KEY) || '{}');
+    const todayDayStr = String(new Date().getDate()).padStart(2, '0');
 
     const card = document.createElement('div');
     card.id = 'gdrive-3slot-backup-card';
@@ -53690,35 +53714,42 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
     card.style.cssText = 'margin-top:16px; border-top:4px solid #16a34a; background:#f0fdf4;';
     card.innerHTML = `
       <div class="card-header">
-        <h2 style="color:#15803d; margin:0;">☁️ Google Drive ৩-স্লট অটো-রোটেশনাল ব্যাকআপ (১ ➔ ২ ➔ ৩)</h2>
+        <h2 style="color:#15803d; margin:0;">☁️ Google Drive অটো-ব্যাকআপ (৩-স্লট লাইভ + ৩১-দিনের মাসিক আর্কাইভ)</h2>
         <span id="gdrive-sync-status-pill" style="background:#dcfce7; color:#15803d; border:1px solid #86efac; padding:3px 10px; border-radius:12px; font-size:12px; font-weight:bold;">
           ${savedUrl ? '✅ সংযুক্ত আছে' : '⚠️ লিংক সেট করা নেই'}
         </span>
       </div>
 
       <div style="display:flex; gap:8px; flex-wrap:wrap; margin-bottom:10px;">
-        <input type="url" id="inp-gdrive-webapp-url" value="${savedUrl}" placeholder="Google Apps Script Web App URL এখানে পেস্ট করুন (https://google.com)" style="flex:1; min-width:240px; background:#fff; font-size:12.5px;">
+        <input type="url" id="inp-gdrive-webapp-url" value="${savedUrl}" placeholder="Google Apps Script Web App URL এখানে পেস্ট করুন..." style="flex:1; min-width:240px; background:#fff; font-size:12.5px;">
         <button type="button" class="btn btn-success btn-sm" onclick="saveGDriveWebAppUrl()">💾 লিংক সেভ করুন</button>
-        <button type="button" class="btn btn-primary btn-sm" onclick="runGoogleDriveRotationalBackup(true)">🚀 এখনই ব্যাকআপ পাঠান</button>
+        <button type="button" class="btn btn-primary btn-sm" onclick="runGoogleDriveRotationalBackup(true)">🚀 লাইভ স্লট ব্যাকআপ</button>
       </div>
 
       <div style="display:grid; grid-template-columns: repeat(3, 1fr); gap:8px; text-align:center;">
         <div style="background:#fff; border:1.5px solid #86efac; border-radius:8px; padding:8px;">
-          <div style="font-weight:800; color:#15803d; font-size:13px;">📄 Slot 1</div>
+          <div style="font-weight:800; color:#15803d; font-size:13px;">📄 Live Slot 1</div>
           <div id="gd-slot-time-1" style="font-size:11.5px; color:#475569; margin-top:3px;">${state.slots[1]}</div>
         </div>
         <div style="background:#fff; border:1.5px solid #86efac; border-radius:8px; padding:8px;">
-          <div style="font-weight:800; color:#15803d; font-size:13px;">📄 Slot 2</div>
+          <div style="font-weight:800; color:#15803d; font-size:13px;">📄 Live Slot 2</div>
           <div id="gd-slot-time-2" style="font-size:11.5px; color:#475569; margin-top:3px;">${state.slots[2]}</div>
         </div>
         <div style="background:#fff; border:1.5px solid #86efac; border-radius:8px; padding:8px;">
-          <div style="font-weight:800; color:#15803d; font-size:13px;">📄 Slot 3</div>
+          <div style="font-weight:800; color:#15803d; font-size:13px;">📄 Live Slot 3</div>
           <div id="gd-slot-time-3" style="font-size:11.5px; color:#475569; margin-top:3px;">${state.slots[3]}</div>
         </div>
       </div>
-      <small style="color:#166534; display:block; margin-top:8px;">
-        * আপনার Google Drive-এর <b>"MySuperShop_Auto_Backups"</b> ফোল্ডারে প্রতি ১ মিনিট পরপর (নতুন হিসাব হলে) <b>Slot 1 ➔ Slot 2 ➔ Slot 3</b> চক্রাকারে সেভ হবে।
-      </small>
+
+      <div style="margin-top:10px; padding-top:10px; border-top:1.5px dashed #4ade80; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
+        <div style="font-size:12.5px; color:#14532d;">
+          <div>🌙 <b>রাতের দৈনিক ব্যাকআপ (১–৩১ তারিখ চক্র):</b> প্রতিদিন রাত ৯টার পর <code>Daily_Day_${todayDayStr}.json</code> অটো সেভ হবে (১ মাস পর পুরোনো তারিখের ফাইল ওভাররাইট করবে)।</div>
+          <div id="gd-daily-31-status" style="margin-top:3px; color:#0369a1; font-weight:bold;">
+            ${dailyLog.savedTimeText ? `✅ সর্বশেষ রাতের ব্যাকআপ: Daily_Day_${String(dailyLog.dayOfMonth).padStart(2, '0')}.json (${dailyLog.savedTimeText})` : 'ℹ️ আজ রাত ৯টার পর প্রথম দৈনিক ব্যাকআপ সেভ হবে'}
+          </div>
+        </div>
+        <button type="button" class="btn btn-warning btn-sm" style="font-weight:bold;" onclick="runDaily31CycleGDriveBackup(true)">🌙 আজকের দৈনিক ব্যাকআপ পাঠান</button>
+      </div>
     `;
 
     settingsTab.insertBefore(card, settingsTab.firstChild);
@@ -53726,31 +53757,29 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
 
   window.saveGDriveWebAppUrl = function() {
     const val = (document.getElementById('inp-gdrive-webapp-url')?.value || '').trim();
-    if (val && !val.startsWith('https://google.com')) {
+    if (!val || !val.startsWith('https://')) {
       return alert('⚠️ অনুগ্রহ করে সঠিক Google Apps Script Web App URL দিন!');
     }
     localStorage.setItem(GDRIVE_URL_KEY, val);
     const pill = document.getElementById('gdrive-sync-status-pill');
-    if (pill) pill.innerText = val ? '✅ সংযুক্ত আছে' : '⚠️ লিংক সেট করা নেই';
-    if (val) {
-      alert('✅ Google Drive লিংক সেভ হয়েছে! এখন প্রথম ব্যাকআপ পাঠানো হচ্ছে...');
-      window.runGoogleDriveRotationalBackup(true);
-    }
+    if (pill) pill.innerText = '✅ সংযুক্ত আছে';
+    alert('✅ Google Drive লিংক সেভ হয়েছে! এখন প্রথম ব্যাকআপ পাঠানো হচ্ছে...');
+    window.runGoogleDriveRotationalBackup(true);
   };
 
-  // ২. প্রতি ১ মিনিটে ৩-স্লট রোটেশনাল ব্যাকআপ চালানো
   window.runGoogleDriveRotationalBackup = async function(forceNow) {
     const webAppUrl = (localStorage.getItem(GDRIVE_URL_KEY) || '').trim();
     if (!webAppUrl || !navigator.onLine) return;
 
-    const fullData = collectFullBackupData();
+    const fullData = collectFullBackupData('Google-Drive-3-Slot-Auto');
+    if (!isDataSafeToBackup(fullData)) return;
+
     const checkObj = Object.assign({}, fullData);
     delete checkObj._timestamp;
     delete checkObj._savedAt;
     const currentHash = JSON.stringify(checkObj).length + '_' + (checkObj.pos_sales || '').length + '_' + (checkObj.pos_baking_records || '').length + '_' + (checkObj.icecream_enterprise_pos_v3 || '').length;
 
     const state = getSlotState();
-    // ডাটায় কোনো পরিবর্তন না হলে অযথা আপলোড করবে না (যদি না ইউজার নিজে বাটন চাপেন)
     if (!forceNow && state.lastHash === currentHash) return;
 
     const targetSlot = state.nextSlot || 1;
@@ -53763,6 +53792,7 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
         mode: 'no-cors',
         headers: { 'Content-Type': 'text/plain;charset=utf-8' },
         body: JSON.stringify({
+          mode: 'live_slot',
           slot: targetSlot,
           data: fullData
         })
@@ -53771,7 +53801,6 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
       const nowTime = new Date().toLocaleTimeString('bn-BD', { hour: '2-digit', minute: '2-digit', second: '2-digit' }) + ' (' + new Date().toLocaleDateString('bn-BD') + ')';
       state.slots[targetSlot] = nowTime;
       state.lastHash = currentHash;
-      // ১ ➔ ২ ➔ ৩ ➔ ১ চক্রাকারে পরের স্লট নির্ধারণ
       state.nextSlot = (targetSlot >= 3) ? 1 : (targetSlot + 1);
       localStorage.setItem(SLOT_STATE_KEY, JSON.stringify(state));
 
@@ -53787,27 +53816,66 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
     }
   };
 
+  window.runDaily31CycleGDriveBackup = async function(isManualClick) {
+    const webAppUrl = (localStorage.getItem(GDRIVE_URL_KEY) || '').trim();
+    if (!webAppUrl || !navigator.onLine) {
+      if (isManualClick) alert('⚠️ আগে Google Drive Web App URL সেভ করুন এবং ইন্টারনেট চালু রাখুন!');
+      return;
+    }
+
+    const { iso, dayOfMonth, hour } = getTodayParts();
+    const log = JSON.parse(localStorage.getItem(DAILY_LOG_KEY) || '{}');
+
+    if (!isManualClick && (hour < 21 || log.lastSavedIso === iso)) return;
+
+    const fullData = collectFullBackupData('Google-Drive-Daily-31-Cycle');
+    if (!isDataSafeToBackup(fullData)) {
+      if (isManualClick) alert('🚫 সতর্কতা: বর্তমান ব্রাউজারে পণ্যের ডাটা খালি দেখাচ্ছে! আসল ব্যাকআপ রক্ষার জন্য আপলোড বন্ধ রাখা হলো।');
+      return;
+    }
+
+    const statusEl = document.getElementById('gd-daily-31-status');
+    if (statusEl) statusEl.innerText = `⏳ আজকের ফাইল (Daily_Day_${String(dayOfMonth).padStart(2, '0')}.json) সেভ হচ্ছে...`;
+
+    try {
+      await fetch(webAppUrl, {
+        method: 'POST',
+        mode: 'no-cors',
+        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+        body: JSON.stringify({
+          mode: 'daily_monthly',
+          dayOfMonth: dayOfMonth,
+          data: fullData
+        })
+      });
+
+      const timeStr = new Date().toLocaleTimeString('bn-BD', { hour: '2-digit', minute: '2-digit' }) + ' (' + iso + ')';
+      localStorage.setItem(DAILY_LOG_KEY, JSON.stringify({
+        lastSavedIso: iso,
+        dayOfMonth: dayOfMonth,
+        savedTimeText: timeStr
+      }));
+
+      if (statusEl) {
+        statusEl.innerHTML = `✅ সর্বশেষ রাতের ব্যাকআপ: <b>Daily_Day_${String(dayOfMonth).padStart(2, '0')}.json</b> (${timeStr})`;
+      }
+
+      if (isManualClick) {
+        alert(`✅ আজকের দৈনিক ব্যাকআপ সফলভাবে "Daily_Day_${String(dayOfMonth).padStart(2, '0')}.json" নামে সেভ হয়েছে!`);
+      }
+    } catch (err) {
+      if (statusEl) statusEl.innerText = '⚠️ নেটওয়ার্ক সমস্যার কারণে পুনরায় চেষ্টা চলছে...';
+    }
+  };
+
   setTimeout(mountGoogleDriveBackupCard, 1000);
   setInterval(mountGoogleDriveBackupCard, 3000);
-  // প্রতি ৬০ সেকেন্ড (১ মিনিট) পরপর স্বয়ংক্রিয় ব্যাকআপ চেক
   setInterval(() => window.runGoogleDriveRotationalBackup(false), 60000);
+  setInterval(() => window.runDaily31CycleGDriveBackup(false), 120000);
+  setTimeout(() => window.runDaily31CycleGDriveBackup(false), 5000);
 })();
-</script>
-<script>
-window.saveGDriveWebAppUrl = function() {
-  const val = (document.getElementById('inp-gdrive-webapp-url')?.value || '').trim();
-  if (!val || !val.startsWith('https://')) {
-    return alert('⚠️ অনুগ্রহ করে সঠিক লিংক দিন!');
-  }
-  localStorage.setItem('pos_gdrive_webapp_url', val);
-  const pill = document.getElementById('gdrive-sync-status-pill');
-  if (pill) pill.innerText = '✅ সংযুক্ত আছে';
-  alert('✅ Google Drive লিংক সেভ হয়েছে! এখন প্রথম ব্যাকআপ পাঠানো হচ্ছে...');
-  if (typeof window.runGoogleDriveRotationalBackup === 'function') {
-    window.runGoogleDriveRotationalBackup(true);
-  }
-};
 </script>
 
 </body>
 </html>
+
