@@ -54031,98 +54031,111 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
 (function initShopkeeperVisualGridAndOwnerImageTool() {
   const qStr = window.location.search.toLowerCase();
   const isShopMode = qStr.includes('shop') || Boolean(sessionStorage.getItem('ice_shop_portal_cust_id'));
-
   // =========================================================================
-  // ১. মালিক প্যানেল: আইসক্রিম পণ্য ও স্টক তালিকায় ১-ক্লিক ছবি আপলোড ও লিংক সেট
+  // ১. মালিক প্যানেল: আইসক্রিম পণ্য তালিকায় সরাসরি গ্যালারি থেকে ১-ক্লিক ছবি আপলোড
   // =========================================================================
   if (!isShopMode) {
-    window.iceSetProductImage = async function(prodId) {
+    window.iceSetProductImage = function(prodId) {
       if (typeof window.iceDB === 'undefined') return;
-      const prod = (iceDB.products || []).find(p => Number(p.id) === Number(prodId));
+      const prod = (iceDB.products || []).find(p => String(p.id) === String(prodId));
       if (!prod) return;
 
-      const choice = prompt(
-        `🖼️ "${prod.name}"-এর ছবি সেট করুন:\n\n` +
-        `• "1" লিখুন — মোবাইল/কম্পিউটার থেকে সরাসরি ছবি আপলোড করতে (ImgBB)\n` +
-        `• অথবা সরাসরি ছবির লিংক (https://...) পেস্ট করুন\n` +
-        `• ছবি মুছতে চাইলে খালি রেখে OK চাপুন`,
-        prod.image || '1'
-      );
-      if (choice === null) return;
-
-      if (choice.trim() === '1') {
-        const apiKey = (localStorage.getItem('pos_imgbb_api_key') || '').trim();
-        if (!apiKey) {
-          alert('⚠️ আগে মূল সুপারশপের "পণ্য ও স্টক" ট্যাবে গিয়ে ImgBB API Key সেট করুন অথবা সরাসরি ছবির লিংক দিন!');
-          return;
-        }
-        const picker = document.createElement('input');
-        picker.type = 'file';
-        picker.accept = 'image/*';
-        picker.onchange = async function() {
-          const file = picker.files && picker.files[0];
-          if (!file) return;
-          try {
-            const fd = new FormData();
-            fd.append('image', file);
-            const upUrl = 'https://' + ['api.', 'imgbb.', 'com/1/upload?key='].join('') + encodeURIComponent(apiKey);
-            const res = await fetch(upUrl, { method: 'POST', body: fd });
-            const json = await res.json();
-            if (json?.success && json?.data?.url) {
-              prod.image = json.data.url;
-              if (typeof window.iceSaveDB === 'function') window.iceSaveDB();
-              alert(`✅ "${prod.name}"-এর ছবি সেভ হয়েছে! এখন দোকানদার পোর্টালে ছবি দেখা যাবে।`);
-            } else {
-              alert('⚠️ ছবি আপলোড ব্যর্থ হয়েছে!');
-            }
-          } catch (e) {
-            alert('⚠️ ইন্টারনেট সংযোগের কারণে আপলোড করা যায়নি!');
-          }
-        };
-        picker.click();
-      } else {
-        const cleanUrl = choice.trim();
-        if (cleanUrl) prod.image = cleanUrl;
-        else delete prod.image;
-        if (typeof window.iceSaveDB === 'function') window.iceSaveDB();
-        alert(cleanUrl ? `✅ "${prod.name}"-এর ছবির লিংক সেভ হয়েছে!` : '🗑️ ছবি মুছে ফেলা হয়েছে।');
+      const apiKey = (localStorage.getItem('pos_imgbb_api_key') || '').trim();
+      if (!apiKey) {
+        const enteredKey = prompt('প্রথমবার ছবি আপলোডের জন্য আপনার ফ্রি ImgBB API Key পেস্ট করুন:');
+        if (!enteredKey || !enteredKey.trim()) return;
+        localStorage.setItem('pos_imgbb_api_key', enteredKey.trim());
       }
+
+      const picker = document.createElement('input');
+      picker.type = 'file';
+      picker.accept = 'image/*';
+      picker.onchange = async function() {
+        const file = picker.files && picker.files[0];
+        if (!file) return;
+
+        const btn = document.querySelector(`button.ice-prod-img-action-btn[data-pid="${prodId}"]`);
+        const oldTxt = btn ? btn.innerText : '';
+        if (btn) { btn.disabled = true; btn.innerText = '⏳ আপলোড...'; }
+
+        try {
+          const activeKey = (localStorage.getItem('pos_imgbb_api_key') || '').trim();
+          const fd = new FormData();
+          fd.append('image', file);
+          const upUrl = 'https://' + ['api.', 'imgbb.', 'com/1/upload?key='].join('') + encodeURIComponent(activeKey);
+          const res = await fetch(upUrl, { method: 'POST', body: fd });
+          const json = await res.json();
+
+          if (json?.success && json?.data?.url) {
+            prod.image = json.data.url;
+            if (typeof window.iceSaveDB === 'function') window.iceSaveDB();
+            injectImageButtonInIceProductTable(true);
+            alert(`✅ "${prod.name}"-এর ছবি সফলভাবে আপলোড ও সেভ হয়েছে!`);
+          } else {
+            alert('⚠️ ছবি আপলোড ব্যর্থ হয়েছে! API Key সঠিক আছে কি না যাচাই করুন।');
+          }
+        } catch (e) {
+          alert('⚠️ ইন্টারনেট সংযোগের কারণে ছবি আপলোড করা যায়নি!');
+        } finally {
+          if (btn) { btn.disabled = false; btn.innerText = oldTxt || '🖼️ ছবি বদলান'; }
+        }
+      };
+      picker.click();
     };
 
-    // মালিকের আইসক্রিম প্রোডাক্ট টেবিলে প্রতিটি সারিতে ছোট থাম্বনেইল ও "🖼️ ছবি" বাটন বসানো
-    function injectImageButtonInIceProductTable() {
-      if (typeof window.iceDB === 'undefined') return;
-      const prodTab = document.getElementById('ice-products');
-      if (!prodTab) return;
+    // মালিকের আইসক্রিম প্রোডাক্ট টেবিলে প্রতিটি সারিতে ছোট থাম্বনেইল ও "📸 ছবি দিন" বাটন বসানো
+    function injectImageButtonInIceProductTable(forceRefresh) {
+      const iceTab = document.getElementById('icecream-tab');
+      if (!iceTab || typeof window.iceDB === 'undefined' || !Array.isArray(iceDB.products)) return;
 
-      prodTab.querySelectorAll('tbody tr').forEach(tr => {
-        if (tr.querySelector('.ice-prod-img-action-btn')) return;
-        const rowTxt = tr.innerText || '';
-        const matchedProd = (iceDB.products || []).find(p => rowTxt.includes(p.name));
+      iceTab.querySelectorAll('table tbody tr').forEach(tr => {
+        if (!forceRefresh && tr.querySelector('.ice-prod-img-action-btn')) return;
+
+        const firstTwoCellsText = ((tr.cells[0]?.textContent || '') + ' ' + (tr.cells[1]?.textContent || '')).trim();
+        if (!firstTwoCellsText) return;
+
+        const matchedProd = iceDB.products.find(p => {
+          const pName = (p.name || '').trim();
+          return pName && firstTwoCellsText.includes(pName);
+        });
         if (!matchedProd) return;
 
-        const nameCell = tr.cells[0];
-        if (nameCell && matchedProd.image && !nameCell.querySelector('img')) {
-          const thumb = document.createElement('img');
-          thumb.src = matchedProd.image;
-          thumb.style.cssText = 'width:32px; height:32px; object-fit:cover; border-radius:5px; vertical-align:middle; margin-right:6px; border:1px solid #cbd5e1;';
-          nameCell.insertBefore(thumb, nameCell.firstChild);
+        const nameCell = (tr.cells[0]?.textContent || '').includes(matchedProd.name) ? tr.cells[0] : tr.cells[1];
+        if (nameCell) {
+          const oldThumb = nameCell.querySelector('.ice-owner-prod-thumb');
+          if (oldThumb) oldThumb.remove();
+
+          if (matchedProd.image) {
+            const thumb = document.createElement('img');
+            thumb.className = 'ice-owner-prod-thumb';
+            thumb.src = matchedProd.image;
+            thumb.style.cssText = 'width:32px; height:32px; object-fit:cover; border-radius:5px; vertical-align:middle; margin-right:6px; border:1px solid #cbd5e1;';
+            nameCell.insertBefore(thumb, nameCell.firstChild);
+          }
         }
 
         const actionCell = tr.cells[tr.cells.length - 1];
         if (actionCell) {
+          const oldBtn = actionCell.querySelector('.ice-prod-img-action-btn');
+          if (oldBtn) oldBtn.remove();
+
           const btn = document.createElement('button');
           btn.type = 'button';
           btn.className = 'btn btn-primary btn-sm ice-prod-img-action-btn';
-          btn.style.cssText = 'margin-left:4px; background:#0284c7;';
+          btn.setAttribute('data-pid', matchedProd.id);
+          btn.style.cssText = 'margin-left:4px; background:#0284c7; color:#fff;';
           btn.innerHTML = matchedProd.image ? '🖼️ ছবি বদলান' : '📸 ছবি দিন';
-          btn.onclick = function() { window.iceSetProductImage(matchedProd.id); };
+          btn.onclick = function(e) {
+            e.preventDefault();
+            e.stopPropagation();
+            window.iceSetProductImage(matchedProd.id);
+          };
           actionCell.appendChild(btn);
         }
       });
     }
 
-    setInterval(injectImageButtonInIceProductTable, 1200);
+    setInterval(() => injectImageButtonInIceProductTable(false), 1200);
     return;
   }
 
@@ -54153,7 +54166,6 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
     const oldSelect = document.getElementById('sp-order-prod');
     if (!orderSec || !oldSelect || typeof window.iceDB === 'undefined') return;
 
-    // পুরোনো লম্বা ড্রপডাউন এবং তার নিচের পুরোনো একক কার্টন/পিস ইনপুট লুকিয়ে ফেলা
     const oldSelectWrap = oldSelect.parentElement;
     if (oldSelectWrap) oldSelectWrap.style.display = 'none';
     const oldQtyGrid = document.getElementById('sp-order-carton')?.closest('div[style*="grid"]');
@@ -54271,7 +54283,6 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
     }).join('');
   }
 
-  // কার্ড থেকে সরাসরি আপনার মূল কার্টে আইটেম যোগ করা
   window.addVisualIceCardToShopCart = function(prodId) {
     const sel = document.getElementById('sp-order-prod');
     const ctnInp = document.getElementById('sp-order-carton');
@@ -54293,7 +54304,6 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
       window.iceShopAddToCart();
     }
 
-    // ইনপুট রিসেট ও নিচের কার্ট সেকশনে দৃষ্টি আকর্ষণ
     const cEl = document.getElementById('sp-card-ctn-' + prodId);
     const pEl = document.getElementById('sp-card-pcs-' + prodId);
     if (cEl) cEl.value = '1';
@@ -54318,4 +54328,3 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
 
 </body>
 </html>
-
