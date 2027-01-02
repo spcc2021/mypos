@@ -52358,6 +52358,1290 @@ html.pos-cust-order-mode #ice-shopkeeper-portal-app { display: none !important; 
   }, 500);
 })();
 </script>
+<!-- ==================== দারাজ-স্টাইল ই-কমার্স স্যুট (Part 1 / 2): ১ম অর্ডার ডিসকাউন্ট, ফ্রি ডেলিভারি, বিকাশ অফার ও ফ্ল্যাশ সেল ==================== -->
+<style>
+  /* ফ্রি ডেলিভারি ও ফ্ল্যাশ সেল ব্যাজ */
+  .shw-free-deliv-badge {
+    position: absolute;
+    top: 8px;
+    left: 8px;
+    background: linear-gradient(135deg, #16a34a 0%, #15803d 100%);
+    color: #ffffff;
+    font-size: 10.5px;
+    font-weight: 800;
+    padding: 3px 8px;
+    border-radius: 5px;
+    box-shadow: 0 2px 5px rgba(22, 163, 74, 0.3);
+    z-index: 2;
+  }
+  /* ফ্ল্যাশ সেল সেকশন */
+  #shw-flash-sale-section {
+    background: linear-gradient(135deg, #fff1f2 0%, #ffe4e6 100%);
+    border: 2px solid #f43f5e;
+    border-radius: 12px;
+    padding: 14px;
+    margin-bottom: 18px;
+    box-shadow: 0 4px 14px rgba(244, 63, 94, 0.12);
+  }
+  .shw-fs-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+    border-bottom: 1.5px dashed #fda4af;
+    padding-bottom: 10px;
+    margin-bottom: 12px;
+  }
+  .shw-fs-timer-boxes {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    font-weight: 900;
+    font-size: 13px;
+    color: #be123c;
+  }
+  .shw-fs-digit {
+    background: #be123c;
+    color: #ffffff;
+    padding: 4px 8px;
+    border-radius: 6px;
+    font-family: monospace;
+    font-size: 14px;
+    min-width: 28px;
+    text-align: center;
+  }
+  .shw-fs-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(175px, 1fr));
+    gap: 10px;
+  }
+  .shw-fs-card {
+    background: #ffffff;
+    border: 1.5px solid #fecdd3;
+    border-radius: 9px;
+    padding: 10px;
+    text-align: center;
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+  }
+  .shw-fs-disc-tag {
+    position: absolute;
+    top: 8px;
+    right: 8px;
+    background: #dc2626;
+    color: #fff;
+    font-size: 10.5px;
+    font-weight: 800;
+    padding: 2px 7px;
+    border-radius: 4px;
+  }
+  /* মালিক প্যানেল ও ফুটার */
+  .dz-offer-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(185px, 1fr));
+    gap: 10px;
+    margin-bottom: 10px;
+  }
+  .dz-chip-wrap {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    max-height: 140px;
+    overflow-y: auto;
+    background: #ffffff;
+    border: 1px solid #cbd5e1;
+    border-radius: 8px;
+    padding: 8px;
+    margin-top: 6px;
+  }
+  .dz-chip {
+    background: #dcfce7;
+    color: #15803d;
+    border: 1px solid #86efac;
+    padding: 3px 9px;
+    border-radius: 15px;
+    font-size: 12px;
+    font-weight: 700;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .dz-chip.fs {
+    background: #ffe4e6;
+    color: #be123c;
+    border-color: #fda4af;
+  }
+  #shw-support-footer-box {
+    background: linear-gradient(135deg, #0f172a 0%, #1e293b 100%);
+    color: #ffffff;
+    border-top: 4px solid #e11d24;
+    padding: 22px 16px 28px 16px;
+    margin-top: 28px;
+    text-align: center;
+  }
+  .shw-footer-btns {
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    gap: 12px;
+    flex-wrap: wrap;
+    margin: 14px 0 10px 0;
+  }
+  .shw-ft-call-btn {
+    background: #2563eb;
+    color: #ffffff !important;
+    text-decoration: none;
+    padding: 11px 20px;
+    border-radius: 30px;
+    font-size: 14px;
+    font-weight: 800;
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+  }
+  .shw-ft-wa-btn {
+    background: #16a34a;
+    color: #ffffff !important;
+    text-decoration: none;
+    padding: 11px 20px;
+    border-radius: 30px;
+    font-size: 14px;
+    font-weight: 800;
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+  }
+  @media print {
+    #shw-support-footer-box, #shw-daraz-promo-bar, #shw-flash-sale-section { display: none !important; }
+  }
+</style>
+
+<script>
+(function initDarazEcommerceSuitePart1() {
+  const FB_HOST = "mysupershoppos-default-rtdb." + "firebaseio.com";
+  const ONLINE_VAULT_URL = "https://" + FB_HOST + "/pos_online_orders_live.json";
+
+  const isOrderMode = window.location.search.toLowerCase().includes('order') ||
+                      window.location.hash.toLowerCase().includes('order');
+
+  window.posDarazOfferCfg = JSON.parse(localStorage.getItem('pos_daraz_offer_cfg') || 'null') || {
+    firstOrderPct: 10,
+    regularOrderPct: 5,
+    minOrderAmount: 0,
+    bkashFreeDelivery: true,
+    bkashFreeMinAmt: 0,
+    freeDeliveryCodes: [],
+    flashSaleEndTs: 0,
+    flashSaleItems: [] // [{ code, name, origPrice, salePrice, image }]
+  };
+
+  function cleanPh10(raw) {
+    const bn = { '০':'0','১':'1','২':'2','৩':'3','৪':'4','৫':'5','৬':'6','৭':'7','৮':'8','৯':'9' };
+    const d = String(raw || '').replace(/[০-৯]/g, c => bn[c]).replace(/[^0-9]/g, '');
+    return d.length >= 10 ? d.slice(-10) : '';
+  }
+
+  window.isCustomerFirstOrder = function(phoneStr) {
+    const p10 = cleanPh10(phoneStr);
+    if (!p10) return true;
+
+    const shopOrders = JSON.parse(localStorage.getItem('pos_customer_online_orders') || '[]');
+    const cakeOrders = JSON.parse(localStorage.getItem('pos_online_cake_orders') || '[]');
+    const pastSales = JSON.parse(localStorage.getItem('pos_sales') || '[]');
+
+    const hasPrevShop = Array.isArray(shopOrders) && shopOrders.some(o =>
+      o && String(o.status || '').toLowerCase() !== 'cancelled' && cleanPh10(o.customerPhone || o.custPhone) === p10
+    );
+    const hasPrevCake = Array.isArray(cakeOrders) && cakeOrders.some(o =>
+      o && String(o.status || '').toLowerCase() !== 'cancelled' && cleanPh10(o.customerPhone) === p10
+    );
+    const hasPrevPos = Array.isArray(pastSales) && pastSales.some(s =>
+      s && cleanPh10(s.custPhone || s.customerPhone) === p10
+    );
+
+    return !(hasPrevShop || hasPrevCake || hasPrevPos);
+  };
+
+  // কেন্দ্রীয় ডিসকাউন্ট ও ফ্রি ডেলিভারি হিসাব (Part 2-এর কুপন কোডও এতে যুক্ত হবে)
+  window.calculateDarazSmartTotals = function(subTotal, baseDelivFee, phoneStr, payMethod, cartItems) {
+    const cfg = window.posDarazOfferCfg || {};
+    const firstOrder = window.isCustomerFirstOrder(phoneStr);
+    const appliedPct = firstOrder ? (Number(cfg.firstOrderPct) || 0) : (Number(cfg.regularOrderPct) || 0);
+    const minAmt = Number(cfg.minOrderAmount) || 0;
+
+    let discountTk = 0;
+    if (appliedPct > 0 && subTotal >= minAmt) {
+      discountTk = Math.round((subTotal * appliedPct) / 100);
+    }
+
+    // প্রোমো কুপন ডিসকাউন্ট (Part 2 থেকে যুক্ত হলে)
+    let couponDiscountTk = 0;
+    let appliedCouponCode = '';
+    if (window.activePortalCoupon && typeof window.computePortalCouponDiscount === 'function') {
+      const cRes = window.computePortalCouponDiscount(subTotal, window.activePortalCoupon);
+      couponDiscountTk = cRes.discountTk || 0;
+      appliedCouponCode = cRes.code || '';
+    }
+
+    const freeCodes = new Set((cfg.freeDeliveryCodes || []).map(x => String(x).trim().toLowerCase()));
+    const hasFreeDelivProduct = Array.isArray(cartItems) && cartItems.some(it =>
+      freeCodes.has(String(it.code || '').trim().toLowerCase()) ||
+      freeCodes.has(String(it.name || '').trim().toLowerCase())
+    );
+
+    const isBkashFree = Boolean(cfg.bkashFreeDelivery) &&
+                        String(payMethod).toLowerCase() === 'bkash' &&
+                        subTotal >= (Number(cfg.bkashFreeMinAmt) || 0);
+
+    let finalDelivFee = Number(baseDelivFee) || 0;
+    let freeDelivReason = '';
+
+    if (finalDelivFee > 0) {
+      if (hasFreeDelivProduct) {
+        finalDelivFee = 0;
+        freeDelivReason = '🎁 ফ্রি ডেলিভারি পণ্য অফার';
+      } else if (isBkashFree) {
+        finalDelivFee = 0;
+        freeDelivReason = '🟣 বিকাশ পেমেন্টে ফ্রি ডেলিভারি';
+      }
+    }
+
+    const netItemsTotal = Math.max(0, subTotal - discountTk - couponDiscountTk);
+    const grandTotal = netItemsTotal + finalDelivFee;
+
+    return {
+      isFirstOrder: firstOrder,
+      appliedPct,
+      discountTk,
+      couponDiscountTk,
+      appliedCouponCode,
+      minAmt,
+      originalDelivFee: Number(baseDelivFee) || 0,
+      finalDelivFee,
+      freeDelivReason,
+      grandTotal
+    };
+  };
+
+  async function syncDarazOffersWithCloud() {
+    if (!navigator.onLine) return;
+    try {
+      const res = await fetch(ONLINE_VAULT_URL + '?t=' + Date.now());
+      const data = await res.json();
+      if (data && typeof data === 'object') {
+        if (data.darazOfferCfg && typeof data.darazOfferCfg === 'object') {
+          window.posDarazOfferCfg = Object.assign({}, window.posDarazOfferCfg, data.darazOfferCfg);
+          Storage.prototype.setItem.call(localStorage, 'pos_daraz_offer_cfg', JSON.stringify(window.posDarazOfferCfg));
+        }
+        if (Array.isArray(data.orders)) {
+          Storage.prototype.setItem.call(localStorage, 'pos_customer_online_orders', JSON.stringify(data.orders));
+        }
+        if (Array.isArray(data.cakeOrders)) {
+          Storage.prototype.setItem.call(localStorage, 'pos_online_cake_orders', JSON.stringify(data.cakeOrders));
+        }
+      }
+    } catch (e) {}
+  }
+
+  // =========================================================================
+  // ১. মালিক প্যানেল (?order না থাকলে): ১ম অর্ডার, ফ্রি ডেলিভারি ও ফ্ল্যাশ সেল কন্ট্রোল
+  // =========================================================================
+  if (!isOrderMode) {
+    function mountOwnerDarazOfferCard() {
+      const ordersTab = document.getElementById('online-orders-tab');
+      if (!ordersTab || document.getElementById('owner-daraz-smart-offer-card')) return;
+
+      const oldCard = document.getElementById('owner-online-discount-settings-card');
+      if (oldCard) oldCard.remove();
+
+      const cfg = window.posDarazOfferCfg;
+      const prods = JSON.parse(localStorage.getItem('pos_products') || '[]');
+      const cakes = JSON.parse(localStorage.getItem('pos_cake_catalog') || '[]');
+
+      const prodOptions = [
+        ...prods.map(p => `<option value="${p.code || p.name}" data-name="${(p.name || '').replace(/"/g, '&quot;')}" data-price="${p.sellPrice || p.price || 0}" data-img="${p.image || ''}">🛍️ ${p.name} (৳${p.sellPrice || p.price || 0})</option>`),
+        ...cakes.map(c => `<option value="${c.flavor || c.name}" data-name="${(c.flavor || c.name || '').replace(/"/g, '&quot;')}" data-price="${c.price || 0}" data-img="${c.image || ''}">🎂 ${c.flavor || c.name} (৳${c.price || 0})</option>`)
+      ].join('');
+
+      const remHours = cfg.flashSaleEndTs > Date.now()
+        ? Math.max(1, Math.round((cfg.flashSaleEndTs - Date.now()) / 3600000))
+        : 6;
+
+      const card = document.createElement('div');
+      card.id = 'owner-daraz-smart-offer-card';
+      card.className = 'card';
+      card.style.cssText = 'margin-bottom:16px; border-top:4px solid #db2777; background:#fdf2f8;';
+      card.innerHTML = `
+        <div class="card-header">
+          <h2 style="color:#be185d; margin:0;">🎁 দারাজ-স্টাইল স্মার্ট অফার ও ফ্ল্যাশ সেল কন্ট্রোল</h2>
+        </div>
+
+        <!-- ১ম অর্ডার ও নিয়মিত ডিসকাউন্ট -->
+        <div class="dz-offer-grid">
+          <div>
+            <label style="font-size:12px; font-weight:bold; color:#be185d;">১ম অর্ডারে স্পেশাল ডিসকাউন্ট (%):</label>
+            <input type="number" id="dz-first-ord-pct" value="${cfg.firstOrderPct}" min="0" max="100" step="0.5" style="font-weight:bold; border-color:#db2777;">
+          </div>
+          <div>
+            <label style="font-size:12px; font-weight:bold; color:#1e40af;">পরবর্তী স্বাভাবিক অর্ডারে ডিসকাউন্ট (%):</label>
+            <input type="number" id="dz-reg-ord-pct" value="${cfg.regularOrderPct}" min="0" max="100" step="0.5" style="font-weight:bold;">
+          </div>
+          <div>
+            <label style="font-size:12px; font-weight:bold; color:#334155;">ডিসকাউন্টের জন্য সর্বনিম্ন অর্ডার (৳):</label>
+            <input type="number" id="dz-min-ord-tk" value="${cfg.minOrderAmount}" min="0" placeholder="0 = সব অর্ডারে">
+          </div>
+        </div>
+
+        <!-- বিকাশে ফ্রি ডেলিভারি -->
+        <div style="background:#ffffff; border:1.5px solid #f472b6; border-radius:8px; padding:10px; margin-bottom:10px; display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:10px;">
+          <label style="display:flex; align-items:center; gap:8px; cursor:pointer; font-size:13px; font-weight:800; color:#be185d;">
+            <input type="checkbox" id="dz-bkash-free-chk" ${cfg.bkashFreeDelivery ? 'checked' : ''} style="width:17px; height:17px; margin:0;">
+            🟣 বিকাশ (bKash) পেমেন্ট করলে ডেলিভারি চার্জ একদম ফ্রি (০৳)
+          </label>
+          <div style="display:flex; align-items:center; gap:6px;">
+            <span style="font-size:12px; font-weight:bold;">সর্বনিম্ন অর্ডার (৳):</span>
+            <input type="number" id="dz-bkash-min-tk" value="${cfg.bkashFreeMinAmt || 0}" min="0" style="width:95px; padding:4px 8px;">
+          </div>
+        </div>
+
+        <!-- ফ্রি ডেলিভারি পণ্য নির্বাচন -->
+        <div style="background:#f0fdf4; border:1.5px solid #86efac; border-radius:8px; padding:10px; margin-bottom:10px;">
+          <div style="font-size:12.5px; font-weight:800; color:#15803d; margin-bottom:6px;">🚚 ফ্রি ডেলিভারি ব্যাজযুক্ত পণ্য নির্বাচন করুন:</div>
+          <div style="display:flex; gap:6px; flex-wrap:wrap;">
+            <select id="dz-free-prod-picker" style="flex:1; min-width:210px; padding:6px;">
+              <option value="">-- ফ্রি ডেলিভারি পণ্য বা কেক বাছুন --</option>
+              ${prodOptions}
+            </select>
+            <button type="button" class="btn btn-success btn-sm" onclick="addFreeDeliveryProductChip()">➕ ফ্রি ডেলিভারিতে যোগ</button>
+          </div>
+          <div class="dz-chip-wrap" id="dz-selected-free-prods-box"></div>
+        </div>
+
+        <!-- ⚡ ফ্ল্যাশ সেল (Flash Sale) ও কাউন্টডাউন টাইমার কন্ট্রোল -->
+        <div style="background:#fff1f2; border:1.5px solid #fb7185; border-radius:8px; padding:10px; margin-bottom:10px;">
+          <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:6px; margin-bottom:8px;">
+            <strong style="font-size:13px; color:#be123c;">⚡ ফ্ল্যাশ সেল (Flash Sale) ও লাইভ কাউন্টডাউন টাইমার সেট করুন:</strong>
+            <div style="display:flex; align-items:center; gap:6px;">
+              <label style="font-size:12px; font-weight:bold; color:#9f1239;">সময়কাল (ঘণ্টা):</label>
+              <input type="number" id="dz-fs-hours-inp" value="${remHours}" min="1" max="168" style="width:70px; padding:4px 6px; font-weight:bold;">
+              <button type="button" class="btn btn-danger btn-sm" onclick="stopFlashSaleNow()" title="ফ্ল্যাশ সেল বন্ধ করুন">⏹️ বন্ধ</button>
+            </div>
+          </div>
+          <div style="display:grid; grid-template-columns: 2fr 1fr auto; gap:6px; align-items:center;">
+            <select id="dz-fs-prod-picker" style="padding:6px;">
+              <option value="">-- ফ্ল্যাশ সেলের পণ্য বাছুন --</option>
+              ${prodOptions}
+            </select>
+            <input type="number" id="dz-fs-offer-price" min="1" placeholder="ফ্ল্যাশ অফার দাম (৳)" style="padding:6px; font-weight:bold;">
+            <button type="button" class="btn btn-primary btn-sm" style="background:#e11d48;" onclick="addFlashSaleItemChip()">⚡ যোগ করুন</button>
+          </div>
+          <div class="dz-chip-wrap" id="dz-selected-fs-items-box"></div>
+        </div>
+
+        <button type="button" class="btn btn-primary" style="background:#be185d; width:100%; justify-content:center; padding:10px; font-size:14.5px;" onclick="saveAllDarazOfferSettings()">
+          💾 সব দারাজ-স্টাইল অফার ও ফ্ল্যাশ সেল সেভ করুন
+        </button>
+      `;
+
+      const firstCard = ordersTab.firstElementChild;
+      if (firstCard && firstCard.nextSibling) ordersTab.insertBefore(card, firstCard.nextSibling);
+      else ordersTab.appendChild(card);
+
+      renderOwnerFreeDeliveryChips();
+      renderOwnerFlashSaleChips();
+    }
+
+    function renderOwnerFreeDeliveryChips() {
+      const box = document.getElementById('dz-selected-free-prods-box');
+      if (!box) return;
+      const codes = window.posDarazOfferCfg.freeDeliveryCodes || [];
+      const prods = JSON.parse(localStorage.getItem('pos_products') || '[]');
+
+      if (codes.length === 0) {
+        box.innerHTML = '<small style="color:#64748b;">এখনো কোনো ফ্রি ডেলিভারি পণ্য নির্বাচন করা হয়নি।</small>';
+        return;
+      }
+
+      box.innerHTML = codes.map((code, idx) => {
+        const found = prods.find(p => String(p.code) === String(code) || String(p.name) === String(code));
+        const label = found ? found.name : code;
+        return `
+          <span class="dz-chip">
+            🚚 ${label}
+            <button type="button" onclick="removeFreeDeliveryProductChip(${idx})" style="background:#dc2626; color:#fff; border:none; border-radius:50%; width:18px; height:18px; font-size:11px; cursor:pointer; line-height:1;">✕</button>
+          </span>
+        `;
+      }).join('');
+    }
+
+    function renderOwnerFlashSaleChips() {
+      const box = document.getElementById('dz-selected-fs-items-box');
+      if (!box) return;
+      const items = window.posDarazOfferCfg.flashSaleItems || [];
+
+      if (items.length === 0) {
+        box.innerHTML = '<small style="color:#64748b;">ফ্ল্যাশ সেলে কোনো পণ্য যোগ করা নেই।</small>';
+        return;
+      }
+
+      box.innerHTML = items.map((it, idx) => `
+        <span class="dz-chip fs">
+          ⚡ ${it.name} (<del>৳${it.origPrice}</del> ➔ <b>৳${it.salePrice}</b>)
+          <button type="button" onclick="removeFlashSaleItemChip(${idx})" style="background:#dc2626; color:#fff; border:none; border-radius:50%; width:18px; height:18px; font-size:11px; cursor:pointer; line-height:1;">✕</button>
+        </span>
+      `).join('');
+    }
+
+    window.addFreeDeliveryProductChip = function() {
+      const sel = document.getElementById('dz-free-prod-picker');
+      const val = (sel?.value || '').trim();
+      if (!val) return;
+      if (!Array.isArray(window.posDarazOfferCfg.freeDeliveryCodes)) window.posDarazOfferCfg.freeDeliveryCodes = [];
+      if (!window.posDarazOfferCfg.freeDeliveryCodes.includes(val)) {
+        window.posDarazOfferCfg.freeDeliveryCodes.push(val);
+      }
+      sel.value = '';
+      renderOwnerFreeDeliveryChips();
+    };
+
+    window.removeFreeDeliveryProductChip = function(idx) {
+      window.posDarazOfferCfg.freeDeliveryCodes.splice(idx, 1);
+      renderOwnerFreeDeliveryChips();
+    };
+
+    window.addFlashSaleItemChip = function() {
+      const sel = document.getElementById('dz-fs-prod-picker');
+      const offerPr = parseFloat(document.getElementById('dz-fs-offer-price')?.value) || 0;
+      if (!sel || !sel.value || offerPr <= 0) {
+        return alert('⚠️ ফ্ল্যাশ সেলের পণ্য এবং অফার দাম (৳) লিখুন!');
+      }
+
+      const opt = sel.options[sel.selectedIndex];
+      const code = sel.value;
+      const name = opt.getAttribute('data-name') || code;
+      const origPrice = Number(opt.getAttribute('data-price')) || offerPr;
+      const image = opt.getAttribute('data-img') || '';
+
+      if (!Array.isArray(window.posDarazOfferCfg.flashSaleItems)) window.posDarazOfferCfg.flashSaleItems = [];
+      window.posDarazOfferCfg.flashSaleItems = window.posDarazOfferCfg.flashSaleItems.filter(x => String(x.code) !== String(code));
+      window.posDarazOfferCfg.flashSaleItems.push({ code, name, origPrice, salePrice: offerPr, image });
+
+      sel.value = '';
+      document.getElementById('dz-fs-offer-price').value = '';
+      renderOwnerFlashSaleChips();
+    };
+
+    window.removeFlashSaleItemChip = function(idx) {
+      window.posDarazOfferCfg.flashSaleItems.splice(idx, 1);
+      renderOwnerFlashSaleChips();
+    };
+
+    window.stopFlashSaleNow = function() {
+      window.posDarazOfferCfg.flashSaleEndTs = 0;
+      window.posDarazOfferCfg.flashSaleItems = [];
+      renderOwnerFlashSaleChips();
+      window.saveAllDarazOfferSettings();
+    };
+
+    window.saveAllDarazOfferSettings = async function() {
+      window.posDarazOfferCfg.firstOrderPct = Math.max(0, parseFloat(document.getElementById('dz-first-ord-pct')?.value) || 0);
+      window.posDarazOfferCfg.regularOrderPct = Math.max(0, parseFloat(document.getElementById('dz-reg-ord-pct')?.value) || 0);
+      window.posDarazOfferCfg.minOrderAmount = Math.max(0, parseFloat(document.getElementById('dz-min-ord-tk')?.value) || 0);
+      window.posDarazOfferCfg.bkashFreeDelivery = Boolean(document.getElementById('dz-bkash-free-chk')?.checked);
+      window.posDarazOfferCfg.bkashFreeMinAmt = Math.max(0, parseFloat(document.getElementById('dz-bkash-min-tk')?.value) || 0);
+
+      const hours = parseFloat(document.getElementById('dz-fs-hours-inp')?.value) || 0;
+      if ((window.posDarazOfferCfg.flashSaleItems || []).length > 0 && hours > 0) {
+        window.posDarazOfferCfg.flashSaleEndTs = Date.now() + (hours * 3600000);
+      } else {
+        window.posDarazOfferCfg.flashSaleEndTs = 0;
+      }
+
+      Storage.prototype.setItem.call(localStorage, 'pos_daraz_offer_cfg', JSON.stringify(window.posDarazOfferCfg));
+
+      if (navigator.onLine) {
+        try {
+          await fetch(ONLINE_VAULT_URL, {
+            method: 'PATCH',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              darazOfferCfg: window.posDarazOfferCfg,
+              updatedAt: Date.now()
+            })
+          });
+        } catch (e) {}
+      }
+
+      alert('✅ সব দারাজ-স্টাইল অফার ও ফ্ল্যাশ সেল সফলভাবে সেভ হয়েছে!');
+    };
+
+    setTimeout(() => {
+      mountOwnerDarazOfferCard();
+      syncDarazOffersWithCloud();
+    }, 1000);
+    setInterval(mountOwnerDarazOfferCard, 2500);
+    return;
+  }
+
+  // =========================================================================
+  // ২. কাস্টমার পোর্টাল (?order): ব্যানার, ফ্ল্যাশ সেল টাইমার, ব্যাজ ও সাপোর্ট ফুটার
+  // =========================================================================
+
+  function renderDarazPromoStrip() {
+    const portal = document.getElementById('shwapno-style-portal');
+    const subnav = portal ? portal.querySelector('.shw-subnav') : null;
+    if (!subnav) return;
+
+    const cfg = window.posDarazOfferCfg || {};
+    const prof = JSON.parse(localStorage.getItem('shw_portal_customer') || 'null');
+    const firstOrd = window.isCustomerFirstOrder(prof?.phone || '');
+
+    const parts = [];
+    if (firstOrd && Number(cfg.firstOrderPct) > 0) {
+      parts.push(`🎉 প্রথম অর্ডারে পাচ্ছেন স্পেশাল ${cfg.firstOrderPct}% ডিসকাউন্ট!`);
+    } else if (Number(cfg.regularOrderPct) > 0) {
+      parts.push(`🎁 অনলাইন অর্ডারে পাচ্ছেন ${cfg.regularOrderPct}% ডিসকাউন্ট!`);
+    }
+    if (cfg.bkashFreeDelivery) {
+      parts.push(`🟣 বিকাশ (bKash) পেমেন্ট করলে ডেলিভারি একদম ফ্রি!`);
+    }
+
+    let bar = document.getElementById('shw-daraz-promo-bar');
+    if (parts.length === 0) {
+      if (bar) bar.remove();
+      return;
+    }
+
+    if (!bar) {
+      bar = document.createElement('div');
+      bar.id = 'shw-daraz-promo-bar';
+      bar.style.cssText = 'background:linear-gradient(90deg, #be185d 0%, #db2777 50%, #9d174d 100%); color:#fff; padding:8px 14px; text-align:center; font-size:13px; font-weight:800;';
+      subnav.insertAdjacentElement('afterend', bar);
+    }
+    const text = parts.join('   |   ');
+    if (bar.innerText !== text) bar.innerText = text;
+  }
+
+  // ফ্ল্যাশ সেল ও লাইভ কাউন্টডাউন টাইমার রেন্ডার
+  function renderFlashSaleSectionWithLiveClock() {
+    const mainCol = document.querySelector('#shwapno-style-portal main');
+    if (!mainCol) return;
+
+    const cfg = window.posDarazOfferCfg || {};
+    const endTs = Number(cfg.flashSaleEndTs) || 0;
+    const items = Array.isArray(cfg.flashSaleItems) ? cfg.flashSaleItems : [];
+    const diffMs = endTs - Date.now();
+
+    let sec = document.getElementById('shw-flash-sale-section');
+    if (diffMs <= 0 || items.length === 0) {
+      if (sec) sec.remove();
+      return;
+    }
+
+    const totalSec = Math.floor(diffMs / 1000);
+    const hrs = String(Math.floor(totalSec / 3600)).padStart(2, '0');
+    const mins = String(Math.floor((totalSec % 3600) / 60)).padStart(2, '0');
+    const secs = String(totalSec % 60).padStart(2, '0');
+
+    if (!sec) {
+      sec = document.createElement('div');
+      sec.id = 'shw-flash-sale-section';
+      const banner = mainCol.querySelector('.shw-banner');
+      if (banner) banner.insertAdjacentElement('afterend', sec);
+      else mainCol.insertBefore(sec, mainCol.firstChild);
+
+      sec.innerHTML = `
+        <div class="shw-fs-header">
+          <div style="display:flex; align-items:center; gap:8px;">
+            <span style="font-size:20px;">⚡</span>
+            <strong style="font-size:17px; color:#be123c; letter-spacing:0.3px;">FLASH SALE (সীমিত সময়ের স্পেশাল অফার)</strong>
+          </div>
+          <div class="shw-fs-timer-boxes">
+            <span>শেষ হতে বাকি:</span>
+            <span class="shw-fs-digit" id="fs-clk-h">${hrs}</span> :
+            <span class="shw-fs-digit" id="fs-clk-m">${mins}</span> :
+            <span class="shw-fs-digit" id="fs-clk-s">${secs}</span>
+          </div>
+        </div>
+        <div class="shw-fs-grid">
+          ${items.map(it => {
+            const pctOff = it.origPrice > it.salePrice ? Math.round(((it.origPrice - it.salePrice) / it.origPrice) * 100) : 0;
+            return `
+              <div class="shw-fs-card">
+                ${pctOff > 0 ? `<span class="shw-fs-disc-tag">-${pctOff}% OFF</span>` : ''}
+                <div>
+                  ${it.image
+                    ? `<img src="${it.image}" style="width:100%; height:95px; object-fit:contain; border-radius:6px; margin-bottom:6px;">`
+                    : `<div style="height:95px; display:flex; align-items:center; justify-content:center; font-size:42px; background:#fff1f2; border-radius:6px; margin-bottom:6px;">⚡</div>`}
+                  <div style="font-weight:800; font-size:13px; color:#111827; margin-bottom:4px;">${it.name}</div>
+                </div>
+                <div>
+                  <div style="margin-bottom:7px;">
+                    <span style="font-size:16px; font-weight:900; color:#e11d48;">৳${it.salePrice}</span>
+                    ${it.origPrice > it.salePrice ? `<del style="font-size:12px; color:#94a3b8; margin-left:4px;">৳${it.origPrice}</del>` : ''}
+                  </div>
+                  <button type="button" onclick="addFlashSaleProductToBag('${String(it.code).replace(/'/g, "\\'")}', '${String(it.name).replace(/'/g, "\\'")}', ${it.salePrice})" style="width:100%; background:#e11d48; color:#fff; border:none; padding:7px; border-radius:20px; font-size:12px; font-weight:800; cursor:pointer;">
+                    ⚡ অফার দামে ব্যাগে নিন
+                  </button>
+                </div>
+              </div>
+            `;
+          }).join('')}
+        </div>
+      `;
+    } else {
+      const hEl = document.getElementById('fs-clk-h');
+      const mEl = document.getElementById('fs-clk-m');
+      const sEl = document.getElementById('fs-clk-s');
+      if (hEl) hEl.innerText = hrs;
+      if (mEl) mEl.innerText = mins;
+      if (sEl) sEl.innerText = secs;
+    }
+  }
+
+  window.addFlashSaleProductToBag = function(code, name, salePrice) {
+    const cart = JSON.parse(localStorage.getItem('shw_portal_cart') || '[]');
+    const existing = cart.find(c => String(c.code) === String(code));
+    if (existing) {
+      existing.qty += 1;
+      existing.price = Number(salePrice);
+    } else {
+      cart.push({ code: String(code), name: name + ' (⚡ Flash)', price: Number(salePrice), qty: 1 });
+    }
+    localStorage.setItem('shw_portal_cart', JSON.stringify(cart));
+    if (typeof window.shwToggleCart === 'function') window.shwToggleCart(true);
+    if (typeof window.buildShwapnoPortalUI === 'function') {
+      window.buildShwapnoPortalUI();
+      if (typeof window.shwToggleCart === 'function') window.shwToggleCart(true);
+    }
+  };
+
+  function markFreeDeliveryProductCards() {
+    const cfg = window.posDarazOfferCfg || {};
+    const freeSet = new Set((cfg.freeDeliveryCodes || []).map(x => String(x).trim().toLowerCase()));
+    if (freeSet.size === 0) return;
+
+    const prods = JSON.parse(localStorage.getItem('pos_products') || '[]');
+    document.querySelectorAll('#shwapno-style-portal .shw-prod-card, #shwapno-style-portal .shw-cake-sample-card').forEach(card => {
+      if (card.querySelector('.shw-free-deliv-badge')) return;
+      const titleEl = card.querySelector('.shw-prod-title') || card.querySelector('div[style*="font-weight:800"]');
+      if (!titleEl) return;
+
+      const tName = (titleEl.textContent || '').trim().toLowerCase();
+      const matchedP = prods.find(p => (p.name || '').trim().toLowerCase() === tName || (p.enName || '').trim().toLowerCase() === tName);
+      const isFree = freeSet.has(tName) || (matchedP && freeSet.has(String(matchedP.code).trim().toLowerCase()));
+
+      if (isFree) {
+        card.style.position = 'relative';
+        const badge = document.createElement('span');
+        badge.className = 'shw-free-deliv-badge';
+        badge.innerText = '🚚 ফ্রি ডেলিভারি';
+        card.insertBefore(badge, card.firstChild);
+      }
+    });
+  }
+
+  function updateCartDrawerDarazCalculations() {
+    const foot = document.getElementById('shw-drawer-foot');
+    if (!foot) return;
+
+    const cartItems = JSON.parse(localStorage.getItem('shw_portal_cart') || '[]');
+    if (cartItems.length === 0) return;
+
+    const subTotal = cartItems.reduce((s, it) => s + (Number(it.price || 0) * Number(it.qty || 0)), 0);
+    const zones = JSON.parse(localStorage.getItem('pos_delivery_zones') || '[]');
+    const savedZoneId = localStorage.getItem('pos_co_saved_zone_id') || (zones[0]?.id || '');
+    const z = zones.find(item => String(item.id) === String(savedZoneId)) || zones[0];
+    const baseDeliv = z ? (Number(z.fee) || 0) : 0;
+
+    const typedPh = document.getElementById('shw-co-phone')?.value || '';
+    const prof = JSON.parse(localStorage.getItem('shw_portal_customer') || '{}');
+    const phoneToUse = typedPh || prof.phone || '';
+
+    const activePayBtn = Array.from(document.querySelectorAll('#shw-drawer-body button')).find(b =>
+      (b.style.background || '').includes('220, 38, 38') ||
+      (b.style.background || '').includes('225, 29, 72') ||
+      (b.style.background || '').includes('234, 88, 12') ||
+      (b.style.background || '').includes('#dc2626') ||
+      (b.style.background || '').includes('#e11d48') ||
+      (b.style.background || '').includes('#ea580c')
+    );
+    let payMode = 'Cash';
+    if (activePayBtn) {
+      const bt = activePayBtn.innerText || '';
+      if (bt.includes('বিকাশ')) payMode = 'bKash';
+      else if (bt.includes('নগদ')) payMode = 'Nagad';
+    }
+
+    const res = window.calculateDarazSmartTotals(subTotal, baseDeliv, phoneToUse, payMode, cartItems);
+
+    const discRow = res.discountTk > 0
+      ? `<div style="display:flex; justify-content:space-between; color:#15803d; font-weight:700;">
+           <span>${res.isFirstOrder ? '🎉 ১ম অর্ডার ডিসকাউন্ট' : '🎁 অনলাইন ডিসকাউন্ট'} (${res.appliedPct}%):</span>
+           <b>-৳${res.discountTk}</b>
+         </div>`
+      : '';
+
+    const couponRow = res.couponDiscountTk > 0
+      ? `<div style="display:flex; justify-content:space-between; color:#7c3aed; font-weight:700;">
+           <span>🎟️ কুপন ছাড় (${res.appliedCouponCode}):</span>
+           <b>-৳${res.couponDiscountTk}</b>
+         </div>`
+      : '';
+
+    const delivRow = res.freeDelivReason
+      ? `<div style="display:flex; justify-content:space-between; color:#15803d; font-weight:700;">
+           <span>ডেলিভারি (${res.freeDelivReason}):</span>
+           <b><del style="color:#94a3b8; font-weight:normal;">৳${res.originalDelivFee}</del> ৳0 (ফ্রি)</b>
+         </div>`
+      : `<div style="display:flex; justify-content:space-between;">
+           <span>ডেলিভারি চার্জ (${z ? z.name : ''}):</span>
+           <b>৳${res.finalDelivFee}</b>
+         </div>`;
+
+    const newHtml = `
+      <div style="font-size:13px; margin-bottom:8px; line-height:1.6;">
+        <div style="display:flex; justify-content:space-between;"><span>পণ্যের মোট মূল্য:</span><b>৳${subTotal}</b></div>
+        ${discRow}
+        ${couponRow}
+        ${delivRow}
+        <div style="display:flex; justify-content:space-between; font-size:16px; color:#dc2626; border-top:1px solid #e5e7eb; padding-top:6px; margin-top:4px;">
+          <b>সর্বমোট বিল:</b><b>৳${res.grandTotal}</b>
+        </div>
+      </div>
+      <button type="button" onclick="shwSubmitOrder()" style="width:100%; background:#16a34a; color:#fff; border:none; padding:12px; border-radius:8px; font-size:15px; font-weight:800; cursor:pointer;">✅ অর্ডার কনফার্ম করুন</button>
+    `;
+
+    if (foot.innerHTML !== newHtml) foot.innerHTML = newHtml;
+  }
+
+  function mountSupportFooterInPortal() {
+    const portal = document.getElementById('shwapno-style-portal');
+    if (!portal || document.getElementById('shw-support-footer-box')) return;
+
+    const shopCfg = JSON.parse(localStorage.getItem('pos_shop_settings') || localStorage.getItem('pos_settings') || '{}');
+    const delivCfg = JSON.parse(localStorage.getItem('pos_delivery_settings') || '{}');
+
+    const sName = shopCfg.name || 'বেকিং কর্ণার সুপার শপ';
+    const sAddr = shopCfg.address || shopCfg.addr || 'দারাজহাট বাজার, বাঘারপাড়া, যশোর';
+    const rawPhone = String(shopCfg.phone || shopCfg.mobile || delivCfg.bkashNum || shopCfg.bkash || '01557081881').replace(/[^0-9]/g, '');
+    const waPhone = rawPhone.startsWith('01') ? '88' + rawPhone : rawPhone;
+    const waText = `আসসালামু আলাইকুম ${sName}, আমি অনলাইন পোর্টাল থেকে একটি বিষয়ে জানতে চাচ্ছি।`;
+    const waUrl = 'https://' + ['api.', 'whatsapp.', 'com/send?phone='].join('') + waPhone + '&text=' + encodeURIComponent(waText);
+
+    const footer = document.createElement('footer');
+    footer.id = 'shw-support-footer-box';
+    footer.innerHTML = `
+      <div style="max-width:900px; margin:0 auto;">
+        <div style="font-size:18px; font-weight:800; color:#facc15;">🛒 ${sName}</div>
+        <div style="font-size:13px; color:#cbd5e1; margin-top:4px;">📍 ${sAddr}</div>
+        <div class="shw-footer-btns">
+          <a href="tel:${rawPhone}" class="shw-ft-call-btn">📞 সরাসরি কল করুন (${rawPhone})</a>
+          <a href="${waUrl}" target="_blank" rel="noopener noreferrer" class="shw-ft-wa-btn">💬 WhatsApp সাপোর্ট</a>
+        </div>
+        <div style="font-size:11.5px; color:#64748b; margin-top:12px; border-top:1px solid rgba(255,255,255,0.1); padding-top:10px;">
+          © ${new Date().getFullYear()} ${sName} — সর্বস্বত্ব সংরক্ষিত
+        </div>
+      </div>
+    `;
+    portal.appendChild(footer);
+  }
+
+  syncDarazOffersWithCloud();
+  setInterval(() => {
+    renderDarazPromoStrip();
+    renderFlashSaleSectionWithLiveClock();
+    markFreeDeliveryProductCards();
+    updateCartDrawerDarazCalculations();
+    mountSupportFooterInPortal();
+  }, 500);
+})();
+</script>
+<!-- ==================== দারাজ-স্টাইল ই-কমার্স স্যুট (Part 2 / 2): উইশলিস্ট ❤️, প্রোমো কুপন ও ভিজ্যুয়াল অর্ডার ট্র্যাকার ==================== -->
+<style>
+  /* ৫. উইশলিস্ট হার্ট বাটন */
+  .shw-wishlist-heart-btn {
+    position: absolute;
+    bottom: 86px;
+    right: 8px;
+    width: 30px;
+    height: 30px;
+    border-radius: 50%;
+    background: #ffffff;
+    border: 1.5px solid #e2e8f0;
+    color: #94a3b8;
+    font-size: 15px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    box-shadow: 0 2px 6px rgba(0,0,0,0.12);
+    z-index: 3;
+    transition: transform 0.15s, color 0.15s;
+  }
+  .shw-wishlist-heart-btn:hover { transform: scale(1.12); }
+  .shw-wishlist-heart-btn.saved {
+    color: #e11d48;
+    border-color: #fda4af;
+    background: #fff1f2;
+  }
+
+  /* ৭. দারাজ-স্টাইল ভিজ্যুয়াল অর্ডার ট্র্যাকিং প্রগ্রেস বার */
+  .shw-stepper-wrap {
+    margin: 10px 0 8px 0;
+    padding: 8px 6px;
+    background: #ffffff;
+    border: 1px solid #e2e8f0;
+    border-radius: 8px;
+  }
+  .shw-stepper-track {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 4px;
+    position: relative;
+  }
+  .shw-step-node {
+    text-align: center;
+    position: relative;
+    z-index: 1;
+  }
+  .shw-step-circle {
+    width: 24px;
+    height: 24px;
+    border-radius: 50%;
+    background: #e2e8f0;
+    color: #64748b;
+    font-size: 11px;
+    font-weight: 800;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    margin: 0 auto 4px auto;
+    border: 2px solid #cbd5e1;
+  }
+  .shw-step-node.done .shw-step-circle {
+    background: #16a34a;
+    color: #ffffff;
+    border-color: #15803d;
+  }
+  .shw-step-node.current .shw-step-circle {
+    background: #f59e0b;
+    color: #ffffff;
+    border-color: #d97706;
+    box-shadow: 0 0 0 3px rgba(245, 158, 11, 0.25);
+  }
+  .shw-step-lbl {
+    font-size: 10px;
+    font-weight: 700;
+    color: #64748b;
+    line-height: 1.2;
+  }
+  .shw-step-node.done .shw-step-lbl,
+  .shw-step-node.current .shw-step-lbl {
+    color: #0f172a;
+    font-weight: 800;
+  }
+</style>
+
+<script>
+(function initDarazEcommerceSuitePart2() {
+  const FB_HOST = "mysupershoppos-default-rtdb." + "firebaseio.com";
+  const ONLINE_VAULT_URL = "https://" + FB_HOST + "/pos_online_orders_live.json";
+
+  const isOrderMode = window.location.search.toLowerCase().includes('order') ||
+                      window.location.hash.toLowerCase().includes('order');
+
+  // =========================================================================
+  // মালিক প্যানেল (?order না থাকলে): মূল POS-এর প্রোমো কুপনগুলো ক্লাউডে সিঙ্ক রাখা
+  // =========================================================================
+  if (!isOrderMode) {
+    async function pushCouponsToPortalCloud() {
+      if (!navigator.onLine) return;
+      try {
+        const coupons = JSON.parse(localStorage.getItem('pos_promo_coupons') || '[]');
+        if (!Array.isArray(coupons)) return;
+        await fetch(ONLINE_VAULT_URL, {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            portalCoupons: coupons,
+            updatedAt: Date.now()
+          })
+        });
+      } catch (e) {}
+    }
+
+    setTimeout(pushCouponsToPortalCloud, 1800);
+    setInterval(pushCouponsToPortalCloud, 45000);
+    return;
+  }
+
+  // =========================================================================
+  // কাস্টমার পোর্টাল (?order): কুপন ইঞ্জিন, উইশলিস্ট ❤️, ট্র্যাকার ও ডিজিটাল ইনভয়েস
+  // =========================================================================
+  window.portalCouponsList = JSON.parse(localStorage.getItem('pos_promo_coupons') || '[]');
+  window.activePortalCoupon = JSON.parse(sessionStorage.getItem('shw_active_coupon') || 'null');
+  window.shwWishlistCodes = JSON.parse(localStorage.getItem('shw_portal_wishlist') || '[]');
+
+  async function pullPortalCouponsFromCloud() {
+    if (!navigator.onLine) return;
+    try {
+      const res = await fetch(ONLINE_VAULT_URL + '?t=' + Date.now());
+      const data = await res.json();
+      if (data && Array.isArray(data.portalCoupons)) {
+        window.portalCouponsList = data.portalCoupons;
+        Storage.prototype.setItem.call(localStorage, 'pos_promo_coupons', JSON.stringify(data.portalCoupons));
+      }
+    } catch (e) {}
+  }
+
+  // ৬. কুপন ডিসকাউন্ট হিসাব ফাংশন (Part 1-এর calculateDarazSmartTotals-এর সাথে যুক্ত)
+  window.computePortalCouponDiscount = function(subTotal, couponObj) {
+    if (!couponObj || !couponObj.code) return { discountTk: 0, code: '' };
+    const todayStr = new Date().toISOString().split('T')[0];
+    if (couponObj.expiry && couponObj.expiry < todayStr) return { discountTk: 0, code: '' };
+
+    const minSpend = Number(couponObj.minPurchase || couponObj.minOrder || 0);
+    if (subTotal < minSpend) return { discountTk: 0, code: '' };
+
+    let disc = 0;
+    const val = Number(couponObj.value || couponObj.discount || 0);
+    if (couponObj.type === 'percent' || couponObj.discountType === 'percent') {
+      disc = Math.round((subTotal * val) / 100);
+    } else {
+      disc = Math.round(val);
+    }
+    return { discountTk: Math.min(subTotal, Math.max(0, disc)), code: String(couponObj.code).toUpperCase() };
+  };
+
+  window.applyPortalCouponCode = function() {
+    const inp = document.getElementById('shw-coupon-code-inp');
+    const msgEl = document.getElementById('shw-coupon-status-msg');
+    const rawCode = (inp?.value || '').trim().toUpperCase();
+
+    if (!rawCode) {
+      if (msgEl) { msgEl.innerText = '⚠️ অনুগ্রহ করে কুপন কোড লিখুন!'; msgEl.style.color = '#dc2626'; }
+      return;
+    }
+
+    const found = (window.portalCouponsList || []).find(c =>
+      c && String(c.code || '').trim().toUpperCase() === rawCode && c.active !== false
+    );
+
+    if (!found) {
+      if (msgEl) { msgEl.innerText = '❌ দুঃখিত! এই কুপন কোডটি সঠিক নয় বা মেয়াদ শেষ।'; msgEl.style.color = '#dc2626'; }
+      return;
+    }
+
+    const cartItems = JSON.parse(localStorage.getItem('shw_portal_cart') || '[]');
+    const subTotal = cartItems.reduce((s, it) => s + (Number(it.price || 0) * Number(it.qty || 0)), 0);
+    const minSpend = Number(found.minPurchase || found.minOrder || 0);
+
+    if (subTotal < minSpend) {
+      if (msgEl) { msgEl.innerText = `⚠️ এই কুপনটি ব্যবহার করতে ন্যূনতম ৳${minSpend} টাকার পণ্য নিতে হবে।`; msgEl.style.color = '#b45309'; }
+      return;
+    }
+
+    window.activePortalCoupon = found;
+    sessionStorage.setItem('shw_active_coupon', JSON.stringify(found));
+    if (msgEl) { msgEl.innerText = `✅ কুপন "${rawCode}" যুক্ত হয়েছে!`; msgEl.style.color = '#15803d'; }
+  };
+
+  window.removePortalCouponCode = function() {
+    window.activePortalCoupon = null;
+    sessionStorage.removeItem('shw_active_coupon');
+    const inp = document.getElementById('shw-coupon-code-inp');
+    if (inp) inp.value = '';
+  };
+
+  // শপিং ব্যাগের ভেতরে কুপন বক্স বসানো
+  function injectCouponBoxInCartDrawer() {
+    const body = document.getElementById('shw-drawer-body');
+    if (!body || !body.innerHTML.trim() || document.getElementById('shw-cart-coupon-box')) return;
+
+    const cartItems = JSON.parse(localStorage.getItem('shw_portal_cart') || '[]');
+    if (cartItems.length === 0) return;
+
+    const activeCode = window.activePortalCoupon ? window.activePortalCoupon.code : '';
+    const box = document.createElement('div');
+    box.id = 'shw-cart-coupon-box';
+    box.style.cssText = 'background:#f5f3ff; border:1.5px dashed #8b5cf6; border-radius:8px; padding:9px 10px; margin-bottom:10px;';
+    box.innerHTML = `
+      <div style="font-size:12px; font-weight:800; color:#5b21b6; margin-bottom:5px;">🎟️ প্রোমো কুপন কোড আছে? (ছাড় পেতে কোড বসান)</div>
+      <div style="display:flex; gap:6px;">
+        <input type="text" id="shw-coupon-code-inp" value="${activeCode}" placeholder="যেমন: EID50 / WELCOME" style="flex:1; padding:7px 9px; border:1px solid #c4b5fd; border-radius:6px; font-size:13px; font-weight:bold; text-transform:uppercase;">
+        <button type="button" onclick="applyPortalCouponCode()" style="background:#7c3aed; color:#fff; border:none; padding:7px 13px; border-radius:6px; font-size:12.5px; font-weight:800; cursor:pointer;">Apply</button>
+        ${activeCode ? `<button type="button" onclick="removePortalCouponCode()" style="background:#dc2626; color:#fff; border:none; padding:7px 9px; border-radius:6px; font-size:12px; cursor:pointer;" title="কুপন বাদ দিন">✕</button>` : ''}
+      </div>
+      <div id="shw-coupon-status-msg" style="font-size:11.5px; font-weight:bold; margin-top:4px; color:#15803d;">
+        ${activeCode ? `✅ কুপন "${activeCode}" সক্রিয় আছে!` : ''}
+      </div>
+    `;
+    body.appendChild(box);
+  }
+
+  // ৫. উইশলিস্ট (Wishlist ❤️) বাটন ও পপ-আপ
+  window.toggleProductWishlist = function(prodCode, ev) {
+    if (ev) { ev.preventDefault(); ev.stopPropagation(); }
+    const code = String(prodCode).trim();
+    if (!code) return;
+
+    const idx = window.shwWishlistCodes.indexOf(code);
+    if (idx >= 0) {
+      window.shwWishlistCodes.splice(idx, 1);
+    } else {
+      window.shwWishlistCodes.push(code);
+    }
+    Storage.prototype.setItem.call(localStorage, 'shw_portal_wishlist', JSON.stringify(window.shwWishlistCodes));
+    updateWishlistUIElements();
+  };
+
+  window.openWishlistModal = function() {
+    let modal = document.getElementById('shw-wishlist-modal');
+    if (!modal) {
+      modal = document.createElement('div');
+      modal.id = 'shw-wishlist-modal';
+      modal.style.cssText = 'display:none; position:fixed; inset:0; background:rgba(15,23,42,0.82); z-index:2147483647; align-items:center; justify-content:center; padding:14px;';
+      modal.innerHTML = `
+        <div style="background:#ffffff; border-radius:12px; width:100%; max-width:460px; max-height:85vh; display:flex; flex-direction:column; overflow:hidden; box-shadow:0 20px 45px rgba(0,0,0,0.45);">
+          <div style="background:#e11d48; color:#fff; padding:12px 16px; display:flex; justify-content:space-between; align-items:center;">
+            <strong style="font-size:16px;">❤️ আপনার পছন্দের তালিকা (Wishlist)</strong>
+            <button type="button" onclick="document.getElementById('shw-wishlist-modal').style.display='none'" style="background:#0f172a; color:#fff; border:none; border-radius:5px; padding:4px 10px; cursor:pointer; font-weight:bold;">✕</button>
+          </div>
+          <div id="shw-wishlist-items-body" style="padding:14px; overflow-y:auto; flex:1;"></div>
+        </div>
+      `;
+      modal.onclick = function(e) { if (e.target === modal) modal.style.display = 'none'; };
+      document.body.appendChild(modal);
+    }
+
+    const body = document.getElementById('shw-wishlist-items-body');
+    const prods = JSON.parse(localStorage.getItem('pos_products') || '[]');
+    const savedCodes = window.shwWishlistCodes || [];
+
+    const matchedProds = savedCodes.map(code =>
+      prods.find(p => String(p.code || p.id || p.name) === String(code))
+    ).filter(Boolean);
+
+    if (matchedProds.length === 0) {
+      body.innerHTML = `<div style="text-align:center; padding:30px 10px; color:#64748b;">আপনার পছন্দের তালিকায় এখনো কোনো পণ্য নেই। পণ্যের কার্ডের ❤️ বাটনে চাপ দিয়ে সেভ করুন!</div>`;
+    } else {
+      body.innerHTML = matchedProds.map(p => {
+        const pCode = String(p.code || p.id || p.name);
+        const price = Number(p.sellPrice || p.price || 0);
+        return `
+          <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; padding:9px; border:1px solid #fecdd3; border-radius:8px; margin-bottom:8px; background:#fff1f2;">
+            <div style="flex:1;">
+              <div style="font-weight:800; font-size:13.5px; color:#0f172a;">${p.name}</div>
+              <div style="font-size:13px; font-weight:800; color:#e11d48;">৳${price}</div>
+            </div>
+            <div style="display:flex; gap:6px;">
+              <button type="button" onclick="shwAddToBag('${encodeURIComponent(pCode)}'); document.getElementById('shw-wishlist-modal').style.display='none'; if(typeof shwToggleCart==='function') shwToggleCart(true);" style="background:#16a34a; color:#fff; border:none; padding:6px 10px; border-radius:6px; font-size:12px; font-weight:bold; cursor:pointer;">🛍️ ব্যাগে নিন</button>
+              <button type="button" onclick="toggleProductWishlist('${pCode.replace(/'/g, "\\'")}'); openWishlistModal();" style="background:#dc2626; color:#fff; border:none; padding:6px 9px; border-radius:6px; font-size:12px; cursor:pointer;" title="তালিকা থেকে সরান">🗑️</button>
+            </div>
+          </div>
+        `;
+      }).join('');
+    }
+
+    modal.style.display = 'flex';
+  };
+
+  function updateWishlistUIElements() {
+    const savedSet = new Set((window.shwWishlistCodes || []).map(String));
+
+    // ক. সাব-নেভিগেশন বারে "❤️ পছন্দের তালিকা" বাটন নিশ্চিত করা
+    const subnavInner = document.querySelector('#shwapno-style-portal .shw-subnav-inner');
+    if (subnavInner) {
+      let navWishBtn = document.getElementById('shw-subnav-wishlist-btn');
+      if (!navWishBtn) {
+        navWishBtn = document.createElement('div');
+        navWishBtn.id = 'shw-subnav-wishlist-btn';
+        navWishBtn.className = 'shw-subnav-link';
+        navWishBtn.style.color = '#e11d48';
+        navWishBtn.onclick = window.openWishlistModal;
+        subnavInner.appendChild(navWishBtn);
+      }
+      navWishBtn.innerHTML = `❤️ পছন্দের তালিকা (${savedSet.size})`;
+    }
+
+    // খ. প্রতিটি পণ্যের কার্ডে ❤️ হার্ট বাটন বসানো
+    const prods = JSON.parse(localStorage.getItem('pos_products') || '[]');
+    document.querySelectorAll('#shwapno-style-portal .shw-prod-card').forEach(card => {
+      const titleEl = card.querySelector('.shw-prod-title');
+      if (!titleEl) return;
+
+      const tTxt = (titleEl.textContent || '').trim();
+      const found = prods.find(p => (p.name || '').trim() === tTxt || (p.enName || '').trim() === tTxt);
+      const pCode = found ? String(found.code || found.id || found.name) : tTxt;
+
+      let heartBtn = card.querySelector('.shw-wishlist-heart-btn');
+      if (!heartBtn) {
+        heartBtn = document.createElement('button');
+        heartBtn.type = 'button';
+        heartBtn.className = 'shw-wishlist-heart-btn';
+        heartBtn.innerHTML = '♥';
+        heartBtn.title = 'পছন্দের তালিকায় রাখুন';
+        heartBtn.onclick = function(e) { window.toggleProductWishlist(pCode, e); };
+        card.appendChild(heartBtn);
+      }
+      heartBtn.classList.toggle('saved', savedSet.has(pCode));
+    });
+  }
+
+  // ৭. দারাজ-স্টাইল ভিজ্যুয়াল অর্ডার ট্র্যাকিং বার ও ডিজিটাল ইনভয়েস পপ-আপ
+  window.openCustomerDigitalInvoice = function(orderId) {
+    const cleanId = String(orderId).trim();
+    const shopOrders = JSON.parse(localStorage.getItem('pos_customer_online_orders') || '[]');
+    const cakeOrders = JSON.parse(localStorage.getItem('pos_online_cake_orders') || '[]');
+
+    const ord = shopOrders.find(o => String(o.orderId || o.id) === cleanId) ||
+                cakeOrders.find(c => String(c.id) === cleanId);
+
+    if (!ord) return alert('⚠️ ইনভয়েস তথ্য পাওয়া যায়নি!');
+
+    const shopCfg = JSON.parse(localStorage.getItem('pos_shop_settings') || localStorage.getItem('pos_settings') || '{}');
+    const sName = shopCfg.name || 'বেকিং কর্ণার সুপার শপ';
+    const sAddr = shopCfg.address || shopCfg.addr || 'দারাজহাট বাজার, বাঘারপাড়া, যশোর';
+
+    let modal = document.getElementById('shw-digital-invoice-modal');
+    if (!modal) {
+      modal = document.createElement('div');
+      modal.id = 'shw-digital-invoice-modal';
+      modal.style.cssText = 'display:none; position:fixed; inset:0; background:rgba(15,23,42,0.85); z-index:2147483647; align-items:center; justify-content:center; padding:14px;';
+      document.body.appendChild(modal);
+    }
+
+    const isCake = Boolean(ord.cakeFlavor);
+    const itemsRowsHtml = isCake
+      ? `<tr>
+           <td style="padding:6px; border-bottom:1px solid #e2e8f0;"><b>🎂 ${ord.cakeFlavor}</b> (${ord.weightLabel || ord.pounds})<br><small>লেখা: "${ord.cakeMessage || '-'}"</small></td>
+           <td style="padding:6px; text-align:right; border-bottom:1px solid #e2e8f0;"><b>৳${ord.totalPrice}</b></td>
+         </tr>`
+      : (ord.items || []).map(it => `
+          <tr>
+            <td style="padding:6px; border-bottom:1px solid #e2e8f0;">${it.name} <small>(×${it.displayQty || it.qty})</small></td>
+            <td style="padding:6px; text-align:right; border-bottom:1px solid #e2e8f0;">৳${it.lineTotal ?? it.total ?? (it.price * it.qty)}</td>
+          </tr>
+        `).join('');
+
+    const grandTotal = isCake ? Number(ord.totalPrice || 0) : Number(ord.grandTotal ?? ord.total ?? 0);
+    const paidAmt = Number(ord.advancePaid || 0);
+    const dueAmt = isCake ? Number(ord.dueAmount || 0) : Math.max(0, grandTotal - paidAmt);
+
+    modal.innerHTML = `
+      <div style="background:#ffffff; border-radius:12px; width:100%; max-width:410px; padding:18px; box-shadow:0 20px 50px rgba(0,0,0,0.5); font-family:'Segoe UI', sans-serif;">
+        <div style="text-align:center; border-bottom:2px dashed #0f172a; padding-bottom:8px; margin-bottom:10px;">
+          <div style="font-size:18px; font-weight:900; color:#dc2626;">${sName}</div>
+          <div style="font-size:11.5px; color:#475569;">${sAddr}</div>
+          <div style="display:inline-block; background:#0f172a; color:#fff; font-size:11px; padding:2px 9px; border-radius:4px; margin-top:4px; font-weight:bold;">ডিজিটাল ক্রয় ইনভয়েস</div>
+        </div>
+
+        <div style="font-size:12.5px; line-height:1.6; margin-bottom:8px; background:#f8fafc; padding:8px; border-radius:6px;">
+          <div>ইনভয়েস নং: <b>#${cleanId}</b></div>
+          <div>কাস্টমার: <b>${ord.customerName || ord.custName}</b> (${ord.customerPhone || ord.custPhone})</div>
+          <div>তারিখ: <b>${ord.date || ord.deliveryDate || ''}</b></div>
+          <div>ঠিকানা: ${ord.address || ord.deliveryZone || '-'}</div>
+        </div>
+
+        <table style="width:100%; border-collapse:collapse; font-size:12.5px; margin-bottom:10px;">
+          <thead>
+            <tr style="background:#f1f5f9;">
+              <th style="padding:6px; text-align:left;">পণ্যের বিবরণ</th>
+              <th style="padding:6px; text-align:right;">টাকা</th>
+            </tr>
+          </thead>
+          <tbody>${itemsRowsHtml}</tbody>
+        </table>
+
+        <div style="font-size:13.5px; line-height:1.65; border-top:1.5px solid #0f172a; padding-top:6px;">
+          ${ord.onlineDiscountTk ? `<div style="display:flex; justify-content:space-between; color:#15803d;"><span>অনলাইন ডিসকাউন্ট:</span><b>-৳${ord.onlineDiscountTk}</b></div>` : ''}
+          ${!isCake ? `<div style="display:flex; justify-content:space-between;"><span>ডেলিভারি চার্জ:</span><b>৳${ord.deliveryCharge ?? ord.deliveryFee ?? 0}</b></div>` : ''}
+          <div style="display:flex; justify-content:space-between; font-size:16px; font-weight:900; color:#dc2626;"><span>সর্বমোট বিল:</span><span>৳${grandTotal}</span></div>
+          <div style="display:flex; justify-content:space-between; color:#15803d;"><span>জমা / অগ্রিম (${ord.paymentMethod || 'Cash'}):</span><b>৳${paidAmt}</b></div>
+          <div style="display:flex; justify-content:space-between; color:#b91c1c;"><span>বাকি টাকা:</span><b>৳${dueAmt}</b></div>
+        </div>
+
+        <div style="display:flex; gap:8px; margin-top:14px;">
+          <button type="button" onclick="window.print()" style="flex:1; background:#0284c7; color:#fff; border:none; padding:9px; border-radius:7px; font-weight:bold; cursor:pointer;">🖨️ প্রিন্ট</button>
+          <button type="button" onclick="document.getElementById('shw-digital-invoice-modal').style.display='none'" style="flex:1; background:#334155; color:#fff; border:none; padding:9px; border-radius:7px; font-weight:bold; cursor:pointer;">✕ বন্ধ করুন</button>
+        </div>
+      </div>
+    `;
+    modal.style.display = 'flex';
+  };
+
+  // "আমার অর্ডারসমূহ" পপ-আপে ভিজ্যুয়াল প্রগ্রেস বার ও ডিজিটাল ইনভয়েস বাটন বসানো
+  function injectVisualOrderSteppersAndInvoiceBtns() {
+    const box = document.getElementById('shw-my-orders-list');
+    if (!box) return;
+
+    const shopOrders = JSON.parse(localStorage.getItem('pos_customer_online_orders') || '[]');
+    const cakeOrders = JSON.parse(localStorage.getItem('pos_online_cake_orders') || '[]');
+
+    Array.from(box.children).forEach(card => {
+      if (card.tagName !== 'DIV' || card.querySelector('.shw-stepper-wrap')) return;
+      const txt = card.innerText || '';
+      const idMatches = txt.match(/#((?:CAKE|ORD)-[A-Za-z0-9-]+)/g);
+      if (!idMatches || idMatches.length !== 1) return;
+
+      const oid = idMatches[0].replace('#', '');
+      const ord = shopOrders.find(o => String(o.orderId || o.id) === oid) ||
+                  cakeOrders.find(c => String(c.id) === oid);
+      if (!ord) return;
+
+      const st = String(ord.status || 'pending').toLowerCase();
+      if (st === 'cancelled') return;
+
+      // ধাপ নির্ধারণ (১ থেকে ৪)
+      let currentStep = 1;
+      if (st === 'confirmed' || st === 'packing' || st === 'baking') currentStep = 2;
+      else if (st === 'out_for_delivery' || st === 'ready') currentStep = 3;
+      else if (st === 'completed') currentStep = 4;
+
+      const steps = [
+        { num: 1, label: 'অর্ডার গৃহীত', icon: '📝' },
+        { num: 2, label: 'প্যাকিং / তৈরি', icon: '📦' },
+        { num: 3, label: 'ডেলিভারিতে', icon: '🛵' },
+        { num: 4, label: 'সম্পন্ন', icon: '✅' }
+      ];
+
+      const stepperDiv = document.createElement('div');
+      stepperDiv.className = 'shw-stepper-wrap';
+      stepperDiv.innerHTML = `
+        <div class="shw-stepper-track">
+          ${steps.map(s => {
+            const cls = s.num < currentStep ? 'done' : (s.num === currentStep ? 'current' : '');
+            return `
+              <div class="shw-step-node ${cls}">
+                <div class="shw-step-circle">${s.num <= currentStep ? s.icon : s.num}</div>
+                <div class="shw-step-lbl">${s.label}</div>
+              </div>
+            `;
+          }).join('')}
+        </div>
+        <div style="margin-top:8px; text-align:right;">
+          <button type="button" onclick="openCustomerDigitalInvoice('${oid}')" style="background:#0f172a; color:#fff; border:none; padding:4px 10px; border-radius:5px; font-size:11px; font-weight:bold; cursor:pointer;">
+            🧾 ডিজিটাল ইনভয়েস দেখুন
+          </button>
+        </div>
+      `;
+
+      card.appendChild(stepperDiv);
+    });
+  }
+
+  pullPortalCouponsFromCloud();
+  setInterval(() => {
+    injectCouponBoxInCartDrawer();
+    updateWishlistUIElements();
+    injectVisualOrderSteppersAndInvoiceBtns();
+  }, 600);
+})();
+</script>
 
 </body>
 </html>
